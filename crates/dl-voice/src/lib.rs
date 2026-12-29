@@ -9,6 +9,8 @@
 
 mod audio;
 mod events;
+mod page;
+mod plan;
 #[cfg(test)]
 mod testdata;
 /// Game files made by hand, for the tests of the crates that use this one.
@@ -16,7 +18,9 @@ mod testdata;
 #[expect(clippy::unwrap_used, reason = "hand-made test files")]
 pub mod testdata;
 pub use audio::{clip_mp3, load_audio, mint_clip, mint_silent, prepare, silent_mp3, Prepared};
-pub use events::{update_durations, EventsMap};
+pub use events::{update_durations, EventsMap, Rebuilt};
+pub use page::{AlsoTouched, LineTakes, Touched, VoiceInfo, VoicePage};
+pub use plan::{mint_plan, mint_silence, Minted, NewClips};
 
 use std::collections::BTreeMap;
 
@@ -124,18 +128,25 @@ impl VoiceIndex {
     /// file replaces the game's file of the same path, as the game does. A file
     /// that fails to decode is skipped, not fatal.
     pub fn build(layers: &Layers) -> Result<Self, VoiceError> {
+        Self::build_telling(layers, |_, _, _| Ok(()))
+    }
+
+    /// [`Self::build`], telling `step` of each file before it is read and once after the last; its error stops the work.
+    pub fn build_telling<E: From<VoiceError>>(layers: &Layers, step: impl Fn(usize, usize, &str) -> Result<(), E>) -> Result<Self, E> {
         let events = dl_data::newest().paths.voice.events.as_str();
         let mut files: Vec<&str> = layers.entries().map(|(_, e)| e.path()).filter(|p| p.starts_with(events) && p.ends_with(".vsndevts_c")).collect();
         files.sort_unstable();
         if files.is_empty() {
-            return Err(VoiceError(if layers.has_base() {
-                "no voice files (soundevents/vo/*.vsndevts_c) in this VPK or the game VPK".into()
+            let why = if layers.has_base() {
+                "no voice files (soundevents/vo/*.vsndevts_c) in this VPK or the game VPK"
             } else {
-                "no voice files (soundevents/vo/*.vsndevts_c) in this VPK - pick the game's pak01_dir.vpk as the game VPK".into()
-            }));
+                "no voice files (soundevents/vo/*.vsndevts_c) in this VPK - pick the game's pak01_dir.vpk as the game VPK"
+            };
+            return Err(VoiceError(why.into()).into());
         }
         let mut lines = Vec::new();
-        for f in files {
+        for (i, f) in files.iter().enumerate() {
+            step(i, files.len(), f)?;
             let Some(file_origin) = layers.origin(f) else { continue };
             let Ok(bytes) = layers.read(f) else { continue };
             let mut found = lines_from_soundevents(&bytes, f);
@@ -144,6 +155,7 @@ impl VoiceIndex {
             }
             lines.extend(found);
         }
+        step(files.len(), files.len(), "")?;
         lines.sort_by(|a, b| a.hero.cmp(&b.hero).then_with(|| a.event.cmp(&b.event)));
         Ok(Self::from_lines(lines))
     }

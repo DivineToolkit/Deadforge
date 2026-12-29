@@ -5,7 +5,7 @@ import { ANY, emitters, findEmitters, shownTiles } from "../src/effects/library.
 import { lookText, pointsText, useName, usesText } from "../src/effects/look.ts";
 import { changedFiles, overLimit, touched } from "../src/effects/stale.ts";
 import { readText } from "../src/effects/tree.ts";
-import { alsoIn, choicesOf, comesText, endText, fixText, idOf, needText, placeOf, remarksOf, staysOn } from "../src/effect-edit/copying.ts";
+import { alsoIn, choicesOf, comesText, endText, fixText, goesOnText, idOf, lateText, needText, placeOf, remarksOf, staysOn } from "../src/effect-edit/copying.ts";
 
 const look = (more = {}) => ({ kinds: ["sprites"], glows: false, burst: true, stream: false, endless: false, moves: false, life: null, uses: [], points: [], ...more });
 const known = (path, more = {}) => [path, { classes: [], plays: "fully", parents: [], look: look(), alike: path, ...more }];
@@ -15,6 +15,7 @@ test("an emitter is told in words", () => {
   assert.equal(lookText(look({ kinds: ["ropes", "lights"], burst: false, stream: true, endless: true, life: [2, 2] })), "Ropes and beams and lights in a stream without an end, each lives 2 s");
   assert.equal(lookText(look({ kinds: [] })), "Draws nothing itself");
   assert.equal(useName("materials/particle/beam_01.vtex"), "beam 01");
+  assert.equal(useName("materials/particle/particle_heroring_bad.vtex"), "particle_heroring_bad", "the file's own name, not an opinion");
   assert.equal(usesText(["a/x_1.vtex", "b/x_1.vtex", "a/y.vmat", "a/z.vmdl"]), "x 1, y and 1 more");
   assert.deepEqual([[], [4], [1, 4]].map(pointsText), ["Works anywhere", "Needs control point 4", "Needs control points 1, 4"]);
 });
@@ -38,6 +39,12 @@ test("files that hold the same are one emitter with everybody who uses it", () =
   const all = emitters(files, index);
   assert.deepEqual(all.map((e) => e.files.length), [1, 2, 1, 1]);
   assert.deepEqual([all[1].heroes, all[1].parents], [["Haze", "Abrams"], [files[4].path]]);
+});
+
+test("the library finds a renamed hero by the game's name too", () => {
+  const renamed = files.map((f) => (f.hero === "Abrams" ? { ...f, hero: "Bully", also: "Abrams atlas" } : f));
+  const of = (search) => findEmitters(emitters(renamed, index), { ...ANY, search }).map((e) => e.path);
+  assert.deepEqual(["abrams", "atlas", "bully"].map(of), Array(3).fill([files[1].path]));
 });
 
 test("filters and words narrow the library", () => {
@@ -78,7 +85,9 @@ test("the sheet says what becomes of each control point", () => {
   const place = need({ is_value: false, ends: [0] });
   assert.match(fixText(place, { fix: "fixed", value: [-1, -1, -1] }, "hat").text, /only 1\.7 inches from the place of the effect, .* almost no length/);
   for (const x of [-500, 150, 20]) assert.equal(fixText(place, { fix: "fixed", value: [x, 0, 0] }, "hat").ok, true);
-  assert.match(fixText(place, here, "hat").text, /no length/);
+  assert.match(fixText(place, here, "hat").text, /beam or chain between them has no length/);
+  assert.match(fixText({ ...place, flies: true }, here, "hat").text, /same place as the place of the effect, so the particles that fly between them have no way to go and may not show/);
+  assert.match(fixText({ ...place, flies: true }, { fix: "fixed", value: [3, 0, 0] }, "hat").text, /only 3 inches .* almost no way to go/);
   assert.deepEqual([fixText(place, here, "hat").ok, fixText(place, guess, "hat").ok, fixText({ ...place, ends: [] }, here, "hat").ok], [false, true, true]);
   assert.match(fixText(need({ clash: true }), same, "hat").text, /“hat” has something else than numbers at this point/);
   assert.match(fixText(need(), { fix: "renumber", to: 3 }, "hat").text, /control point 3 of “hat”/);
@@ -110,6 +119,16 @@ test("the sheet says what comes along", () => {
   const end = { seconds: 1.5, way: "fade" };
   assert.deepEqual([staysOn(plan, false), staysOn({ ...plan, host_ends: null }, false), staysOn({ ...plan, host_ends: null }, true), staysOn({ ...plan, lasts: false }, true)], [true, false, true, false]);
   assert.match(endText(plan, null, "hat").text, /nothing safe ends it/);
+  assert.match(endText({ end: null, end_fault: { said: "No end could be made for it. Why." } }, null, "hat").text, /^No end could be made for it\. Why\. In the game it may stay after “hat”/);
+  const late = (more, atEnd = false) => lateText({ ends: 11.4, host_ends: 1.5, delay: 0.5, ...more }, atEnd, "hat");
+  assert.match(late({}), /ends by itself, about 10 s after “hat” is over/);
+  assert.match(late({}, true), /about 11 s after/);
+  assert.deepEqual([late({ ends: 2 }), late({ ends: null }), late({ host_ends: null })], [null, null, null]);
+  const on = (more, atEnd = false) => goesOnText({ lasts: true, host_ends: null, host_known: false, ...more }, atEnd, "hat");
+  assert.match(on({}), /never ends by itself\. “hat” shows nothing here yet/);
+  assert.match(on({ host_known: true }), /neither does “hat”/);
+  assert.equal(on({ end_fault: { said: "No end could be made for it. Why." } }), "No end could be made for it. Why. Whether it ends by itself cannot be told.");
+  assert.deepEqual([on({ lasts: false }), on({ host_ends: 1.5 }), on({}, true)], [null, null, null]);
   assert.deepEqual([endText({ end }, end, "hat").ok, endText({ end }, null, "hat").ok], [true, false]);
   assert.match(endText({ end }, { ...end, way: "cut" }, "hat").text, /all go at once/);
   // The end stops every emitter of the copy, not only the endless one.

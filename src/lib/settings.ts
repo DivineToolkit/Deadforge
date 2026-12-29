@@ -157,6 +157,12 @@ export type Memory = {
   effectPictures?: boolean;
   /** The widths of the lists that were dragged wider, by page. */
   panes?: Record<string, number>;
+  /** The effect that one played inside. */
+  within?: string;
+  /** The abilities or items it was picked at. */
+  from?: string[];
+  /** The system of it that was picked, and how that played. */
+  system?: { place: number[]; path: string; together: boolean; inside: boolean };
 };
 export function memory(): Memory {
   try {

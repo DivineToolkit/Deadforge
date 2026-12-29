@@ -4,11 +4,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
+pub use dl_addons::{backups_of as of, content_of, in_one_file, listing};
+use dl_addons::{every_pak_name, is_pak_name, list_backups, missing_parts, moves, place, same_place, with_parts_of, DISABLED};
 use s2_vpk::{Layers, VpkArchive};
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, Manager, Runtime, State};
 
-use super::{extra, held, is_pak_name, is_same_file, moves, open_archive, stamp, torn, AppState, EditCounts, Stamp};
+use super::error::AppError;
+use super::jobs::run_blocking;
+use super::{extra, held, is_same_file, open_archive, stamp, AppState, EditCounts, Stamp};
 
 /// The opened file, once a pack of it with its edits went over it.
 #[derive(Clone)]
@@ -29,26 +33,6 @@ fn file_name(p: &Path) -> String {
 
 fn named(pak: &Path, n: u32) -> PathBuf {
     pak.with_file_name(format!("{}.bak{}", file_name(pak), if n == 1 { String::new() } else { n.to_string() }))
-}
-
-/// The backups of `pak`, oldest first.
-pub fn of(pak: &Path) -> Vec<PathBuf> {
-    list(pak).unwrap_or_default()
-}
-
-fn list(pak: &Path) -> std::io::Result<Vec<PathBuf>> {
-    let start = format!("{}.bak", file_name(pak)).to_ascii_lowercase();
-    let number = |n: &str| match n.to_ascii_lowercase().strip_prefix(&start)? {
-        "" => Some(1),
-        x => x.parse::<u32>().ok().filter(|i| *i > 1),
-    };
-    let mut found: Vec<(u32, PathBuf)> = Vec::new();
-    for e in std::fs::read_dir(pak.parent().unwrap_or(Path::new(".")))? {
-        let e = e?;
-        found.extend(number(&e.file_name().to_string_lossy()).map(|n| (n, e.path())));
-    }
-    found.sort();
-    Ok(found.into_iter().map(|(_, p)| p).collect())
 }
 
 fn same_bytes(a: &Path, b: &Path) -> std::io::Result<bool> {
@@ -108,12 +92,12 @@ fn clean_up(dir: &Path) {
 }
 
 /// Puts a copy of `from` in place of `to`, which was `seen`; one cut short never has the name.
-fn copy_over(from: &Path, to: &Path, seen: Stamp, late: &mut Vec<PathBuf>) -> Result<(), String> {
+fn copy_over(from: &Path, to: &Path, seen: Stamp, copy: Option<&Path>, late: &mut Vec<PathBuf>) -> Result<Old, String> {
     let tmp = copying_back(to);
     let copied = copy_whole(from, &tmp).map_err(|e| e.to_string()).and_then(|()| {
         #[cfg(test)]
         super::seams::before_rename(to);
-        put_over(&tmp, to, seen, late)
+        put_over(&tmp, to, seen, copy, late)
     });
     copied.inspect_err(|_| drop(std::fs::remove_file(&tmp)))
 }
@@ -129,7 +113,7 @@ fn copy_to_free(pak: &Path, n: u32) -> std::io::Result<PathBuf> {
 pub fn keep(pak: &Path) -> Result<PathBuf, String> {
     let fail = |e: std::io::Error| format!("could not keep a copy of {}: {e}", file_name(pak));
     clean_up(pak.parent().unwrap_or(pak));
-    let there = list(pak).map_err(fail)?;
+    let there = list_backups(pak).map_err(fail)?;
     if let Some(b) = there.iter().rev().find(|b| same_bytes(pak, b).unwrap_or(false)) {
         return Ok(b.clone());
     }
@@ -149,9 +133,24 @@ fn next_no(there: &[PathBuf]) -> u32 {
     there.last().map_or(0, |p| file_name(p).rsplit(".bak").next().and_then(|n| n.parse().ok()).unwrap_or(1)) + 1
 }
 
+/// What became of a file that was replaced.
+pub enum Old {
+    Gone,
+    /// Its backup was lost, so it is the backup now.
+    Backup(PathBuf),
+    /// It is still here, but it could not be deleted.
+    Left(PathBuf),
+}
+
 /// Moves `new` to `pak`, in place of the file that was `seen` there. What another program put there since is kept, and named in `late`.
-pub fn put_over(new: &Path, pak: &Path, seen: Stamp, late: &mut Vec<PathBuf>) -> Result<(), String> {
+/// `copy` is the backup made of that file; none when it is a pack of ours that needs no copy. When the copy is
+/// lost by now, the file itself is kept.
+pub fn put_over(new: &Path, pak: &Path, seen: Stamp, copy: Option<&Path>, late: &mut Vec<PathBuf>) -> Result<Old, String> {
+    let before = late.len();
     let seen = keep_late(pak, seen, late)?;
+    // The last file that came late is the one there now.
+    let came = (late.len() > before).then(|| late.len() - 1);
+    let copy = came.map(|n| late[n].clone()).or(copy.map(Path::to_path_buf));
     #[cfg(test)]
     super::seams::step();
     // The old file goes to a backup name first: a crash in between leaves it where it can be put back from.
@@ -172,13 +171,18 @@ pub fn put_over(new: &Path, pak: &Path, seen: Stamp, late: &mut Vec<PathBuf>) ->
             }
         }
     }
-    let Some(old) = old else { return put.map_err(|e| moves::why(&e)) };
+    let Some(old) = old else { return put.map(|()| Old::Gone).map_err(|e| moves::why(&e)) };
     match put {
-        // Its own copy was made before, where it needs one.
-        Ok(()) => {
-            remove_soon(&old);
-            Ok(())
-        }
+        // Another window, or the creator, may have deleted the copy since. Then the file itself can have its name now.
+        Ok(()) if copy.is_some_and(|c| same_place(&old, &c) || !same_bytes(&old, &c).unwrap_or(false)) => match came {
+            Some(n) => {
+                late[n] = old;
+                Ok(Old::Gone)
+            }
+            None => Ok(Old::Backup(old)),
+        },
+        Ok(()) if remove_soon(&old) => Ok(Old::Gone),
+        Ok(()) => Ok(Old::Left(old)),
         Err(e) => match moves::move_new(&old, pak) {
             Ok(()) => Err(moves::why(&e)),
             Err(_) => Err(format!("{}. The file that was there is {} now", moves::why(&e), old.display())),
@@ -186,14 +190,17 @@ pub fn put_over(new: &Path, pak: &Path, seen: Stamp, late: &mut Vec<PathBuf>) ->
     }
 }
 
-/// Deletes `p`, also when a virus scanner has it open for a moment. Else it stays as one backup more.
-fn remove_soon(p: &Path) {
-    for _ in 0..10 {
-        match std::fs::remove_file(p) {
-            Err(e) if e.kind() != ErrorKind::NotFound => std::thread::sleep(std::time::Duration::from_millis(100)),
-            _ => return,
+/// Deletes `p`, also when a virus scanner has it open for some seconds. False when it is still there.
+fn remove_soon(p: &Path) -> bool {
+    (0..=50).any(|n| {
+        let wait = n > 0;
+        #[cfg(test)]
+        let wait = !super::seams::before_delete(p) && wait;
+        if wait {
+            std::thread::sleep(std::time::Duration::from_millis(100));
         }
-    }
+        !std::fs::remove_file(p).is_err_and(|e| e.kind() != ErrorKind::NotFound)
+    })
 }
 
 /// Keeps copies of what another program put at `pak` since it was `seen`, and returns how it is seen now.
@@ -211,27 +218,9 @@ fn keep_late(pak: &Path, mut seen: Stamp, late: &mut Vec<PathBuf>) -> Result<Sta
     Err(format!("another program is still writing {}. Try again when it is done", file_name(pak)))
 }
 
-/// The paths as they are told, one after another.
-pub fn listing(files: &[PathBuf]) -> Option<String> {
-    (!files.is_empty()).then(|| files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "))
-}
-
 /// The error `e`, with where the files are that another program put there meanwhile.
 pub fn with_late(e: String, late: &[PathBuf]) -> String {
     listing(late).map_or(e.clone(), |l| format!("{e}. What was put there meanwhile is kept as {l}"))
-}
-
-/// What is in an archive, whatever its name and the order of its files: every path, size and checksum.
-pub fn content_of(v: &VpkArchive) -> String {
-    let mut sum = 0u64;
-    for e in v.entries() {
-        let mut h = 0xcbf2_9ce4_8422_2325u64;
-        for b in e.path().bytes().map(|b| b.to_ascii_lowercase()).chain(e.size().to_le_bytes()).chain(e.crc().to_le_bytes()) {
-            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
-        }
-        sum = sum.wrapping_add(h);
-    }
-    format!("{}-{sum:016x}", v.entries().len())
 }
 
 fn content_at(p: &Path) -> Option<String> {
@@ -276,17 +265,6 @@ pub struct Packs {
     before: BTreeMap<String, Option<String>>,
 }
 
-/// A file by its folder and name, however its path is written.
-fn place(p: &Path) -> String {
-    let dir = p.parent().and_then(|d| d.canonicalize().ok());
-    dir.map_or_else(|| p.to_path_buf(), |d| d.join(file_name(p))).to_string_lossy().to_lowercase()
-}
-
-/// Whether both are the same file by folder and name; it need not be there.
-pub fn same_place(a: &Path, b: &Path) -> bool {
-    place(a) == place(b)
-}
-
 fn packs_file(pak: &Path) -> PathBuf {
     extra::data_for(pak).join("packs.json")
 }
@@ -325,6 +303,11 @@ impl Packs {
         self.of(state, p).is_some()
     }
 
+    /// `has`, by what is in the file now.
+    pub fn made(&self, p: &Path) -> bool {
+        content_at(p).is_some_and(|c| self.packs.contains_key(&c))
+    }
+
     fn of(&self, state: &AppState, p: &Path) -> Option<&Pack> {
         self.packs.get(&content_known(state, p)?)
     }
@@ -351,7 +334,7 @@ pub fn begin(pak: &Path, first: bool) {
     }
 }
 
-fn now() -> u64 {
+pub fn now() -> u64 {
     #[cfg(test)]
     if let Some(t) = *held(&super::seams::NOW) {
         return t;
@@ -470,7 +453,7 @@ pub struct ForSaves {
 fn only_for_saves(state: &AppState, dir: &Path) -> Vec<PathBuf> {
     let any = dir.join("pak01_dir.vpk");
     let (all, made_on) = (Packs::read(&any), made_on(&extra::save_dir_for(&any)));
-    let paks = (1..=99).map(|n| dir.join(format!("pak{n:02}_dir.vpk")));
+    let paks = every_pak_name().map(|n| dir.join(n));
     paks.flat_map(|p| old_packs(state, &all, made_on.as_ref(), &p)).filter(|(_, needed)| *needed).map(|(p, _)| p).collect()
 }
 
@@ -489,14 +472,18 @@ pub struct Freed {
 }
 
 /// Deletes the packs that `for_saves` tells. The saves stay.
-#[tauri::command(async)]
-pub fn backups_free(state: State<AppState>) -> Result<Freed, String> {
+#[tauri::command]
+pub async fn backups_free<R: Runtime>(app: AppHandle<R>) -> Result<Freed, AppError> {
+    run_blocking(move || free(&app.state::<AppState>())).await
+}
+
+fn free(state: &State<AppState>) -> Result<Freed, AppError> {
     let _one = held(&state.files);
-    let dir = super::addons_dir(&*open_archive(&state)?).ok_or("the game's addons folder was not found")?;
+    let dir = super::addons_dir(&*open_archive(state)?).ok_or("the game's addons folder was not found")?;
     #[cfg(test)]
     super::seams::not_the_games(&dir);
     let mut freed = Freed { deleted: Vec::new(), left: Vec::new() };
-    for p in only_for_saves(&state, &dir) {
+    for p in only_for_saves(state, &dir) {
         match std::fs::remove_file(&p) {
             Ok(()) => freed.deleted.push(file_name(&p)),
             Err(e) => freed.left.push(format!("{} ({e})", file_name(&p))),
@@ -545,6 +532,11 @@ pub fn is_under(notes: &Path, dir: &Path, content: &str) -> bool {
     super::saves::made_on(dir).is_some_and(|m| installed(notes).iter().any(|i| i.pack == content && i.original == m))
 }
 
+/// The file of notes about packs in the save folder `dir`, when there is one.
+pub fn notes_in(dir: &Path) -> Option<PathBuf> {
+    Some(dir.join(INSTALLED)).filter(|f| f.is_file())
+}
+
 /// Adds what is noted beside the save in `from` to the notes in `to`: the packs are still there, whichever save counts.
 pub fn join_notes(from: &Path, to: &Path) -> Result<(), String> {
     let mut all = installed(to);
@@ -583,7 +575,7 @@ pub enum Fits {
 pub fn near(save_dir: &Path, opened: &Path) -> Vec<PathBuf> {
     let noted = installed(save_dir).into_iter().filter_map(|i| Some(i.backup.split_once(".bak")?.0.to_string()));
     let paks: BTreeSet<String> = noted.chain([file_name(opened)]).collect();
-    let folders = opened.ancestors().skip(1).take(if opened.parent().is_some_and(|d| d.ends_with(super::DISABLED)) { 2 } else { 1 });
+    let folders = opened.ancestors().skip(1).take(if opened.parent().is_some_and(|d| d.ends_with(DISABLED)) { 2 } else { 1 });
     let others = folders.flat_map(|d| paks.iter().map(|p| d.join(p))).filter(|p| p != opened).flat_map(|p| of(&p));
     of(opened).into_iter().chain(others).collect()
 }
@@ -613,17 +605,12 @@ pub fn fits(save_dir: &Path, saved: &str, top: &VpkArchive, opened: &Path) -> Fi
     if let Some(p) = found.iter().find(whole) {
         return Fits::Under(p.clone());
     }
-    let there = found.iter().filter_map(|p| holds(p, &original)).any(|v| torn::missing_parts(&v, opened, false).is_empty());
+    let there = found.iter().filter_map(|p| holds(p, &original)).any(|v| missing_parts(&v, opened, false).is_empty());
     if there {
         Fits::InParts
     } else {
         Fits::Bare
     }
-}
-
-/// The numbered parts of an archive go by its name, which a backup has not.
-pub fn in_one_file(v: &VpkArchive) -> bool {
-    v.entries().iter().all(|e| e.archive_index() == s2_vpk::EMBEDDED_ARCHIVE)
 }
 
 /// The opened file is a pack this app installed: it has changes in it already.
@@ -713,6 +700,9 @@ pub fn listed(state: &AppState, packs: &Packs, pak: &Path) -> Vec<Backup> {
 pub struct Restored {
     /// Where the file that stood there is kept now, or those that came while this was done.
     kept: Option<String>,
+    /// Where that file still is, when it could not be deleted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    left: Option<String>,
     /// The edits lie on this other file now.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     moved: bool,
@@ -722,50 +712,67 @@ pub struct Restored {
 }
 
 /// Puts a backup back in place of its pak. The pak that stood there is kept too, unless this app packed it.
-#[tauri::command(async)]
-pub fn backup_restore(pak: String, backup: String, state: State<AppState>) -> Result<Restored, String> {
+#[tauri::command]
+pub async fn backup_restore<R: Runtime>(app: AppHandle<R>, pak: String, backup: String) -> Result<Restored, AppError> {
+    run_blocking(move || restore(&app.state::<AppState>(), &pak, &backup)).await
+}
+
+fn restore(state: &State<AppState>, pak: &str, backup: &str) -> Result<Restored, AppError> {
     let _one = held(&state.files);
-    let layers = open_archive(&state)?;
+    let layers = open_archive(state)?;
     let dir = super::addons_dir(&layers).ok_or("the game's addons folder was not found")?;
-    let out = dir.join(&pak);
-    let from = of(&out).into_iter().find(|p| file_name(p) == backup).filter(|_| is_pak_name(&pak));
+    let out = dir.join(pak);
+    let from = of(&out).into_iter().find(|p| file_name(p) == backup).filter(|_| is_pak_name(pak));
     let from = from.ok_or_else(|| format!("{backup}: there is no such backup of {pak}"))?;
     let v = VpkArchive::open(&from).map_err(|e| format!("{backup}: {e}"))?;
-    let missing = torn::missing_parts(&v, &out, true);
-    if !missing.is_empty() {
-        if let Some(other) = torn::with_parts_of(&v, &out) {
-            let to = file_name(&(1..).map(|n| named(&other, n)).find(|p| !p.exists()).unwrap_or_default());
-            return Err(format!(
-                "{backup} was not put back: its mod comes in several files, and they belong to {} now, because the mod got another number when it was turned on. Rename {backup} to {to} in {}, then put it back from there.",
-                file_name(&other),
-                dir.display()
-            ));
-        }
-        let missing = missing.join(", ");
-        return Err(format!(
-            "{backup} was not put back: its mod comes in several files, and these are missing in {}, damaged or from another mod: {missing}. If you turned the mod off, they are in {}.",
-            dir.display(),
-            super::DISABLED
-        ));
-    }
+    has_its_parts(&v, backup, &out)?;
     let content = content_of(&v);
     #[cfg(test)]
     super::seams::not_the_games(&dir);
+    super::install::not_in_game(&out, "replaced", "")?;
     let seen = stamp(&out);
     let has_edits = EditCounts::of(&state.edits()).total() > 0;
-    let lie_on_it = has_edits && held(&state.replaced).is_none() && is_same_file(&out, &opened_path(&state, &layers));
+    let lie_on_it = has_edits && held(&state.replaced).is_none() && is_same_file(&out, &opened_path(state, &layers));
     let ours = held(&state.packed).get(&out).is_some_and(|w| w.mine && w.stamp == seen) && !lie_on_it && !has_saves_on(&out);
-    let kept = if out.exists() && !ours { vec![keep(&out)?] } else { Vec::new() };
+    let kept = if out.exists() && !ours { Some(keep(&out)?) } else { None };
     let mut late = Vec::new();
-    let put = copy_over(&from, &out, seen, &mut late).map_err(|e| with_late(e, &late));
-    put.map_err(|e| format!("could not put {backup} back: {e}. Close Deadlock if it is running."))?;
+    let put = copy_over(&from, &out, seen, kept.as_deref(), &mut late).map_err(|e| with_late(e, &late));
+    let old = put.map_err(|e| format!("could not put {backup} back: {e}. Close Deadlock if it is running."))?;
+    let (kept, left) = match old {
+        Old::Gone => (kept, None),
+        Old::Backup(p) => (Some(p), None),
+        Old::Left(p) => (kept, Some(p.display().to_string())),
+    };
+    let kept: Vec<PathBuf> = kept.into_iter().collect();
     held(&state.packed).remove(&out);
-    let opened = is_same_file(&out, &opened_path(&state, &layers));
+    super::install::arrived(&out);
+    let opened = is_same_file(&out, &opened_path(state, &layers));
     if opened {
-        super::read_opened_again(&state, &layers, &out)?;
+        super::read_opened_again(state, &layers, &out)?;
     }
     let moved = opened && has_edits && content != content_of(layers.top());
-    Ok(Restored { kept: listing(if late.is_empty() { &kept } else { &late }), moved, ours: moved && Packs::read(&out).packs.contains_key(&content) })
+    let ours = moved && Packs::read(&out).packs.contains_key(&content);
+    Ok(Restored { kept: listing(if late.is_empty() { &kept } else { &late }), left, moved, ours })
+}
+
+/// Fails when the mod `v` in this `backup` would miss a numbered part at `out`.
+fn has_its_parts(v: &VpkArchive, backup: &str, out: &Path) -> Result<(), String> {
+    let missing = missing_parts(v, out, true);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let dir = out.parent().unwrap_or(out).display();
+    if let Some(other) = with_parts_of(v, out) {
+        let to = file_name(&(1..).map(|n| named(&other, n)).find(|p| !p.exists()).unwrap_or_default());
+        return Err(format!(
+            "{backup} was not put back: its mod comes in several files, and they belong to {} now, because the mod got another number when it was turned on. Rename {backup} to {to} in {dir}, then put it back from there.",
+            file_name(&other)
+        ));
+    }
+    Err(format!(
+        "{backup} was not put back: its mod comes in several files, and these are missing in {dir}, damaged or from another mod: {}. If you turned the mod off, they are in {DISABLED}.",
+        missing.join(", ")
+    ))
 }
 
 #[cfg(test)]
@@ -811,17 +818,22 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn a_file_that_a_scanner_has_open_is_deleted_when_it_is_free() {
+        use crate::seams;
         use std::os::windows::fs::OpenOptionsExt;
+        let _alone = held(&seams::ALONE);
         let p = std::env::temp_dir().join(format!("df-soon-{}", std::process::id()));
         std::fs::write(&p, "old").unwrap();
         let open = std::fs::OpenOptions::new().read(true).share_mode(1).open(&p).unwrap();
         assert!(std::fs::remove_file(&p).is_err());
-        let scan = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(250));
-            drop(open);
-        });
-        remove_soon(&p);
+        let (mine, mut open, mut tries) = (p.clone(), Some(open), 0);
+        *held(&seams::BEFORE_DELETE) = Some(Box::new(move |at| {
+            tries += u32::from(at == mine);
+            if tries == 20 {
+                drop(open.take());
+            }
+        }));
+        assert!(remove_soon(&p));
+        *held(&seams::BEFORE_DELETE) = None;
         assert!(!p.exists());
-        scan.join().unwrap();
     }
 }

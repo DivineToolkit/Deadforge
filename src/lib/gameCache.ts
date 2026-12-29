@@ -5,14 +5,12 @@ import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
 import { drawModel } from "../components/modelThumb";
 import { toast } from "./toast";
+import type { Doing } from "./cacheText";
 
 export type { CacheInfo, CacheMode };
 
-/** What each choice takes for the whole game, measured in December 2026. */
-export const NEEDS: Record<"pictures" | "all", { bytes: number; minutes: string }> = {
-  pictures: { bytes: 0.21e9, minutes: "15 minutes" },
-  all: { bytes: 2.2e9, minutes: "20 minutes" },
-};
+/** The bytes each choice takes for the whole game, measured in December 2026. */
+export const NEEDS: Record<"pictures" | "all", number> = { pictures: 0.21e9, all: 2.2e9 };
 export const size = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`);
 
 let info: CacheInfo | null = null;
@@ -30,14 +28,26 @@ const set = (i: CacheInfo) => {
   subs.forEach((f) => f());
 };
 
-export const useCache = () =>
-  useSyncExternalStore(
-    (f) => {
-      subs.add(f);
-      return () => subs.delete(f);
-    },
-    () => info,
-  );
+const subscribe = (f: () => void) => {
+  subs.add(f);
+  return () => subs.delete(f);
+};
+export const useCache = () => useSyncExternalStore(subscribe, () => info);
+
+let doing: Doing = null;
+export const useDoing = () => useSyncExternalStore(subscribe, () => doing);
+const during = async (what: Doing, answer: Promise<void>) => {
+  const say = (d: Doing) => {
+    doing = d;
+    subs.forEach((f) => f());
+  };
+  say(what);
+  try {
+    await answer;
+  } finally {
+    say(null);
+  }
+};
 
 let drawing = false;
 /** Draw the models the backend hands out, until there are none left. */
@@ -63,7 +73,7 @@ async function draw() {
   }
 }
 
-/** Read how it stands, and go on with what is missing (after a game update, say). */
+/** Read how it stands, and go on with what is missing (after a game update, say), unless it was paused. */
 export async function beginCache() {
   await listen<CacheInfo>("game-cache", (e) => {
     const first = e.payload.running && e.payload.total > 0;
@@ -72,7 +82,7 @@ export async function beginCache() {
   });
   set(await call("cache_info"));
   // Not while the app is still starting.
-  if (info?.mode && info.mode !== "off" && info.game) setTimeout(() => void startCache(), 4000);
+  if (info?.mode && info.mode !== "off" && info.game) setTimeout(() => void run(call("cache_start", { mode: null, launch: true })), 4000);
 }
 
 const run = async (answer: Promise<CacheInfo>) => {
@@ -83,7 +93,7 @@ const run = async (answer: Promise<CacheInfo>) => {
     set(await call("cache_info"));
   }
 };
-export const startCache = (mode?: CacheMode) => run(call("cache_start", { mode: mode ?? null }));
-export const stopCache = () => run(call("cache_stop"));
-export const deleteCache = () => run(call("cache_delete"));
+export const startCache = (mode?: CacheMode) => run(call("cache_start", { mode: mode ?? null, launch: false }));
+export const stopCache = () => during("pausing", run(call("cache_stop")));
+export const deleteCache = () => during("deleting", run(call("cache_delete")));
 export const moveCache = (folder: string | null) => run(call("cache_folder", { folder }));

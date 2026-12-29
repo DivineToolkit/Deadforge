@@ -1,6 +1,6 @@
 //! The binary replies to the page, little-endian and 4-byte aligned; `src/effects/packet.ts` reads them.
 //!
-//! Frames: magic, generation, number of frames; per frame: tick, seconds (f32), particles alive, 1 when ended, sprites and
+//! Frames: magic, generation, number of frames, plus [`STALE`] while they go by an earlier view; per frame: tick, seconds (f32), particles alive, 1 when ended, sprites and
 //! strips left out for a value that is no number, where the whole effect counts as being when the game draws far to near and what
 //! it adds to how far that is (four floats), number of systems, particles alive in each, number of batches; per batch:
 //! its kind, renderer, number of textures, number of records. Sprites (0) and strips (1): [`PARAMS`] floats, for strips the
@@ -17,8 +17,8 @@
 //! rows from the world into the box of side 1, linear colour and alpha, glow, width of the edge, whether and how softly the
 //! alpha cuts, strength of colour and glow, whether only what faces the middle has it, greyness.
 //!
-//! Model: magic, number of pieces; for each piece: number of vertices and of indices, 1 when bones hold it, places, normals
-//! and texture coordinates as floats, colours in bytes, for each vertex four bones (u16, counted among those that hold a vertex) and how much each holds (u8), indices.
+//! Model: magic, number of pieces; for each piece: number of vertices and of indices, 1 when bones hold it plus 2 when it has
+//! a second set of texture coordinates, places, normals, texture coordinates and the second set as floats, colours in bytes, for each vertex four bones (u16, counted among those that hold a vertex) and how much each holds (u8), indices.
 //!
 //! Hero: magic, number of bones and of moments, seconds of one round (f32); for each moment and bone, from its parent: a turn (x, y, z, w),
 //! a place and a size.
@@ -26,12 +26,12 @@
 //! Texture: magic, 1 for half floats, width, height, mips, number of sheet sequences; per sequence four rows of 256
 //! four-float texels (blend at the slot's start and end, clamp, total time; crop; first rect; second rect); then the mips.
 
-pub const FRAMES: u32 = u32::from_le_bytes(*b"DFXD");
+pub const FRAMES: u32 = u32::from_le_bytes(*b"DFXE");
 pub const TEXTURE: u32 = u32::from_le_bytes(*b"DFT1");
-pub const MODEL: u32 = u32::from_le_bytes(*b"DFM2");
+pub const MODEL: u32 = u32::from_le_bytes(*b"DFM3");
 pub const MOTION: u32 = u32::from_le_bytes(*b"DFH1");
 /// Floats a batch holds for its renderer.
-pub const PARAMS: usize = 22;
+pub const PARAMS: usize = 24;
 /// Floats a batch holds for each texture.
 pub const TEXTURE_PARAMS: usize = 8;
 /// Floats that a surface has for one piece or one cable.
@@ -44,6 +44,8 @@ pub const LAMP: usize = 19;
 pub const DECAL_VALUES: usize = crate::decal::VALUES;
 
 const COUNT_AT: usize = 8;
+/// Added to the number of frames.
+pub const STALE: u32 = 1 << 31;
 
 pub(crate) fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend(v.to_le_bytes());
@@ -97,8 +99,8 @@ impl Frames {
         self.count += 1;
     }
 
-    pub fn finish(mut self) -> Vec<u8> {
-        self.patch(COUNT_AT, self.count);
+    pub fn finish(mut self, stale: bool) -> Vec<u8> {
+        self.patch(COUNT_AT, self.count | if stale { STALE } else { 0 });
         self.out
     }
 

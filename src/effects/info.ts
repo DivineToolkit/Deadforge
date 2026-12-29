@@ -37,6 +37,8 @@ export type TextureUse = {
 };
 /** A map of normals: it bends the light on a sprite. */
 export type Relief = { texture: number; strength: number };
+/** Between two frames of a sheet it moves the first two textures; `reach` is how far at most, in widths and heights of the first. */
+export type Motion = { texture: number; reach: [number, number] };
 /** It shows what is behind it, shifted by its textures; `solid` covers that wholly. */
 export type Refract = { solid: boolean };
 /** A band of the texture's alpha in one colour, linear; it comes in from `start0` to `start1` and goes from `end0` to `end1`. */
@@ -84,6 +86,8 @@ export type RendererInfo = {
   textures: TextureUse[];
   /** With it no colour is added of the sprite itself. */
   relief: Relief | null;
+  /** Null where the first texture has no sheet or is not a plain one. */
+  motion: Motion | null;
   refract: Refract | null;
   /** Its textures are read as they are stored, never as sRGB. */
   as_stored: boolean;
@@ -92,6 +96,8 @@ export type RendererInfo = {
   draws: "sprites" | "strips" | "models" | "cables" | "lights" | "decals";
   /** Models before it hide it. */
   depth_test: boolean;
+  /** It shows only where something solid stands before it. */
+  behind: boolean;
   /** Of cables: an index into the surfaces, and the corners round the tube when they are set. */
   surface: number | null;
   sides: number | null;
@@ -102,6 +108,8 @@ export type Surface = {
   /** Indices into the textures: colour, second alpha, where the tint takes hold, where it glows, how wide its outline is, its
    *  details, where they show, where it shakes. */
   textures: (number | null)[];
+  /** Which of them lie by the second set of texture coordinates; of the colour's that is only its alpha. */
+  second_uv: boolean[];
   /** The mean of its colour texture, linear. */
   mean: [number, number, number];
   alpha: "none" | "cut" | "blend";
@@ -141,6 +149,8 @@ export type Decal = {
   upright: boolean;
   /** Its colour is multiplied onto the floor's. */
   multiplies: boolean;
+  /** How far the picture goes before it repeats, in the world; 0: as far as its box. */
+  tile: [number, number];
   left_out: string[];
 };
 /** The random numbers: read from the game the rules were checked with, from a changed one, or not found. */
@@ -178,8 +188,9 @@ export type PointUse = {
   from: Origin;
   /** What the file has, when the ability's code counts over it. */
   filed: Vec3 | null;
-  /** What the code puts there; `sure`: read in that ability's own code; `known`: with all of its numbers. */
-  code: { what: string; sure: boolean; known: boolean; chosen: boolean } | null;
+  /** What the code puts there; `sure`: read in that ability's own code; `known`: with all of its numbers;
+   *  `enough`: with all of them that the effect reads. */
+  code: { what: string; sure: boolean; known: boolean; enough: boolean; chosen: boolean } | null;
   /** Numbers that may show something, for one that nothing places. */
   hint: Vec3 | null;
   /** What the game attaches it to, such as "follows the origin of the hero". */
@@ -196,6 +207,10 @@ export type Playable = {
   session: number | null;
   /** It changes with the place it is looked at from. */
   watches: boolean;
+  /** No starter was found for it in the game's data and code, and no ability is chosen. */
+  unstarted: boolean;
+  /** What the hero plays instead of standing idle, as the author of the effect had it. */
+  pose: string | null;
   table: Table;
   points: PointUse[];
   /** Point 0: where the effect stands. */
@@ -263,7 +278,7 @@ export function countText(n: Counts): string {
   return [`${n.exact} of ${all} parts run as in the game`, n.about && `${n.about} about right`, n.unsure && `${n.unsure} not compared with it`, n.missing && `${n.missing} missing`].filter(Boolean).join(", ") + ".";
 }
 
-export type Verdict = "exact" | "seeded" | "close" | "not" | "edited";
+export type Verdict = "exact" | "seeded" | "close" | "not" | "sound" | "unused" | "edited";
 
 /** What an effect that is carried around does otherwise in the game: said even when all of it is exact. */
 export const standText = ({ stand }: Pick<Playable, "stand">): string | null =>
@@ -306,6 +321,35 @@ export const needsBackdrop = (info: Playable) => info.renderers.length > 0 && in
 export const wantsHero = (info: Playable): string | null =>
   info.on_hero && !info.hero && !info.probe?.most_drawn ? "This effect plays on a hero, and nobody stands here. Pick a hero on the right to see it." : null;
 
+/** Everything that would draw in it plays a sound instead. */
+export function onlySound(info: EffectInfo | JointInfo): boolean {
+  if ("members" in info && info.missing.length) return false;
+  const lists = "members" in info ? shownMembers(info).flatMap((m) => m.lists) : info.lists;
+  const parts = lists.filter((l) => l.name === "Renderers").flatMap((l) => running([l], l.name));
+  return parts.length > 0 && parts.every(sounds);
+}
+const sounds = (p: Part) => p.reasons.some((r) => /plays a sound at its particles/.test(r));
+/** One layer of several: it starts effects that do not play with it here. */
+export const isLayer = (info: EffectInfo | JointInfo) => !("members" in info) && info.children.some((c) => !c.disabled);
+/** What is said of it then. */
+export function soundText(info: EffectInfo | JointInfo): string {
+  if (!isLayer(info)) return "It is only a sound: there is nothing to see in the game either. The sound is not played here.";
+  return "Alone it is only a sound, which is not played here. Its child effects may draw: play them together, or open one on the right.";
+}
+
+/** A part that runs would draw in the game and does not here. */
+export function lacksDrawing(info: EffectInfo | JointInfo): boolean {
+  const lists = "members" in info ? shownMembers(info).flatMap((m) => m.lists) : info.lists;
+  return lists.some((l) => l.name === "Renderers" && running([l], l.name).some((p) => p.state === "missing" && !sounds(p)));
+}
+/** What is said while nothing of an effect is drawn that draws at other moments. `best`: the second that shows most, if known.
+ *  `lacks`: the game may draw now what is missing here. `changed`: parts are off or points moved, so it may never show. */
+export function quietText({ best, playing, lacks, changed }: { best: number | null; playing: boolean; lacks: boolean; changed: boolean }): string {
+  const now = `Nothing is drawn ${lacks ? "here " : ""}at this moment.`;
+  if (changed) return now;
+  return `${now}${best && best >= 0.1 ? ` It shows most at about ${best.toFixed(1)} s.` : ""} ${playing ? "Start it over" : "Play it"} or drag the time slider to see it.`;
+}
+
 /** Why there is nothing to see, or null when something is drawn. */
 export function nothingSeen(info: EffectInfo): string | null {
   if (info.session == null) return "The game's random number table was not found, so the effect does not play. You can play it with other numbers: see the right side.";
@@ -315,6 +359,7 @@ export function nothingSeen(info: EffectInfo): string | null {
   const lacks = (name: string) => parts(name).filter((p) => p.state === "missing").map((p) => className(p.class));
   const [emitters, renderers] = [parts("Emitters"), parts("Renderers")];
   const kids = info.children.length ? " Its child effects may: play them together, or open one on the right." : "";
+  if (onlySound(info)) return soundText(info);
   if (!renderers.length) return `This file draws nothing itself.${kids}`;
   if (lacks("Renderers").length === renderers.length) return `The preview cannot draw ${words(lacks("Renderers"))} yet, and this effect draws with nothing else.${kids}`;
   if (!emitters.length) return `This file has no emitter that runs, so no particles are made.${kids}`;
@@ -344,6 +389,7 @@ export const shownMembers = ({ members, part }: Pick<JointInfo, "members" | "par
 export function nothingTogether(info: JointInfo): string | null {
   if (info.session == null) return "The game's random number table was not found, so nothing plays.";
   if (info.probe?.most_drawn) return null;
+  if (onlySound(info)) return soundText(info);
   if (wantsHero(info)) return wantsHero(info);
   if (info.probe?.broken) return brokenText(info.points.length > 0);
   const drawing = shownMembers(info).filter((m) => running(m.lists, "Renderers").length);

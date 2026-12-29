@@ -1,14 +1,18 @@
 // The list of effects, in groups: the game has some eighteen thousand.
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { LayoutGrid, Loader2, Plus, SlidersHorizontal } from "lucide-react";
 import FindBox from "../components/FindBox";
 import { usePane } from "../components/PaneGrip";
 import GroupList, { type ListItem } from "../components/GroupList";
 import { toggleStar, useMarks } from "../lib/marks";
+import { timeLeft } from "../lib/cacheText";
+import type { CacheInfo } from "../lib/commands.gen";
 import { memory, remember } from "../lib/settings";
-import { abilityLabels, effectGroup, effectName, filterEffects, isTest, joinNamed, MY_MOD, OTHERS, SHARED, shownFolder, withoutTests, type EffectFile } from "./list";
+import { abilityLabels, effectGroup, effectName, filterEffects, isTest, joinNamed, MY_MOD, OUTSIDE, SHARED, shownFolder, withoutTests, type EffectFile } from "./list";
 import Still from "./Still";
+import { countGrades, GRADES, type Grade, type Grades } from "./grades";
 import { KINDS, readText, type Ability, type Kind, type Known, type Plays } from "./tree";
+import { grouped } from "../lib/numbers";
 
 type Tab = "all" | "stars" | "recent" | "mod";
 const NOTHING: Record<Tab, string> = {
@@ -21,7 +25,8 @@ const NOTHING: Record<Tab, string> = {
 type Props = {
   files: EffectFile[];
   picked: string | null;
-  onPick: (path: string) => void;
+  /** `from`: the codes of the ability or item that the list is narrowed to. */
+  onPick: (path: string, from?: string[]) => void;
   search: string;
   setSearch: (s: string) => void;
   /** What the index says; null while the game's files are read. */
@@ -32,13 +37,16 @@ type Props = {
   abilities: Ability[];
   /** Heroes' code names to the names players know. */
   heroes: Record<string, string>;
+  grades: Grades;
+  /** Begins to grade every effect, or goes on; null while it is not known what starts them. */
+  grade: (() => void) | null;
   /** Opens the library of emitters. */
   library: () => void;
   /** Begins an effect from nothing. */
   make: () => void;
 };
 
-export default function EffectList({ files, picked, onPick, search, setSearch, known, indexFault, read, abilities, heroes, library, make }: Props) {
+export default function EffectList({ files, picked, onPick, search, setSearch, known, indexFault, read, abilities, heroes, grades, grade, library, make }: Props) {
   const [hero, setHero] = useState("");
   const [ability, setAbility] = useState("");
   const [kind, setKind] = useState<Kind | "">("");
@@ -49,6 +57,9 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
   // As it was when the tab was picked: an effect opened from it must not jump to the top.
   const [recent, setRecent] = useState(opened);
   const [pictures, setPictures] = useState(() => memory().effectPictures !== false);
+  const [graded, setGraded] = useState<Grade | "">("");
+  useSyncExternalStore(grades.subscribe, () => grades.step);
+  const gradeOf = grades.of;
   /** The developers' tries and what the game gives no name are listed too. */
   const [internal, setInternal] = useState(false);
   const { pane, grip } = usePane("effects");
@@ -60,6 +71,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
   const offered = useMemo(() => joinNamed(abilities.filter((a) => (hero ? a.heroes.some((h) => heroes[h] === hero) : !a.heroes.length) && (internal || (a.name && !isTest(a.code))))), [abilities, heroes, hero, internal]);
   // A search finds them all the same.
   const listed = useMemo(() => (internal || search.trim() || shown !== "all" ? files : withoutTests(files, new Set(abilities.flatMap((a) => a.effects)))), [files, abilities, internal, search, shown]);
+  const tries = useMemo(() => files.length - withoutTests(files, new Set(abilities.flatMap((a) => a.effects))).length, [files, abilities]);
   const { named, unnamed } = useMemo(() => abilityLabels(offered), [offered]);
   const many = useMemo(() => new Map(offered.map((a) => [a.code, a.effects.length])), [offered]);
   const options = (of: [string, string][]) =>
@@ -73,12 +85,22 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
     // An ability may start effects of another hero's folder.
     const narrow = { hero: one ? undefined : hero || undefined, paths: one && new Set(one.effects), kind: kind || undefined, plays: plays || undefined };
     const all = filterEffects(listed, search, mine, narrow, known);
-    if (shown !== "stars" && shown !== "recent") return all;
+    const right = graded ? all.filter((f) => gradeOf.get(f.path) === graded) : all;
+    if (shown !== "stars" && shown !== "recent") return right;
     // In the order they were starred or opened.
     const at = new Map((shown === "stars" ? stars : recent).map((p, i) => [p, i]));
-    return all.filter((f) => at.has(f.path)).sort((a, b) => at.get(a.path)! - at.get(b.path)!);
-  }, [listed, search, mine, offered, ability, hero, kind, plays, known, shown, stars, recent]);
-  const isNarrow = !!(hero || ability || kind || plays);
+    return right.filter((f) => at.has(f.path)).sort((a, b) => at.get(a.path)! - at.get(b.path)!);
+  }, [listed, search, mine, offered, ability, hero, kind, plays, known, shown, stars, recent, graded, gradeOf]);
+  // As many as the list shows with nothing else chosen.
+  const counts = useMemo(() => countGrades(listed.map((f) => f.path), gradeOf), [listed, gradeOf]);
+  const done = useMemo(() => countGrades(files.map((f) => f.path), gradeOf).all, [files, gradeOf]);
+  const time = grades.time();
+  const left = !grades.isRunning ? "" : time ? timeLeft({ running: true, time } as CacheInfo) : "working out how long it takes";
+  const from = useMemo(() => {
+    const one = offered.find((a) => a.code === ability);
+    return one && abilities.filter((a) => a.code === one.code || (!!a.name && a.name === one.name)).map((a) => a.code);
+  }, [offered, abilities, ability]);
+  const isNarrow = !!(hero || ability || kind || plays || graded);
   // Below one hero: by ability.
   const abilityOf = useMemo(() => new Map(hero ? offered.filter((a) => a.name).flatMap((a) => a.effects.map((p) => [p, a.name!] as const)) : []), [offered, hero]);
   const items = useMemo(
@@ -96,8 +118,8 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
     [found, shown, hero, abilityOf],
   );
   // Heroes first, then what no hero owns.
-  const shared = useMemo(() => [...[...new Set(items.map((i) => i.group))].filter((g) => g.endsWith(SHARED)).sort((a, b) => a.localeCompare(b)), OTHERS], [items]);
-  const hidden = [kind, plays, internal].filter(Boolean).length;
+  const shared = useMemo(() => [...[...new Set(items.map((i) => i.group))].filter((g) => g.endsWith(SHARED)).sort((a, b) => a.localeCompare(b)), OUTSIDE], [items]);
+  const hidden = [kind, plays, graded, internal].filter(Boolean).length;
   const tabs: [Tab, string, string][] = [
     ["all", "All", "Every effect"],
     ["stars", `Starred${stars.length ? ` ${stars.length}` : ""}`, "The effects you gave a star"],
@@ -153,6 +175,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
               setAbility("");
               setKind("");
               setPlays("");
+              setGraded("");
             }}
           >
             Clear filters
@@ -174,7 +197,17 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
           <option value="partly">Some parts missing</option>
           <option value="nothing">Nothing to see yet</option>
         </select>
-          <label className="vfx-check small efx-internal" title="Also lists the developers' tests, and abilities and items the game gives no name">
+        {done > 0 && (
+          <select className="efx-grade" aria-label="How alike the game it plays" title="How the whole effect plays, with everything it starts" value={graded} onChange={(e) => setGraded(e.target.value as Grade | "")}>
+            <option value="">Any grade</option>
+            {(Object.keys(GRADES) as Grade[]).map((g) => (
+              <option key={g} value={g}>
+                {GRADES[g]} ({grouped(counts[g])})
+              </option>
+            ))}
+          </select>
+        )}
+          <label className="vfx-check small efx-internal" title={`Also lists ${grouped(tries)} tests of the developers, and abilities and items the game gives no name${internal ? "" : ". The counts of the grades leave those tests out"}`}>
             <input
               type="checkbox"
               checked={internal}
@@ -183,7 +216,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
                 if (!offered.find((a) => a.code === ability)?.name) setAbility("");
               }}
             />
-            Show the developers' tests too
+            Show the developers' tests too{tries > 0 && ` (${grouped(tries)})`}
           </label>
           <label className="vfx-check small efx-internal" title="Each is made once, when it is scrolled to. Turn them off if the list is slow on your computer.">
             <input
@@ -198,9 +231,18 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
           </label>
         </>)}
       </div>
+      {done < files.length && (more || done > 0 || grades.isRunning) && (
+        <div className="efx-count muted small">
+          {done > 0 && <span>{`${grouped(done)} of ${grouped(files.length)} graded${left && `, ${left}`}`}</span>}
+          <button className="chip" disabled={!grade} title="Plays the first seconds of every effect once, those that may be exact first. It can take half an hour or more; once it runs, it says how much is left. You can go on working. The grades last until the app closes." onClick={() => (grades.isRunning ? grades.stop() : grade!())}>
+            {grades.isRunning ? "Stop grading" : done ? "Go on grading" : "Grade every effect"}
+          </button>
+        </div>
+      )}
+      {grades.fault && <p className="efx-none small vfx-err">The effects could not be graded: {grades.fault}</p>}
       {indexFault && <p className="efx-none small vfx-err">{indexFault}</p>}
       <div className="efx-count muted small">
-        <span>{found.length === files.length ? `${files.length.toLocaleString("en")} effects` : `${found.length.toLocaleString("en")} of ${files.length.toLocaleString("en")} effects`}</span>
+        <span>{found.length === files.length ? `${grouped(files.length)} effects` : `${grouped(found.length)} of ${grouped(files.length)} effects`}</span>
         {!known && !indexFault && files.length > 0 && (
           <span className="efx-reading" title="The filters below the search, class names and “Started by” work once this is done">
             <Loader2 size={11} className="spin" /> reading parts…{readText(read)}
@@ -211,7 +253,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
         label="Effects"
         items={items}
         picked={picked}
-        onPick={onPick}
+        onPick={(path) => onPick(path, from)}
         openAll={!!search.trim() || isNarrow}
         first={[MY_MOD]}
         last={shared}

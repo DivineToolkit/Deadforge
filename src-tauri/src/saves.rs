@@ -302,8 +302,23 @@ pub fn made_on(dir: &Path) -> Option<String> {
     serde_json::from_slice::<Head>(&std::fs::read(dir.join("manifest.json")).ok()?).ok()?.content
 }
 
-const OLD_NAMES: &str =
-    "The saved changes are from an older Deadforge, which kept an ability's own effects in another way. This one cannot open them. Nothing was changed.";
+const OLD_NAMES: &str = "The saved changes were made by an older version of Deadforge, which kept an ability's own effects in another way. This one cannot open them. Nothing was changed. Make the changes again; when you save, choose \"Keep both\" and the old save stays on disk.";
+const OLDER: &str = "The saved changes were made by an older version of Deadforge, and this one cannot open them. Nothing was changed. Make the changes again; when you save, choose \"Keep both\" and the old save stays on disk.";
+const NEWER: &str = "The saved changes were made by a newer version of Deadforge. Update Deadforge to open them. Nothing was changed.";
+
+/// Why a manifest that is whole, but not as this version writes it, cannot be read; `None` for one that is cut off or garbled.
+fn of_another_version(manifest: &[u8]) -> Option<&'static str> {
+    let v: serde_json::Value = serde_json::from_slice(manifest).ok()?;
+    let v = v.as_object()?;
+    let number = |t: &str| t.split(['.', '-']).take(3).map(|n| n.parse().unwrap_or(0)).collect::<Vec<u64>>();
+    let newer_app = v.get("app").and_then(|a| a.as_str()).is_some_and(|a| number(a) > number(env!("CARGO_PKG_VERSION")));
+    let newer_format = v.get("format").and_then(serde_json::Value::as_u64).is_some_and(|f| f > FORMAT);
+    Some(match () {
+        _ if newer_app || newer_format => NEWER,
+        _ if of_old_names(manifest) => OLD_NAMES,
+        _ => OLDER,
+    })
+}
 
 /// Whether the save holds ability data as Deadforge once wrote it: the names alone.
 fn of_old_names(manifest: &[u8]) -> bool {
@@ -320,9 +335,9 @@ pub fn read(dir: &Path) -> Result<Edits, String> {
         format: Option<u64>,
     }
     if let Some(f) = serde_json::from_slice::<Head>(&bytes).ok().and_then(|h| h.format).filter(|f| *f != FORMAT) {
-        return Err(format!("this save is format {f}, and this Deadforge reads format {FORMAT}"));
+        return Err(if f < FORMAT { OLDER } else { NEWER }.into());
     }
-    let m: Save = serde_json::from_slice(&bytes).map_err(|e| if of_old_names(&bytes) { OLD_NAMES.into() } else { format!("the save is damaged: {e}") })?;
+    let m: Save = serde_json::from_slice(&bytes).map_err(|e| of_another_version(&bytes).map_or_else(|| format!("the save is damaged: {e}"), str::to_string))?;
     let mut seen = BTreeSet::new();
     if let Some((kind, at)) = m.edits.iter().map(|x| x.edit.of()).find(|x| !seen.insert(*x)) {
         return Err(format!("the save is damaged: it holds two {kind} edits of {at}. Nothing was changed."));
@@ -754,11 +769,12 @@ mod tests {
             read(&dir).err().unwrap()
         };
         assert_eq!(refused(r#"{"vpk": "#), "the save is damaged: EOF while parsing a value at line 1 column 8");
-        assert_eq!(refused(r#"{"format": 3, "edits": []}"#), "this save is format 3, and this Deadforge reads format 2");
-        let older = refused(r#"{"vpk": "x", "voice": []}"#);
-        assert!(older.starts_with("the save is damaged: missing field `format`"), "{older}");
-        let short = refused(r#"{"format": 2, "edits": []}"#);
-        assert!(short.starts_with("the save is damaged: missing field `app`"), "{short}");
+        assert_eq!(refused(r#"{"format": 3, "edits": []}"#), NEWER);
+        assert_eq!(refused(r#"{"format": 1, "edits": []}"#), OLDER);
+        // Whole, but not as this version writes it: by its shape, older; by its app's number, newer.
+        assert_eq!(refused(r#"{"vpk": "x", "voice": []}"#), OLDER);
+        assert_eq!(refused(r#"{"format": 2, "edits": []}"#), OLDER);
+        assert_eq!(refused(r#"{"format": 2, "app": "99.0.0", "edits": []}"#), NEWER);
         write(&dir, MadeOn::default(), &every_kind(), &none, &mut Names::default()).unwrap();
         let mut m: Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
         let data = m["edits"].as_array_mut().unwrap().iter_mut().find(|x| x["kind"] == "data").unwrap();

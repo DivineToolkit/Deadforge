@@ -1,8 +1,8 @@
 // The binary replies of `crates/dl-effect`: frames of records, textures and models. Little-endian, 4-byte aligned.
 
-const FRAMES = 0x44584644; // "DFXD"
+const FRAMES = 0x45584644; // "DFXE"
 const TEXTURE = 0x31544644; // "DFT1"
-const MODEL = 0x324d4644; // "DFM2"
+const MODEL = 0x334d4644; // "DFM3"
 const MOTION = 0x31484644; // "DFH1"
 
 /** Where a record holds what the page reads, in floats; `colors` and what else is in bytes too. */
@@ -15,7 +15,7 @@ export type Layout = typeof SPRITE | typeof STRIP;
 export const PARAMS = [
   "selfIllum", "diffuse", "overbright", "addSelf", "desaturation", "minSize", "maxSize", "startFade", "endFade",
   "centerX", "centerY", "depthBias", "featherMin", "featherMax", "featherFilter", "alphaToZero", "alphaToOne", "alphaSoftness",
-  "hue", "saturation", "value", "bends",
+  "hue", "saturation", "value", "motionU", "motionV", "bends",
 ] as const;
 export type Param = (typeof PARAMS)[number];
 export const TEXTURE_PARAMS = 8;
@@ -86,7 +86,8 @@ export type Frame = {
   lights: LampBatch[];
   decals: MarkBatch[];
 };
-export type FramePacket = { generation: number; frames: Frame[] };
+/** `stale`: the frames go by an earlier view, as playing up to here again costs too much. */
+export type FramePacket = { generation: number; stale: boolean; frames: Frame[] };
 
 function reader(buf: ArrayBuffer, magic: number) {
   const view = new DataView(buf);
@@ -113,7 +114,9 @@ function reader(buf: ArrayBuffer, magic: number) {
 export function readFrames(buf: ArrayBuffer): FramePacket {
   const r = reader(buf, FRAMES);
   const generation = r.u32();
-  const count = r.u32();
+  const word = r.u32();
+  // The highest bit.
+  const [stale, count] = [word >>> 31 === 1, word & 0x7fffffff];
   const frames: Frame[] = [];
   for (let i = 0; i < count; i++) {
     const tick = r.u32();
@@ -167,7 +170,7 @@ export function readFrames(buf: ArrayBuffer): FramePacket {
     frames.push({ tick, time, alive, finished, broken, sort, systems, batches, models, cables, lights, decals });
   }
   r.end();
-  return { generation, frames };
+  return { generation, stale, frames };
 }
 
 export const SHEET_SLOTS = 256;
@@ -200,6 +203,8 @@ export type PiecePacket = {
   places: Float32Array<ArrayBuffer>;
   normals: Float32Array<ArrayBuffer>;
   uvs: Float32Array<ArrayBuffer>;
+  /** The second set of texture coordinates; the first where it has none. */
+  seconds: Float32Array<ArrayBuffer>;
   colors: Uint8Array<ArrayBuffer>;
   /** Four bones a vertex and how much each holds it; null when none does. */
   held: { bones: Uint16Array<ArrayBuffer>; weights: Uint8Array<ArrayBuffer> } | null;
@@ -209,10 +214,11 @@ export type PiecePacket = {
 export function readModel(buf: ArrayBuffer): PiecePacket[] {
   const r = reader(buf, MODEL);
   const pieces = Array.from({ length: r.u32() }, () => {
-    const [vertices, indices, bends] = [r.u32(), r.u32(), r.u32() === 1];
+    const [vertices, indices, extras] = [r.u32(), r.u32(), r.u32()];
     const [places, normals, uvs] = [r.floats(vertices * 3), r.floats(vertices * 3), r.floats(vertices * 2)];
+    const seconds = extras & 2 ? r.floats(vertices * 2) : uvs;
     const colors = r.bytes(vertices * 4);
-    const own = bends ? r.bytes(vertices * 12) : null;
+    const own = extras & 1 ? r.bytes(vertices * 12) : null;
     const held = own && { bones: new Uint16Array(vertices * 4), weights: new Uint8Array(vertices * 4) };
     // A vertex has its bones and their weights together.
     for (let i = 0; own && held && i < vertices; i++) {
@@ -220,7 +226,7 @@ export function readModel(buf: ArrayBuffer): PiecePacket[] {
       held.weights.set(own.subarray(i * 12 + 8, i * 12 + 12), i * 4);
     }
     const faces = r.bytes(indices * 4);
-    return { places, normals, uvs, colors, held, faces: new Uint32Array(buf, faces.byteOffset, indices) };
+    return { places, normals, uvs, seconds, colors, held, faces: new Uint32Array(buf, faces.byteOffset, indices) };
   });
   r.end();
   return pieces;

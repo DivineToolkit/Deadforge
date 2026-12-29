@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { countParts, countText, farText, madeAlike, nothingSeen, nothingTogether, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
-import { inShort, remarks, RULES } from "../src/effects/remarks.ts";
+import { countParts, countText, farText, lacksDrawing, madeAlike, nothingSeen, nothingTogether, onlySound, quietText, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
+import { inShort, remarks, RULES, tagNote } from "../src/effects/remarks.ts";
 
 const part = (c, state = "exact") => ({ index: 0, class: c, state, reasons: [], runs: "always", settings: [] });
 const point = (n) => ({ point: n, is_place: true, is_value: false, classes: [], start: [0, 0, 0], from: "open", filed: null, code: null, hint: null, attach: null });
@@ -47,7 +47,14 @@ test("everything that differs from the game is said, with what to do", () => {
   assert.deepEqual(remarks(info({ children: [child(true)] })), []);
   assert.match(said(info({ table: { state: "missing", why: "x" }, session: null })), /It does not play.*Settings/);
   assert.match(said(info({ table: { state: "missing", why: "x" } })), /plays with other random numbers/);
-  assert.match(said(info({ table: { state: "new_build", why: null } })), /same: The game was updated/);
+  assert.match(said(info({ table: { state: "new_build", why: null } })), /same: Your game is not the version/);
+  const order = (state) => said(info({ table: { state, why: null }, members: [], missing: [], lowered: [], unproven: ["The order of some of its sprites was measured in another build of the game than the one that is installed, so it can be wrong."] }));
+  assert.match(order("verified"), /Only the order .* earlier version of the game.*everything else were checked with this version/);
+  assert.match(order("new_build"), /Only the order .* another version of the game/);
+  assert.doesNotMatch(order("new_build"), /everything else/);
+  const both = (state) => remarks(info({ table: { state, why: null }, members: [], missing: [], lowered: [], unproven: ["It is worked out. For some it is a guess: a.", "It was measured in another build of the game than the one that is installed."] })).filter((r) => r.look === "differs");
+  assert.deepEqual(both("verified").map((r) => [r.text, r.detail.length]), [["Some of its layers may lie over each other in another order than in the game: for some it is a guess, and the rest was measured with an earlier version of the game.", 2]], "the order is said once");
+  assert.match(both("new_build")[0].text, /with another version/);
   const open = remarks(info({ points: [{ ...point(1), from: "file" }, point(4), point(5)] }));
   assert.deepEqual(open.map((r) => r.look), ["differs", "maybe"], "what is seen most first");
   assert.match(open[0].todo, /Control points/);
@@ -71,6 +78,14 @@ test("a reason of the engine becomes a plain one, with the engine's own words be
   assert.deepEqual(looks(...of("about", "it lights the floor, the hero and models; how bright those are is only about right")), ["light"]);
   assert.deepEqual(looks(...of("about", "its texture x.vtex_c is not drawn: gone")), ["differs"]);
   assert.deepEqual([looks(...of("about", "m_bNew is set and not run")), looks(...of("unsure", "not proven: a")), looks(...of("missing"))], [["differs"], ["same"], ["differs"]], "what no rule names goes by how the part runs");
+  for (const [why, text] of [
+    ["it goes by the camera, and here that is the one of this picture, not a player's", /where you look from/],
+    ["the wind of a map is not here", /^Wind/],
+    ["its solid outline is read from the game's code and was not compared with the game, where it can be darker", /not compared/],
+  ]) {
+    const [r] = of("unsure", why);
+    assert.ok(r.look === "maybe" && text.test(r.text), why);
+  }
   for (const r of [...bent, ...of("missing"), ...of("unsure", "a")]) assert.doesNotMatch(r.text + (r.todo ?? ""), /proven|m_|control point/);
 });
 
@@ -79,6 +94,7 @@ const GENERAL = [
   "A system of this effect has no file.",
   "It plays on a hero, and none is chosen.",
   "It plays on a hero and leaves particles behind. Here the hero stays in one place; in the game they are drawn out behind the hero.",
+  "It plays on a hero. Here the hero is in the pose the author of the effect looked at it in ({}); in the game the hero also runs, turns and casts.",
   "It plays on a hero. Here the hero stands idle; in the game the hero also runs, turns and casts.",
   "It plays on a hero, who moves in the game. Here the hero stands still, as the model was built.",
   "PF_TYPE_INVALID counts as 0",
@@ -87,20 +103,20 @@ const GENERAL = [
   "an attribute the engine does not have counts as 0",
   "an input reads {a}, which nothing stores, and the engine reads past its memory",
   "control points go with the models it draws, which have to be given",
+  "draws nothing, but {what}",
   "how it blends with what is behind it",
   "how it picks the parts of its model is not known to the preview yet",
   "how well it runs is not known to the preview yet",
   "how {shader} draws is not known to the preview yet",
   "how {shader} lies on the floor is not known to the preview yet",
   "in groups of four the game reads its inputs past their end, whatever is in memory there",
-  "its picture does not repeat",
   "its ripples are not drawn",
   "not proven: {what}",
   "nothing of it is drawn",
-  "rope segments are not numbered",
   "the box round the model is the one things collide with in the game, and here the one it is seen by",
   "sprites show the angle in the frame after the one it is made in",
   "the class is not implemented",
+  "the light style by which it flickers has to be given",
   "the object's scale is taken as its absolute one",
   "the preview does not draw this yet",
   "the preview does not run this class yet",
@@ -130,6 +146,7 @@ const NO_REASON = [
   "the water below {whose}",
   "what the effect plays on",
   "{path} cannot be run: {e}",
+  "{path} was made by a newer version of the game than this version of the app knows. Look for an update of the app.",
 ];
 
 test("the rules and the sentences of the backend still fit", (t) => {
@@ -146,10 +163,93 @@ test("the rules and the sentences of the backend still fit", (t) => {
   const app = texts(read("../crates/dl-effect/src/", ["tests.rs", "testutil.rs", "driving.rs", "written.rs", "settings.rs", "session.rs", "texture.rs", "tree.rs"]), /"((?:[^"\\\n]|\\.)*)"/g).filter((t) => t.trim().split(" ").length > 3);
   const toolkit = read(sim);
   const shown = toolkit.match(/impl fmt::Display for Reason \{[^]*?\n\}/)[0];
-  const engine = [...texts(shown, /(?:write_str\(|write!\(f, )"([^"]+)"/g), ...texts(toolkit, /Unproven\(\s*"([^"]+)"/g), ...texts(toolkit, /unproven\.push\(\s*"([^"]+)"/g)];
+  const engine = [...texts(shown, /(?:write_str\(|write!\(f, )"([^"]+)"/g), ...texts(toolkit, /Unproven\(\s*"([^"]+)"/g), ...texts(toolkit, /Unseen\(\s*"([^"]+)"/g), ...texts(toolkit, /unproven\.push\(\s*"([^"]+)"/g), ...texts(toolkit, /const IN_\w+: &str = "([^"]+)"/g)];
   const all = [...new Set([...app, ...engine])];
   for (const [rule] of RULES) for (const part of rule.source.split("|")) assert.ok(all.some((t) => new RegExp(part).test(t)), `nobody says ${part}`);
   assert.deepEqual(all.filter((t) => !RULES.some(([rule]) => rule.test(t))).sort(), [...GENERAL, ...NO_REASON].sort(), "a new sentence needs a rule, or a line above");
+});
+
+test("an effect that nobody starts is graded apart", () => {
+  const i = info({ exact: true, unstarted: true });
+  assert.deepEqual([verdict(i, false), verdict(i, false, true, true), verdict(i, true)], ["unused", "unused", "edited"]);
+  assert.match(inShort(i, "unused"), /No starter was found for it in the game's data and code.*were not searched/);
+  const open = info({ exact: false, unstarted: true, points: [point(1)] });
+  assert.equal(verdict(open, false), "unused");
+  assert.deepEqual(remarks(open).map((r) => r.look), ["maybe"], "no point of it is called one that the game sets");
+  assert.match(remarks(open)[0].detail[0], /^Nothing was found that sets control point 1/);
+  assert.equal(verdict(info({ exact: false, points: [point(1)] }), false), "not");
+});
+
+test("a sound is no difference that is seen", () => {
+  const of = (reason) => remarks(info({ exact: false, lists: [{ name: "Renderers", parts: [{ ...part("C_OP_New", "about"), reasons: [reason] }] }] }));
+  assert.deepEqual(of("draws nothing, but plays a sound at its particles").map((r) => [r.look, /not heard here/.test(r.text)]), [["same", true]]);
+  assert.deepEqual(of("draws nothing, but the game can turn its particles into bodies of its physics").map((r) => r.look), ["maybe"]);
+});
+
+test("what the game saves past the end of a bolt is not known", () => {
+  const reasons = ["past the last corner of the bolt the game saves whatever is in memory there"];
+  const of = info({ exact: false, lists: [{ name: "Before emission", parts: [{ ...part("C_OP_LightningSnapshotGenerator", "unsure"), reasons }] }] });
+  assert.deepEqual([verdict(of, false), remarks(of).map((r) => [r.look, /anywhere in the game/.test(r.text)])], ["close", [["maybe", true]]]);
+});
+
+test("what a texture of motion moves is close, never exact", () => {
+  const of = info({ exact: false, lists: [{ name: "Renderers", parts: [{ ...part("C_OP_RenderSprites", "unsure"), reasons: ["how its texture of motion moves its pictures between two frames was not compared with the game"] }] }] });
+  assert.deepEqual(remarks(of).map((r) => [r.look, r.text]), [["maybe", "How its pictures move into each other was not compared with the game."]]);
+  assert.equal(verdict(of, false), "close");
+});
+
+test("what is only a sound says so and is not graded by its look", () => {
+  const sound = { ...part("C_OP_RenderSound", "about"), reasons: ["draws nothing, but plays a sound at its particles"] };
+  const lists = (...r) => [{ name: "Emitters", parts: [part("E")] }, { name: "Renderers", parts: r }];
+  const one = (more, ...r) => info({ exact: false, probe: { ...unseen, most_alive: 1 }, lists: lists(...r), ...more });
+  const alone = one({}, sound);
+  assert.deepEqual([verdict(alone, false), verdict(alone, true), verdict({ ...alone, unstarted: true }, false)], ["sound", "edited", "unused"]);
+  for (const said of [nothingSeen(alone), inShort(alone, "sound"), nothingSeen({ ...alone, points: [point(1)] })]) assert.match(said, /^It is only a sound: there is nothing to see in the game either/);
+  const layer = one({ children: [{ disabled: false }] }, sound);
+  assert.match(nothingSeen(layer), /child effects may draw/);
+  assert.equal(verdict(layer, false), "not", "what it starts may draw");
+  const off = one({ children: [{ disabled: true }] }, sound);
+  assert.deepEqual([verdict(off, false), nothingSeen(off)], ["sound", nothingSeen(alone)]);
+  assert.equal(onlySound(one({}, sound, part("C_OP_RenderSprites"))), false);
+  assert.equal(onlySound(one({}, sound, part("C_OP_RenderSprites", "off"))), true, "what is off does not draw");
+  assert.equal(onlySound(one({})), false, "one without a renderer may do anything");
+  const member = (place, ...r) => ({ path: "a", place, delay: 0, at_end: false, lists: lists(...r) });
+  const joint = (members, more = {}) => ({ ...alone, part: [], missing: [], unproven: [], lowered: [], members, ...more });
+  assert.match(nothingTogether(joint([member([]), member([0], sound)])), /^It is only a sound/);
+  assert.equal(verdict(joint([member([], sound), member([0], part("C_OP_RenderSprites"))]), false) === "sound", false);
+  assert.equal(onlySound(joint([member([], sound)], { missing: ["b"] })), false, "nobody knows what the missing one does");
+});
+
+test("a moment without a picture is told", () => {
+  const said = (more) => quietText({ best: null, playing: true, lacks: false, changed: false, ...more });
+  assert.equal(said({ best: 44 / 60 }), "Nothing is drawn at this moment. It shows most at about 0.7 s. Start it over or drag the time slider to see it.");
+  assert.equal(said({ playing: false }), "Nothing is drawn at this moment. Play it or drag the time slider to see it.");
+  assert.doesNotMatch(said({ best: 0 }), /about/);
+  assert.equal(said({ best: 1, changed: true }), "Nothing is drawn at this moment.", "with what was changed it may never show");
+  assert.match(said({ lacks: true }), /^Nothing is drawn here at this moment\. Start/);
+});
+
+test("what the preview cannot draw may be drawing in the game", () => {
+  const of = (...parts) => ({ lists: [{ name: "Renderers", parts }] });
+  const [light, sound] = [part("C_OP_New", "missing"), { ...part("C_OP_RenderSound", "missing"), reasons: ["it plays a sound at its particles"] }];
+  assert.deepEqual([of(light), of(part("C_OP_New", "off")), of(sound), of(part("C_OP_RenderSprites"))].map(lacksDrawing), [true, false, false, false]);
+  const member = (n) => ({ place: [n], ...(n ? of(light) : of()) });
+  assert.deepEqual([[], [0], [1]].map((shown) => lacksDrawing({ part: shown, members: [member(0), member(1)] })), [true, false, true]);
+});
+
+test("the tags and the verdict tell one story", () => {
+  const lists = (reasons, state = "missing") => ({ exact: false, lists: [{ name: "Operators", parts: [part("C_OP_BasicMovement"), { ...part("C_OP_New", state), reasons }] }] });
+  const note = (more, each = "part") => tagNote(info(more), verdict(info(more), false), each);
+  assert.equal(note({ exact: true }), null);
+  assert.match(note(lists([])), /^Each tag is for one part alone\..*whole effect\. The parts that differ: New\./);
+  const placed = { exact: false, points: [point(1)] };
+  assert.match(note(placed), /No part is what differs here: the list at the top says what does/, "every part exact, and the effect differs");
+  assert.doesNotMatch(note(lists(["not proven: a"], "unsure")), /differ/, "close");
+  assert.doesNotMatch(note(lists([]), "system"), /differ/, "one system does not speak for the others");
+  const lowered = ["A", "B", "C", "D"].map((c) => ({ class: `C_OP_${c}x`, state: "missing", reason: "the preview does not run this class yet", parts: 1 }));
+  const joint = { ...info({ exact: false }), members: [], missing: [], unproven: [], lowered };
+  assert.match(tagNote(joint, "not", "system"), /one system alone.*The parts that differ: .+, .+, .+ and 1 more\./);
+  assert.match(tagNote(info(), "edited", "part"), /before your changes/);
 });
 
 test("the badge tells a small difference from one that is seen", () => {
@@ -188,6 +288,9 @@ test("the badge names the hero first", () => {
   const [badge, line] = of(IDLE, STOOD);
   assert.equal(badge, "close");
   assert.match(line, /^Nobody chose a hero, so this one was picked for you and stands idle\..* And 1 more\./, "in one sentence");
+  const posed = "It plays on a hero. Here the hero is in the pose the author of the effect looked at it in (ability_leap); in the game the hero also runs, turns and casts.";
+  assert.match(of(posed)[1], /^The hero is in the pose that the author of the effect used, over and over\. The game was not seen to use that pose/);
+  assert.equal(of(posed)[0], "close");
   assert.equal(remarks(info({ system: [IDLE, STOOD] }))[0].detail.length, 2);
 });
 
@@ -202,34 +305,39 @@ test("a hero that is not whom or how the game plays it on is a difference", () =
 });
 
 test("a point that no code sets is known", () => {
-  const code = (what) => ({ from: "code", code: { what, sure: true, known: true } });
+  const code = (what) => ({ from: "code", code: { what, sure: true, known: true, enough: true } });
   const i = info({ exact: false, points: [{ ...point(1), ...code("") }, { ...point(2), ...code("the radius") }] });
   assert.equal(verdict(i, false), "close");
   const [r] = remarks(i);
-  assert.match(r.detail[0], /The ability's code sets control point 2\./);
+  assert.match(r.detail[0], /The game sets control point 2\./);
   assert.match(r.detail[1], /^Nothing in the game's code sets control point 1, so it stays at 0/);
 });
 
-test("a point the page chose is said, and does not make it differ", () => {
-  const at = (n, more) => ({ ...point(n), from: "code", code: { what: "where the other one stands", sure: false, known: true, chosen: true, ...more } });
+test("a point the page chose or worked out is said, and never passes for a known one", () => {
+  const at = (n, more) => ({ ...point(n), from: "code", code: { what: "where the other one stands", sure: false, known: true, enough: true, chosen: true, ...more } });
   const i = info({ exact: false, points: [at(1), at(2), at(3, { what: "", chosen: false })] });
   assert.equal(verdict(i, false), "close");
-  const [said] = remarks(i).filter((r) => /places and sizes/.test(r.text));
-  assert.equal(said.look, "same");
-  assert.deepEqual(said.detail, [
-    "In play control points 1 and 2 change. Here you see one case; move them on the right to see others.",
-    "No code that was found sets control point 3, so it stays at 0.",
+  const said = remarks(i).filter((r) => r.look === "maybe");
+  assert.deepEqual(said.map((r) => r.detail), [
+    ["In play control points 1 and 2 change. Here you see one case; move them on the right to see others."],
+    ["No code that was found sets control point 3, so it stays at 0."],
   ]);
+  assert.equal(remarks(i).some((r) => /are those that the game gives it/.test(r.text)), false);
+  assert.match(inShort(i, "close"), /^Some of its places or sizes change in play\. The preview picked one case/);
+  const one = (more) => inShort(info({ exact: false, points: [at(1, more)] }), "close");
+  assert.match(one({}), /picked one case/);
+  assert.match(one({ chosen: false }), /worked out, not read from the game/);
+  assert.match(one({ chosen: false, sure: true }), /^It should look the same/);
 });
 
 test("a point with a number that is missing is not known", () => {
-  const code = (from, known) => ({ from, code: { what: "its radii", sure: true, known } });
+  const code = (from, enough) => ({ from, code: { what: "its radii", sure: true, known: false, enough } });
   for (const from of ["code", "file"]) {
     const i = info({ exact: false, points: [{ ...point(1), ...code(from, false) }] });
     assert.equal(verdict(i, false), "not");
     assert.match(remarks(i)[0].detail[0], /^The game sets control point 1, and not all of what it puts there is known here/);
   }
-  assert.equal(verdict(info({ exact: false, points: [{ ...point(1), ...code("code", true) }] }), false), "close");
+  assert.equal(verdict(info({ exact: false, points: [{ ...point(1), ...code("code", true) }] }), false), "close", "nothing reads the missing one");
 });
 
 test("what was never compared is said beside the badge", () => {
@@ -292,7 +400,7 @@ test("an empty picture has a reason", () => {
 test("an empty picture of several systems has a reason too", () => {
   const lists = (r, e = "exact") => [{ name: "Emitters", parts: [part("E", e)] }, { name: "Renderers", parts: r ? [part("C_OP_RenderSprites", r)] : [] }];
   const member = (place, r, more = {}) => ({ path: "a", place, delay: 0, at_end: false, lists: lists(r), ...more });
-  const why = (members, more = {}) => nothingTogether({ part: [], ...info({ probe: unseen, ...more }), members });
+  const why = (members, more = {}) => nothingTogether({ part: [], missing: [], ...info({ probe: unseen, ...more }), members });
   const root = member([], null);
   assert.equal(why([root], { probe: { ...unseen, most_drawn: 1 } }), null);
   assert.match(why([root]), /None of its systems draws/);

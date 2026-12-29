@@ -19,6 +19,10 @@ export const movedTo = (o: Opened | null, path: string): Opened | null => o && {
 /** The game's own pak: it has the name the first installed mod gets, so it has to be told apart. */
 export const isGamePak = (path: string) => /[\\/]citadel[\\/]pak01_dir\.vpk$/i.test(path);
 
+/** What to say when the files shown were read again because the one at `path` changed on disk. */
+export const reloadedText = (path: string, game: string | null | undefined): string =>
+  path === game ? "The game was updated: the view was reloaded." : "The VPK changed on disk: reloaded.";
+
 /** The last folders of the file, which are what tell two files of one name apart. */
 export function shortFolder(path: string): string {
   const folders = path.split(/[\\/]/).slice(0, -1);

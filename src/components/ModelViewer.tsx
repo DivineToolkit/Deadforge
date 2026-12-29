@@ -1,5 +1,5 @@
 import { characterShader } from "./characterShader";
-import { gameLight } from "./gameLight";
+import { gameLight, GRID } from "./gameLight";
 import { reflectPlace } from "./place";
 import ShaderToggle, { useDeadlockShader } from "./ShaderToggle";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
@@ -9,6 +9,7 @@ import type { BoneConstraint } from "../types";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { grouped } from "../lib/numbers";
 
 type Stats = { meshes: number; vertices: number; triangles: number };
 
@@ -66,7 +67,7 @@ function disposeTree(root: THREE.Object3D) {
 
 function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
   // Transparent canvas: the backdrop gradient is CSS (.mv-canvas), so it costs nothing to draw.
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, stencil: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.setClearColor(0x000000, 0);
@@ -115,9 +116,7 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
   scene.add(shadow);
 
   const grid = new THREE.GridHelper(2, 20, 0x4a2f6e, 0x221c2e);
-  (grid.material as THREE.Material).transparent = true;
-  (grid.material as THREE.Material).opacity = 0.7;
-  (grid.material as THREE.Material).depthWrite = false;
+  Object.assign(grid.material, GRID, { opacity: 0.7 });
   scene.add(grid);
 
   const controls = new OrbitControls(camera, renderer.domElement);
@@ -349,12 +348,7 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
           if (o !== model) rest.set(o, { position: o.position.clone(), quaternion: o.quaternion.clone(), scale: o.scale.clone() });
         });
         scene.add(model);
-        shader = characterShader(gltf, requestRender);
-        void shader.set(useShader);
-        bindConstraints();
-        applyWireframe();
-        frame(model);
-
+        // Before the page adds copies of its own.
         const stats: Stats = { meshes: 0, vertices: 0, triangles: 0 };
         model.traverse((o) => {
           const mesh = o as THREE.Mesh;
@@ -364,6 +358,11 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
           stats.vertices += pos?.count ?? 0;
           stats.triangles += (mesh.geometry.index?.count ?? pos?.count ?? 0) / 3;
         });
+        shader = characterShader(gltf, requestRender);
+        void shader.set(useShader);
+        bindConstraints();
+        applyWireframe();
+        frame(model);
         report(true);
         requestRender();
         return stats;
@@ -588,7 +587,7 @@ const ModelViewer = forwardRef<ViewerHandle, Props>(function ModelViewer(
         <span className="muted small">drag: rotate · wheel: zoom · right-drag: pan</span>
         {stats && (
           <span className="muted viewer-info">
-            {stats.meshes} mesh{stats.meshes === 1 ? "" : "es"} · {Math.round(stats.triangles).toLocaleString()} triangles
+            {stats.meshes} mesh{stats.meshes === 1 ? "" : "es"} · {grouped(Math.round(stats.triangles))} triangles
           </span>
         )}
       </div>

@@ -9,10 +9,11 @@ import { firstOps, newParts, openEdit, partFields, partOf } from "./api";
 import { onPart, refusalOf, type Doc, type NewPart, type PartList, type Setting } from "./model";
 import { partNames } from "./parts";
 import { appended } from "./ops";
-import { usesOf } from "./parts";
+import { newSnapshotText, usesOf } from "./parts";
 import { takenName, useTaken, type Taken } from "./taken";
 import type { Edit } from "./useEdit";
 import { brief } from "./words";
+import { grouped } from "../lib/numbers";
 
 export type Others = { files: EffectFile[]; known: Map<string, Known> | null };
 
@@ -136,6 +137,7 @@ function NewRow({ part: p, path, list, uses, put }: { part: NewPart; path: strin
   }, [open, settings, path, list, p.part]);
   const name = p.is_common ? p.name : plainName(p.class);
   const what = p.is_common ? plainName(p.class) : plainWhat(p.class);
+  const snapshot = newSnapshotText(p.class, p.name);
   return (
     <li>
       <div className="efx-part-head">
@@ -143,13 +145,14 @@ function NewRow({ part: p, path, list, uses, put }: { part: NewPart; path: strin
           <ChevronRight size={13} />
           <span>
             <b>{name}</b>
-            <span className="efx-what">{[what, uses != null && (uses ? `in ${uses.toLocaleString("en")} effects` : "in no effect of the game")].filter(Boolean).join(" · ")}</span>
+            <span className="efx-what">{[what, uses != null && (uses ? `in ${grouped(uses)} effects` : "in no effect of the game")].filter(Boolean).join(" · ")}</span>
           </span>
         </button>
         <button className="small-btn" aria-label={`Add ${name}`} onClick={() => void put(name, p.part)}>
           Add
         </button>
       </div>
+      {snapshot && <p className="muted small">{snapshot}</p>}
       {open && (
         <div className="efx-inside">
           <Fault why={why} />
@@ -222,7 +225,7 @@ function Pick({ others: { files, known }, but, show }: { others: Others; but: st
           </li>
         ))}
       </ul>
-      {found.length > MOST && <p className="muted small">And {(found.length - MOST).toLocaleString("en")} more. Another word narrows it down.</p>}
+      {found.length > MOST && <p className="muted small">And {grouped(found.length - MOST)} more. Another word narrows it down.</p>}
       {search.trim() && !found.length && <p className="muted small">No effect matches. Try fewer words, such as a hero's name.</p>}
     </>
   );

@@ -19,7 +19,7 @@ type Props = {
   /** Another number starts it over. */
   restart: number;
   /** What was found for `path` and `version`. */
-  onFiles: (found: { path: string; version: string; paths: string[]; drawn: string[]; unread: number }) => void;
+  onFiles: (found: { path: string; version: string; paths: string[]; drawn: string[]; ends: number; unread: number }) => void;
   /** Effects already changed in the mod: shown as they are now until `recolor` changes something. */
   edits: ReadonlyMap<string, { hidden?: boolean }>;
   /** Another text when the files are others: another mod, or a change of the effect editor. */
@@ -56,6 +56,7 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
   /** The one that was turned last; the other looks from the same place. */
   const lead = useRef<"before" | "after">("before");
   const visible = useRef(false);
+  const [stale, setStale] = useState(false);
 
   // Nothing is opened before it is on the screen.
   useEffect(() => {
@@ -93,6 +94,7 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
         if (s.player.advance(held && s === before ? 0 : passed)) s.scene.show(s.player.frame);
         if (s.player.fault) setFault(s.player.fault);
       }
+      setStale((now.current.compare ? made : [after]).some((s) => s.player?.stale));
       const [e, f] = made.map((s, i) => watches[i].see(s.player?.frame ?? null, passed));
       setEmpty((was) => (was[0] === e && was[1] === f ? was : [e, f]));
       if (a && b) {
@@ -127,14 +129,14 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
       const first = await planNow(path, version);
       if (!live) return;
       setPlan(first);
-      onFiles({ path, version, paths: first.files, drawn: first.drawn, unread: first.unread });
+      onFiles({ path, version, paths: first.files, drawn: first.drawn, ends: first.ends, unread: first.unread });
       if (first.path !== path) return;
       const inside = await planInside(path, version).catch(() => null);
       if (live && inside) setPlan(inside);
     })().catch((e) => {
       if (!live) return;
       setFault(text(e));
-      onFiles({ path, version, paths: [], drawn: [], unread: 0 });
+      onFiles({ path, version, paths: [], drawn: [], ends: 0, unread: 0 });
     });
     return () => void (live = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -237,9 +239,10 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
       <div className="fx-side" ref={hosts[1]} onPointerDownCapture={() => (lead.current = "after")}>
         {state && !fault && !refused && after && !(compare && lines[0] === after) && <span className="fx-msg">{after}</span>}
       </div>
-      {loading && <span className="fx-msg">Loading…</span>}
+      {loading && <span className="fx-msg">Reading the effect and its textures…</span>}
       {(fault ?? refused) && <span className="fx-msg fx-bad">Cannot preview: {fault ?? refused}</span>}
-      {state && !state.dealt && <span className="fx-msg fx-low">Plays with other random numbers: the game's were not found.</span>}
+      {stale && !fault && !refused && <span className="fx-msg fx-low">The view was turned, but this effect is too heavy to play again up to here. Its particles still go by the earlier view until it starts over.</span>}
+      {!stale && state && !state.dealt && <span className="fx-msg fx-low">Plays with other random numbers: the game's were not found.</span>}
     </div>
   );
 }

@@ -13,7 +13,7 @@ export default function Pieces({ into, take }: { into: string | null; take: (t: 
   const [fault, setFault] = useState<string | null>(null);
   const [id, setId] = useState<string | null>(null);
   const read = () => void listPieces().then(setAll, (e) => setFault(String(e)));
-  useEffect(read, []);
+  useEffect(() => void read(), []);
   const now = all?.find((p) => p.id === id);
   const remove = async (p: Piece) => {
     const answer = await ask({

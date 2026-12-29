@@ -1,12 +1,13 @@
 // What the pack card and Home say about the changes waiting to go into the game, and about packs that are there already.
 import type { Question } from "./ask";
+import { grouped } from "./numbers.ts";
 
 /** What `game_addons` answers. */
 export type AddonsInfo = {
   dir: string | null;
   enabled: boolean;
-  /** `mine`: a pack this app installed. */
-  paks: { name: string; bytes: number; mine?: boolean }[];
+  /** `mine`: a pack this app installed. `held`: Deadlock runs and may have it open. */
+  paks: { name: string; bytes: number; mine?: boolean; held?: boolean }[];
   /** Pak -> the files kept of what stood there before, the first one first. */
   backups?: Record<string, Backup[]>;
   /** The paks whose file from before Deadforge is in no backup. */
@@ -89,7 +90,7 @@ export const movedText = (ours?: boolean) =>
 export type OwnPack = { at?: number; from?: string; has_saved: boolean; emptied?: boolean; base: boolean; parts?: boolean; newer: boolean };
 
 /** What `test_in_game` answers. `put_back`: files that were not in your pack any more, because something had changed it. */
-export type TestResult = { path: string; files: number; edited: number; bytes: number; left_out?: number; unplayed?: number; other_data?: boolean; backup: string | null; late?: string; put_back?: string[]; dropped?: string[]; unrecorded?: string; launched: boolean };
+export type TestResult = { path: string; files: number; edited: number; bytes: number; left_out?: number; unplayed?: number; other_data?: boolean; backup: string | null; late?: string; left?: string; put_back?: string[]; dropped?: string[]; unrecorded?: string; launched: boolean; running?: boolean };
 
 /** Effects of the mod's own that nothing starts: copies nothing needs any more, and new ones not put anywhere. */
 export const leftOutText = (r: { left_out?: number }) => (r.left_out ? ` ${r.left_out === 1 ? "One effect of your mod" : `${r.left_out} effects of your mod`} that nothing starts ${r.left_out === 1 ? "was" : "were"} left out.` : "");
@@ -114,20 +115,39 @@ export const unplayedQuestion = (u: NonNullable<Unplayed>): Question => ({
   ],
 });
 
+/** The replaced file, when it could not be deleted. */
+export const leftText = (r: { left?: string }) =>
+  r.left ? ` The file that was there could not be deleted, most likely because another program has it open. It is ${r.left} now. You do not need it: delete it once it is free.` : "";
+
 /** What the pack to `name` did. */
 export function installedText(r: TestResult, name: string): string {
   const back = r.put_back ?? [];
   const more = back.length - 3;
   return (
-    `Installed ${r.path} (${r.files} file${r.files === 1 ? "" : "s"}, ${r.edited} edited, ${mb(r.bytes)}).` +
+    `Installed ${r.path} (${grouped(r.files)} file${r.files === 1 ? "" : "s"}, ${grouped(r.edited)} edited, ${mb(r.bytes)}).` +
     packNotes(r) +
     (r.backup ? ` The old file is kept as ${r.backup}.` : "") +
     (back.length ? ` ${name} was changed after Deadforge installed it. These files were not in it any more, and are again: ${back.slice(0, 3).join(", ")}${more > 0 ? ` and ${more} more` : ""}.` : "") +
     (r.late ? ` Another program wrote ${name} while Deadforge was packing. What it wrote is not in your pack: it is kept as ${r.late}.` : "") +
+    leftText(r) +
     (r.dropped ? ` Deleted from your older packs: ${r.dropped.join(", ")}.` : "") +
     (r.unrecorded ? ` Deadforge could not note that this pack is yours, so it will be listed as another file (${r.unrecorded}).` : "")
   );
 }
+
+const AFTER_RESTART = "Deadlock is running: it will see this after you restart it.";
+
+/** What a pack to `name` means while Deadlock runs; "" when it does not. */
+export const runningText = (i: Pick<AddonsInfo, "running" | "paks">, name: string) =>
+  !i.running
+    ? ""
+    : i.paks.some((p) => p.name === name && p.held)
+      ? `Deadlock is running and may have ${name} open. To replace it, close Deadlock first. Or save as a new name: Deadlock will see that after you restart it.`
+      : AFTER_RESTART;
+
+/** What becomes of the pack now. `launch`: the game was to be started. */
+export const startText = (r: Pick<TestResult, "launched" | "running">, launch: boolean) =>
+  r.running ? ` ${AFTER_RESTART}` : !launch ? "" : r.launched ? " Starting Deadlock through Steam…" : " Could not start Steam: start Deadlock yourself.";
 
 const ADDS = "Start from this file as it is: further changes add to what is in it.";
 

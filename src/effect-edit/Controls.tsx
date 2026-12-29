@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Plus, X } from "lucide-react";
 import ColorPicker from "../components/ColorPicker";
+import NumberInput from "../components/NumberInput";
 import { cssColor, cssGradient, curvePath, digits, type Rgba } from "../effects/settings";
 import { usePending } from "../lib/edits";
 import type { Rgb } from "../vfx/color";
@@ -54,17 +55,15 @@ export function Num({ label, value, set, whole, most, unit, tag }: { label: stri
   return (
     <span className="fxe-num">
       {tag && <span className="muted">{tag}</span>}
-      <input
+      <NumberInput
         {...typed.props}
-        type="number"
-        step={whole ? 1 : "any"}
         aria-label={label}
         aria-invalid={typed.bad}
-        onChange={(e) => {
-          typed.write(e.target.value);
+        onText={(text, byKey) => {
+          typed.write(text);
           clearTimeout(step.current);
-          // The arrows send no kind of input: nobody presses Enter after them.
-          if (!(e.nativeEvent as InputEvent).inputType) step.current = setTimeout(typed.leave, 250);
+          // Nobody presses Enter after the arrows.
+          if (byKey) step.current = setTimeout(typed.leave, 250);
         }}
       />
       {unit && <span className="muted">{unit}</span>}
@@ -138,7 +137,7 @@ export function ColorField({ label, value, set }: { label: string; value: Color;
   }, []);
   const leave = useCallback(() => void commit().catch(() => {}), [commit]);
   usePending(draft != null, commit);
-  useEffect(() => leave, [leave]);
+  useEffect(() => () => leave(), [leave]);
   const pick = (c: Rgb) => {
     // The file keeps its opacity.
     now.current.draft = [...c, ...value.slice(3)];
@@ -148,7 +147,7 @@ export function ColorField({ label, value, set }: { label: string; value: Color;
   };
   return (
     <span className="fxe-color">
-      <button className="fxe-swatch" aria-expanded={open} aria-label={`${label}: ${shown.slice(0, 3).join(", ")}. Choose another colour`} onClick={() => setOpen(!open)}>
+      <button className="fxe-swatch" aria-expanded={open} aria-label={`${label}: ${shown.slice(0, 3).join(", ")}. Choose another color`} onClick={() => setOpen(!open)}>
         <i style={{ background: cssColor(rgba(shown)) }} />
         {shown.slice(0, 3).join(", ")}
       </button>
@@ -163,17 +162,17 @@ function Gradient({ label, stops, set }: { label: string; stops: Stop[]; set: Pu
   const last = stops[stops.length - 1];
   return (
     <span className="fxe-stack">
-      <span className="efx-gradient" role="img" aria-label={`${label}: ${stops.length} colours`}>
+      <span className="efx-gradient" role="img" aria-label={`${label}: ${stops.length} colors`}>
         <i style={{ background: cssGradient(stops.map((s) => [s.position, rgba(s.color)])) }} />
       </span>
       {stops.map((s, i) => (
         <span className="fxe-line" key={i}>
-          <Num label={`${label}, place of colour ${i + 1}`} tag="at" value={s.position} set={(v) => change(i, { position: v })} />
-          <ColorField label={`${label}, colour ${i + 1}`} value={s.color} set={(color) => change(i, { color })} />
-          {stops.length > 1 && <Small label={`Remove colour ${i + 1}`} icon={<X size={12} />} act={() => set(stops.filter((_, k) => k !== i))} />}
+          <Num label={`${label}, place of color ${i + 1}`} tag="at" value={s.position} set={(v) => change(i, { position: v })} />
+          <ColorField label={`${label}, color ${i + 1}`} value={s.color} set={(color) => change(i, { color })} />
+          {stops.length > 1 && <Small label={`Remove color ${i + 1}`} icon={<X size={12} />} act={() => set(stops.filter((_, k) => k !== i))} />}
         </span>
       ))}
-      <Add text="Add a colour" act={() => set([...stops, { position: 1, color: last?.color ?? [255, 255, 255, 255] }])} />
+      <Add text="Add a color" act={() => set([...stops, { position: 1, color: last?.color ?? [255, 255, 255, 255] }])} />
     </span>
   );
 }
@@ -191,7 +190,7 @@ function CurveField({ label, curve, set }: { label: string; curve: Curve; set: P
   const over = points.length > 1 ? [points[0][0], points[points.length - 1][0]] : [0, 1];
   // A shape keeps the height and the length there are.
   const shape = (s: [number, number][]) => set(straight(s.map(([x, y]) => [over[0] + x * (over[1] - over[0]), high > low ? low + y * (high - low) : y * (high || 1)])));
-  const { path } = curvePath(keys.map((k) => [k.x, k.y, k.slope_in, k.slope_out]), W, H);
+  const { path } = curvePath(keys.map((k) => [k.x, k.y, k.slope_in, k.slope_out]), W, H, [curve.min[1], curve.max[1]]);
   // Between its points it can go higher and lower than they are.
   const ys = [0, H, ...Array.from(path.matchAll(/-?[\d.]+ (-?[\d.]+)/g), (m) => Number(m[1]))];
   const [upper, lower] = [Math.min(...ys), Math.max(...ys)];
@@ -385,7 +384,7 @@ function VecFields({ label, v, set, particle }: { label: string; v: VecInput; se
       return (
         <>
           <Gradient label={label} stops={v.stops} set={(stops) => set({ ...v, stops })} />
-          <span className="muted">{sourceName(v.input.source)} chooses the colour, going</span>
+          <span className="muted">{sourceName(v.input.source)} chooses the color, going</span>
           <Range label={`${label}, going`} value={v.range} set={(range) => set({ ...v, range })} />
         </>
       );

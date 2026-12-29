@@ -3,13 +3,19 @@ import { notifyEdits, useExternalEdits } from "../lib/edits";
 import { editCall } from "../lib/editCall";
 import type { AnimClip as Clip, AnimGraphRow as GraphRow, AnimGraphView as GraphView, AnimHero, GraphSlot as Slot } from "../lib/commands.gen";
 import { heroLabel, heroNames as readHeroNames, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
-import { clipFolder, clipName, graphGroups, homeFolder, screenOf, words } from "../lib/animNames";
+import { clipFolder, clipName, graphGroups, homeFolder, screenOf, words, softenLabel, SOFTEN_HELP } from "../lib/animNames";
 import { Eye, Repeat, RotateCcw, Shuffle, Undo2 } from "lucide-react";
 import GameTest from "../components/GameTest";
+import { blame, wasCancelled } from "../lib/jobs";
+import { useSaidHere } from "../lib/saidHere";
+import { latest } from "../lib/latest";
 
 
 /** Head turns past this twist a bare neck visibly (most gameplay clips stay under 25°). */
 const BIG_TURN = 45;
+
+/** Said instead of an error. */
+const READ_CANCELLED = "Reading the animations was cancelled.";
 
 export default function Animations({ active = true, epoch }: { active?: boolean; epoch: number }) {
   const [heroes, setHeroes] = useState<AnimHero[] | null>(null);
@@ -36,30 +42,50 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   }, [h?.model]);
 
   // Reading the heroes also puts moved menu cameras back, so it is done again after every undo.
-  const request = useRef(0);
+  const asked = useRef(latest()).current;
+  const said = useSaidHere(active);
   const mod = useRef(epoch);
   mod.current = epoch;
   const loadHeroes = async () => {
-    const id = ++request.current;
-    const hs = await editCall("anim_heroes");
+    const newest = asked();
+    said.forget("animations");
+    // A read that was overtaken has nothing to say, not even that it failed.
+    const hs = await editCall("anim_heroes").catch((e) => {
+      if (!newest()) {
+        // Its row stays, with why.
+        if (!wasCancelled(e)) blame("animations", e);
+        return null;
+      }
+      // The strip says it while the page is not there to.
+      said.ended("animations", e);
+      throw e;
+    });
+    if (!hs) return;
     // A repair is a change of the mod: the bar shows it as not saved.
     if (hs.some((x) => x.cameras?.changed.length || x.physics_dropped?.length)) notifyEdits();
     // A drop is told only once, so keep it even from a reply that came too late.
     const gone = mod.current === epoch ? hs.flatMap((x) => x.physics_dropped ?? []) : [];
     if (gone.length) setLost((cur) => [...new Set([...cur, ...gone])]);
     const names = await readHeroNames();
-    if (id !== request.current) return;
+    if (!newest()) return;
     setHeroes(hs);
     const own = hs.filter((x) => x.in_mod).map((x) => x.variation);
     const first = rememberedHero(hs.map((x) => x.variation), own, names) ?? hs[0]?.variation ?? "";
     setHero((cur) => (hs.some((x) => x.variation === cur) ? cur : first));
   };
-  useEffect(() => {
+  const fail = (e: unknown) => setErr(wasCancelled(e) ? READ_CANCELLED : String(e));
+  const readAll = () => {
     setErr("");
+    loadHeroes().then(refreshEdits).catch(fail);
+  };
+  useEffect(() => {
+    // Another mod: what is listed belongs to the last one.
+    setHeroes(null);
+    setGraphs(null);
+    setGraph("");
+    setView(null);
     setLost([]);
-    loadHeroes()
-      .then(refreshEdits)
-      .catch((e) => setErr(String(e)));
+    readAll();
   }, [epoch]);
 
   const heroNames = useHeroNames();
@@ -116,13 +142,14 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   const stale = useRef(false);
   useExternalEdits(() => {
     setErr("");
-    if (active) void reload().catch((e) => setErr(String(e)));
+    said.forget("animations");
+    if (active) void reload().catch(fail);
     else stale.current = true;
   });
   useEffect(() => {
     if (!active || !stale.current) return;
     stale.current = false;
-    void reload().catch((e) => setErr(String(e)));
+    void reload().catch(fail);
   }, [active]);
 
   const clipAt = (path: string) => clips.find((c) => c.clip.toLowerCase() === path.toLowerCase());
@@ -171,7 +198,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     const dropped = await editCall("anim_revert", { graph: null });
     setErr("");
     if (dropped.length) setLost((cur) => [...new Set([...cur, ...dropped])]);
-    await reload().catch((e) => setErr(String(e)));
+    await reload().catch(fail);
   }
 
   const menu = useMemo(() => graphGroups(graphs ?? []), [graphs]);
@@ -187,8 +214,13 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     return clips.every((c) => clipFolder(c.clip) === home) ? [{ title: "", list: shown }] : [{ title: "Own", list: own }, { title: "Shared", list: shared }].filter((g) => g.list.length);
   }, [clips, shown, home]);
 
+  const stopped = err === READ_CANCELLED;
+  // Nothing reads again by itself after a cancel.
+  const tryAgain = <button className="small-btn" onClick={readAll}>Try again</button>;
+  const errLine = err && (stopped ? <p className="muted">{err} {tryAgain}</p> : <p className="vfx-err">{err}</p>);
+  if (stopped && !heroes) return <div style={{ padding: 20 }}>{errLine}</div>;
   if (err && !heroes) return <p className="vfx-err" style={{ padding: 20 }}>Could not read animations: {err}</p>;
-  if (!heroes) return <p className="muted" style={{ padding: 20 }}>Looking for hero animations…</p>;
+  if (!heroes) return <p className="muted" style={{ padding: 20 }}>Reading every hero's animations from the game. This can take a while the first time…</p>;
   if (!heroes.length) return <p className="muted" style={{ padding: 20 }}>No hero animation graphs found. Link the game VPK in the VPK Browser.</p>;
 
   const g = menu.flatMap((x) => x.list).find((x) => x.path === graph);
@@ -209,6 +241,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
             <option key={x.variation} value={x.variation}>
               {heroLabel(x.variation, heroNames)}
               {x.in_mod ? "  (your mod)" : ""}
+              {x.unread?.length ? "  (could not be read in full)" : ""}
             </option>
           ))}
         </select>
@@ -252,11 +285,17 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
 
       <main className="vfx-main">
         <div className="vfx-head">
-          <h2>{g ? g.label : noGraphs ? "No animations to change" : "Reading…"}</h2>
+          <h2>{g ? g.label : noGraphs ? "No animations to change" : "Reading this hero's animations…"}</h2>
           <span className="muted small">{graph}</span>
         </div>
         {g && g.shared.length > 0 && <p className="small anim-note">The game plays the same animations for {others(g)}, so a change here changes {g.shared.length === 1 ? "that hero" : "those heroes"} too.</p>}
-        {err && !pickFor && <p className="vfx-err">{err}</p>}
+        {!pickFor && errLine}
+        {h?.unread?.length ? (
+          <div className="vfx-err small">
+            Could not read {noGraphs ? "this hero's animations" : "all of this hero's animations"}:
+            <ul>{h.unread.map((x) => <li key={x.path}>{`${x.path}: ${x.why}`}</li>)}</ul>
+          </div>
+        ) : null}
         {lost.length > 0 && (
           <div className="vfx-err small">
             A change to the menu cameras dropped physics you had tuned:
@@ -268,7 +307,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
         <div className="vfx-card">
           <div className="step-head"><span className="step-n">3</span> What plays where</div>
           {playing.length === 0 ? (
-            <p className="muted small">{view ? "This graph plays no clips of its own." : noGraphs ? "The game has no animation graph for this hero." : "Reading…"}</p>
+            <p className="muted small">{view ? "This graph plays no clips of its own." : noGraphs ? (h?.unread?.length ? "Nothing to show: the files that say it could not be read." : "The game has no animation graph for this hero.") : "Reading what plays where…"}</p>
           ) : (
             <table className="vfx-table anim-table">
               <thead>
@@ -362,8 +401,9 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
                 ? `Animations of ${heroLabel(hero, heroNames)}'s helper (${clips.length})`
                 : `All of ${heroLabel(hero, heroNames)}'s animations (${clips.length})`}
           </div>
-          {err && pickFor && <p className="vfx-err">{err}</p>}
+          {pickFor && errLine}
           <input className="anim-search" placeholder="Search animations (idle, select, taunt…)" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <p className="muted small anim-note">{SOFTEN_HELP}</p>
           <div className="anim-clips">
             {groups.map((g) => (
               <Fragment key={g.title}>
@@ -391,15 +431,12 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
                         </button>
                       ) : c.additive ? null : (
                         <button
-                          className={"tag anim-tagbtn" + (c.head_turn != null && c.head_turn >= BIG_TURN ? " warn" : "")}
-                          title={
-                            (c.head_turn != null ? `Turns the head up to ${Math.round(c.head_turn)}° against the neck. ` : "") +
-                            "Click to spread the head turn over the neck and upper back (the head still faces the same way)."
-                          }
+                          className={"anim-soften" + (c.head_turn != null && c.head_turn >= BIG_TURN ? " warn" : "")}
+                          title={SOFTEN_HELP}
                           disabled={!!softening}
                           onClick={() => soften(c, true)}
                         >
-                          {softening === c.clip ? "Softening…" : `${c.head_turn != null ? `head ${Math.round(c.head_turn)}° · ` : ""}soften`}
+                          {softening === c.clip ? "Softening…" : softenLabel(c.head_turn)}
                         </button>
                       )}
                       <span className="muted small">{c.duration.toFixed(1)}s</span>
@@ -421,13 +458,11 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
                 })}
               </Fragment>
             ))}
-            {!shown.length && <p className="muted small">{noClips ? "The game has no animation files made for this one, so there is nothing to pick here." : clips.length ? "No animation matches." : "Reading…"}</p>}
+            {!shown.length && <p className="muted small">{noClips ? "The game has no animation files made for this one, so there is nothing to pick here." : clips.length ? "No animation matches." : noGraphs && h?.unread?.length ? "Nothing to list: the hero's animation files could not be read." : "Reading the list of animations…"}</p>}
           </div>
           <p className="muted small anim-note">
             Only clips made for this hero's skeleton fit it. "Old format" ones are older animations kept inside the hero's model; picking
-            one turns it into a clip file in your mod. Clips marked additive only add motion on top of another pose. A
-            "head N°" tag means the clip twists the head far against the neck; click it to soften that twist (it changes the clip
-            itself, for this hero only).
+            one turns it into a clip file in your mod. Clips marked additive only add motion on top of another pose.
           </p>
         </div>
 

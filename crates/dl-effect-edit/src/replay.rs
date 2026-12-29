@@ -37,7 +37,11 @@ impl Row<'_> {
             if both.is_some_and(|(a, b)| same_values(a, b)) {
                 continue;
             }
-            let is_on = says_on_what(k) || is_place(k) && both.is_none_or(|(a, b)| point(a) != point(b));
+            let is_on = match () {
+                () if is_path(k) => ends(&self.name, self.get(k)) != ends(&other.name, other.get(k)),
+                () if is_place(k) => both.is_none_or(|(a, b)| point(a) != point(b)),
+                () => says_on_what(k),
+            };
             *(if is_on { &mut on } else { &mut rest }) += 1;
         }
         (on, rest)
@@ -52,6 +56,22 @@ fn says_on_what(setting: &str) -> bool {
 /// Settings with a control point inside.
 fn is_place(setting: &str) -> bool {
     setting.contains("Transform") || setting.contains("transform")
+}
+
+/// Settings that lead from one control point to another.
+fn is_path(setting: &str) -> bool {
+    setting == "m_PathParams" || setting == "m_PathParameters"
+}
+
+/// The control points where the path of a part starts, bends and ends: 0, none and 0 when not stored, but lightning
+/// without a path ends at 1.
+fn ends(class: &str, path: Option<NodeRef>) -> [i64; 3] {
+    let stored = |name: &str| match path?.value {
+        Val::Object(m) => m.iter().find(|(k, _)| k == name).and_then(|(_, v)| NodeRef::from(v).as_i64()),
+        _ => None,
+    };
+    let end = i64::from(path.is_none() && class == "C_OP_LightningSnapshotGenerator");
+    [("m_nStartControlPointNumber", 0), ("m_nMidControlPointNumber", -1), ("m_nEndControlPointNumber", end)].map(|(k, unset)| stored(k).unwrap_or(unset))
 }
 
 /// The control point of a place, 0 when it names none. Old files hold the number alone.
@@ -283,7 +303,7 @@ mod tests {
                         continue;
                     }
                     for (key, value) in &one.fields {
-                        if says_on_what(key) || is_place(key) || two.fields.iter().all(|(k, v)| k != key || v.to_value() == value.to_value()) {
+                        if says_on_what(key) || is_place(key) || is_path(key) || two.fields.iter().all(|(k, v)| k != key || v.to_value() == value.to_value()) {
                             continue;
                         }
                         let mut new = copy(&old);

@@ -2,9 +2,11 @@
 
 use std::fmt;
 
+pub mod list;
 pub mod material;
 pub mod panorama;
 pub mod picture;
+pub mod retexture;
 pub mod samples;
 
 /// Why an image could not be read, sized or written.

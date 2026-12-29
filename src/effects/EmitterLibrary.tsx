@@ -6,8 +6,9 @@ import { effectFolder, effectName, type EffectFile } from "./list";
 import { DRAWN_AS, lookText, pointsText, useName, type DrawnAs } from "./look";
 import Pieces from "./Pieces";
 import Still from "./Still";
-import { readText, type Known } from "./tree";
+import { readText, waysUp, type Known } from "./tree";
 import type { Taken } from "../effect-edit/taken";
+import { grouped } from "../lib/numbers";
 
 const TILE: [number, number] = [172, 176];
 const FEW = 6;
@@ -19,6 +20,7 @@ type Props = {
   files: EffectFile[];
   /** What the index says; null while the game's files are read. */
   known: Map<string, Known> | null;
+  /** The effects that abilities name. */
   fault: string | null;
   /** How many files the index has read, and of how many. */
   read: [number, number] | null;
@@ -99,7 +101,7 @@ export default function EmitterLibrary({ files, known, fault, read, into, take, 
         {chip("anywhere", "Works anywhere", "Only emitters that need nothing but the place of the effect")}
         {chip("glows", "Glows", "Only emitters that add light to what is behind them")}
         {chip("helpers", "Helpers too", "Also emitters that draw nothing themselves and only start or steer others")}
-        <span className="muted small efx-lib-count">{known ? `${found.length.toLocaleString("en")} emitter${found.length === 1 ? "" : "s"}` : ""}</span>
+        <span className="muted small efx-lib-count">{known ? `${grouped(found.length)} emitter${found.length === 1 ? "" : "s"}` : ""}</span>
       </div>
       <div className="efx-lib-body" hidden={mine}>
         <div className="efx-lib-tiles" ref={box} role="listbox" aria-label="Emitters" tabIndex={0} onScroll={(e) => setTop(e.currentTarget.scrollTop)}>
@@ -132,13 +134,13 @@ export default function EmitterLibrary({ files, known, fault, read, into, take, 
             ))}
           </div>
         </div>
-        {now && <Chosen key={now.path} emitter={now} into={into} take={take} open={open} />}
+        {now && <Chosen key={now.path} emitter={now} into={into} known={known} take={take} open={open} />}
       </div>
     </div>
   );
 }
 
-function Chosen({ emitter: e, into, take, open }: { emitter: Emitter; into: string | null; take: Props["take"]; open: Props["open"] }) {
+function Chosen({ emitter: e, into, known, take, open }: { emitter: Emitter; known: Props["known"]; into: string | null; take: Props["take"]; open: Props["open"] }) {
   const uses = [...new Map(e.look.uses.map((u) => [useName(u), u])).entries()];
   return (
     <aside className="efx-lib-one" aria-label="The chosen emitter">
@@ -158,7 +160,7 @@ function Chosen({ emitter: e, into, take, open }: { emitter: Emitter; into: stri
           </ul>
         </>
       )}
-      <button className="primary" disabled={!into} title={into ? undefined : "Open an effect first"} onClick={() => take({ path: e.path, above: e.starters[0] })}>
+      <button className="primary" disabled={!into} title={into ? undefined : "Open an effect first"} onClick={() => take({ path: e.path, ways: waysUp(e.files, known) })}>
         Copy into {into ? `“${into}”` : "my effect"}
       </button>
       <button className="ghost" onClick={() => open(e.path)}>

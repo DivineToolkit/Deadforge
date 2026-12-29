@@ -8,10 +8,11 @@ async function build(): Promise<Kit> {
   const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
   const { characterShader } = await import("./characterShader");
   const { gameLight } = await import("./gameLight");
+  const { asPicture } = await import("../lib/asPicture");
   const { RoomEnvironment } = await import("three/examples/jsm/environments/RoomEnvironment.js");
   const SIZE = 320;
   const canvas = new OffscreenCanvas(SIZE, SIZE);
-  const r = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+  const r = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, stencil: true });
   r.setSize(SIZE, SIZE, false);
   r.outputColorSpace = THREE.SRGBColorSpace;
   r.setClearColor(0, 0);
@@ -28,6 +29,9 @@ async function build(): Promise<Kit> {
   scene.add(rim);
   gameLight(r, scene, 1.05);
   const cam = new THREE.PerspectiveCamera(30, 1, 0.01, 5000);
+  const flat = new OffscreenCanvas(SIZE, SIZE);
+  const paper = flat.getContext("2d")!;
+  const seen = new Uint8Array(SIZE * SIZE * 4);
   const loader = new GLTFLoader();
   return {
     async draw(glb, shader) {
@@ -60,7 +64,10 @@ async function build(): Promise<Kit> {
         cam.updateProjectionMatrix();
         cam.lookAt(c);
         r.render(scene, cam);
-        const blob = await canvas.convertToBlob({ type: "image/webp", quality: 0.85 });
+        const gl = r.getContext();
+        gl.readPixels(0, 0, SIZE, SIZE, gl.RGBA, gl.UNSIGNED_BYTE, seen);
+        paper.putImageData(new ImageData(asPicture(seen, SIZE), SIZE, SIZE), 0, 0);
+        const blob = await flat.convertToBlob({ type: "image/webp", quality: 0.85 });
         return new FileReaderSync().readAsDataURL(blob);
       } finally {
         effect.dispose();

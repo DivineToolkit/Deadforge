@@ -9,7 +9,7 @@ const ATTRIBUTES: Record<number, string> = {
   3: "size",
   4: "roll",
   5: "roll speed",
-  6: "colour",
+  6: "color",
   7: "opacity",
   8: "time of birth",
   9: "sequence",
@@ -24,7 +24,7 @@ const ATTRIBUTES: Record<number, string> = {
   18: "spare number",
   20: "pitch",
   21: "normal",
-  22: "glow colour",
+  22: "glow color",
   23: "glow opacity",
   26: "spare number 1",
   27: "spare number 2",
@@ -34,6 +34,26 @@ const ATTRIBUTES: Record<number, string> = {
   39: "extra shader value 1",
   40: "extra shader value 2",
 };
+/** What settings of drawing parts do not do, by the engine's code. */
+const IDLE: Record<string, string> = {
+  m_nOrientationControlPoint: "It changes nothing in the picture.",
+  m_bTintByFOW: "It changes nothing in this version of the game.",
+  m_bTintByGlobalLight: "It changes nothing in this version of the game.",
+  m_bMaxLuminanceBlendingSequence0: "It changes nothing in this version of the game.",
+  m_bSaturateColorPreAlphaBlend: "It changes nothing in this version of the game.",
+  m_flDiffuseClamp: "It changes nothing in this version of the game.",
+  m_bDrawAsOpaque: "It changes nothing in this version of the game.",
+  m_bProjectCharacter: "It does nothing: the material decides what the picture falls on.",
+  m_bProjectWorld: "It does nothing: the material decides what the picture falls on.",
+  m_bProjectWater: "It does nothing: the material decides what the picture falls on.",
+  m_nFogType: "Only “disabled” does something: the fog of the map then leaves it alone.",
+  m_bStencilTestExclude: "It does something only when a stencil test ID is set.",
+  m_bWriteStencilOnDepthPass: "It does something only when a stencil write ID is set.",
+  m_bWriteStencilOnDepthFail: "It does something only when a stencil write ID is set.",
+  m_bReverseZBuffering: "When on, it shows only where something solid stands in front of it.",
+};
+/** What to know about a setting of a drawing part before it is changed; null when it does what it says. */
+export const idleText = (cls: string, field: string) => (/^C_OP_Render/.test(cls) && IDLE[field]) || null;
 export const attributeName = (n: number) => ATTRIBUTES[n] ?? `value ${n}`;
 /** The particle values to choose from, with `now` even when it has no name. */
 export function attributes(now: number): [number, string][] {
@@ -150,6 +170,7 @@ const SOURCES: Record<Source["from"], string> = {
   particle_speed: "The particle's speed",
   particle_number_share: "The particle's place among all, 0 to 1",
   particle_number: "The particle's number",
+  rope_place: "The particle's place in its rope",
   rope_share: "The place along the rope, 0 to 1",
   point: "A number of a control point",
   point_change_age: "The seconds since a control point changed",
@@ -161,12 +182,12 @@ const SOURCES: Record<Source["from"], string> = {
   vector_attribute: "One number of a vector of the particle",
   other: "A way this version cannot show",
 };
-export const sourceName = (s: Source) => SOURCES[s.from];
+export const sourceName = (s: Source) => SOURCES[s.from] + ("reverse" in s && s.reverse ? ", from the last" : "");
 
 /** How three numbers are decided. */
 export type VecHow = "color" | "fixed" | "random" | "gradient" | "point" | "components" | "other";
 export const VEC_HOW: Record<Exclude<VecHow, "other">, string> = {
-  color: "one colour",
+  color: "one color",
   fixed: "the same for all",
   random: "random between two",
   gradient: "a gradient",

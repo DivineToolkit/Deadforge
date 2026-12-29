@@ -13,9 +13,9 @@ import { isMade } from "./slots";
 /** Emitters looked at for a picture of all. */
 const MOST = 6;
 
-type Props = { root: Node; /** The system the page shows. */ node: Node; use: () => void; gone: () => void };
+type Props = { root: Node; /** The system the page shows. */ node: Node; /** Another effect is being opened. */ busy: boolean; use: () => void; gone: () => void };
 
-export default function EffectActions({ root, node, use, gone }: Props) {
+export default function EffectActions({ root, node, busy, use, gone }: Props) {
   const [naming, setNaming] = useState(false);
   const [why, setWhy] = useState<string | null>(null);
   const save = async (name: string) => {
@@ -27,15 +27,15 @@ export default function EffectActions({ root, node, use, gone }: Props) {
   };
   return (
     <section className="fxe">
-      <button className="fxe-start" onClick={use}>
-        <Swords size={13} /> Use it for an ability…
+      <button className="fxe-start" disabled={busy} onClick={use}>
+        <Swords size={13} /> {node === root ? "Use it" : `Use “${effectName(root.path)}”`} for an ability…
       </button>
       <div className="fxe-line">
-        <button className="small-btn" title="Keeps it on this computer, with what it starts, to copy into any mod" onClick={() => setNaming(true)}>
+        <button className="small-btn" disabled={busy} title="Keeps it on this computer, with what it starts, to copy into any mod" onClick={() => setNaming(true)}>
           <Bookmark size={12} /> Save {node === root ? "the effect" : "this emitter"} as a piece
         </button>
         {isMade(root.path) && (
-          <button className="small-btn" onClick={() => void deleteEffect(root.path).then(gone, (e) => setWhy(refusalOf(e).said))}>
+          <button className="small-btn" disabled={busy} onClick={() => void deleteEffect(root.path).then(gone, (e) => setWhy(refusalOf(e).said))}>
             <Trash2 size={12} /> Delete this effect
           </button>
         )}

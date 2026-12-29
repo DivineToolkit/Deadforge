@@ -9,8 +9,10 @@ export const SURFACE = { tint: 0, levels: 12, particle: 15, glowTint: 16, glow: 
 const v = (i: number) => `s[${i >> 2}].${"xyzw"[i & 3]}`;
 const v3 = (i: number) => `vec3(${v(i)}, ${v(i + 1)}, ${v(i + 2)})`;
 /** The place in the texture that flow `f` moves. */
-const flow = (f: number) => placed(SURFACE.flows + f * 6);
-const placed = (at: number) => `vec2(dot(${v3(at)}, vec3(uv, 1.0)), dot(${v3(at + 3)}, vec3(uv, 1.0)))`;
+const flow = (f: number, by = "uv") => placed(SURFACE.flows + f * 6, by);
+const placed = (at: number, by = "uv") => `vec2(dot(${v3(at)}, vec3(${by}, 1.0)), dot(${v3(at + 3)}, vec3(${by}, 1.0)))`;
+/** The texture coordinates by which texture `i` lies. */
+const lies = (s: Surface, i: number) => (s.second_uv[i] ? "second_uv" : "uv");
 
 /** Bones in one line of their texture, three texels each: the rows of a matrix. */
 export const BONES_ACROSS = 256;
@@ -39,8 +41,8 @@ export function boneRows(bones: Float32Array, out: Float32Array, at = 0) {
 const vec = (v: Vec3) => `vec3(${v.join(", ")})`;
 const num = (v: number) => `float(${v})`;
 
-/** Moves a place as the material shakes; `mask`: a texture says how much. */
-function shaking(j: Jitter, mask: boolean): string {
+/** Moves a place as the material shakes; `mask`: by which coordinates a texture says how much. */
+function shaking(j: Jitter, mask: string | null): string {
   const waves = j.waves.filter((w) => w.far.flat().some(Boolean)).map(({ often, speed, far }) => `
   x = fract(${vec(often.map(Math.abs) as Vec3)} * at + ${vec(often.map(Math.sign) as Vec3)} * t * ${num(speed)}) * 2.0 - 1.0;
   w = x * x * (3.0 - 2.0 * abs(x)) - 0.5;
@@ -50,30 +52,32 @@ ${mask ? "uniform sampler2D map7;" : ""}
 vec3 shaken(vec3 at) {
   float t = ${j.every ? `roundEven(time / ${num(j.every)}) * ${num(j.every)}` : "time"};
   vec3 far = ${vec(j.added)}, x, w;${waves.join("")}
-${j.steps ? `  far = roundEven(far / ${num(j.steps)}) * ${num(j.steps)};\n` : ""}  return at + far${mask ? " * textureLod(map7, uv0, 0.0).r" : ""};
+${j.steps ? `  far = roundEven(far / ${num(j.steps)}) * ${num(j.steps)};\n` : ""}  return at + far${mask ? ` * textureLod(map7, ${mask}, 0.0).r` : ""};
 }
 `;
 }
+
+const vertexUv = (s: Surface, i: number) => (s.second_uv[i] ? "uv1" : "uv0");
 
 /** `has`: which textures arrived. `outline`: the wider model behind it. */
 export function modelVertex(s: Surface, has: readonly boolean[], outline = false): string {
   let code = MODEL_VERTEX;
   const put = (before: string, line: string) => (code = code.replace(before, () => line + before));
   if (s.jitter) {
-    put("void main() {", shaking(s.jitter, has[7]));
+    put("void main() {", shaking(s.jitter, has[7] ? vertexUv(s, 7) : null));
     if (s.jitter.in_world) put("  mat3 m =", "  at = shaken(at);\n");
     else put("  at = vec3(dot(", "  p.xyz = shaken(p.xyz);\n");
   }
   if (outline && s.outline) {
     if (has[4]) put("void main() {", "uniform sampler2D map4;\n");
-    put("  uv = uv0;", `  at += normalize(faces) * ${num(s.outline.width)}${has[4] ? " * textureLod(map4, uv0, 0.0).r" : ""};\n`);
+    put("  uv = uv0;", `  at += normalize(faces) * ${num(s.outline.width)}${has[4] ? ` * textureLod(map4, ${vertexUv(s, 4)}, 0.0).r` : ""};\n`);
   }
   return code;
 }
 
 export const MODEL_VERTEX = `precision highp float;
 in vec3 position, normal;
-in vec2 uv0;
+in vec2 uv0, uv1;
 // As floats: a mesh without them has none to give.
 in vec4 color, joints, weights;
 uniform mat4 clip;
@@ -81,7 +85,7 @@ uniform vec4 rows[3];
 uniform highp sampler2D bones;
 uniform int first; // of its bones, -1 without
 out vec3 at, faces;
-out vec2 uv;
+out vec2 uv, second_uv;
 out vec4 painted, tint;
 uniform vec4 particle;
 vec4 row(int bone, int k) { return texelFetch(bones, ivec2(bone % ${BONES_ACROSS} * 3 + k, bone / ${BONES_ACROSS}), 0); }
@@ -106,6 +110,7 @@ void main() {
   vec3 n = up / max(vec3(dot(m[0], m[0]), dot(m[1], m[1]), dot(m[2], m[2])), 1e-12);
   faces = m * n;
   uv = uv0;
+  second_uv = uv1;
   painted = vec4(toLinear(color.rgb), color.a);
   tint = particle;
   gl_Position = clip * vec4(at, 1.0);
@@ -144,18 +149,21 @@ const TWO: Record<number, string> = { 0: "a * second", 1: "clamp(a + second, 0.0
 /** What a lit outline's colour goes towards, and how far. */
 const [DARK, DARKER] = ["vec3(0.003035, 0.000304, 0.000304)", "0.74902"];
 
+/** Cables have none to give. */
+const second = (s: Surface) => (s.second_uv.some(Boolean) ? ", second_uv" : "");
+
 /** What a solid outline multiplies onto what is behind it. */
 function solidOutline(s: Surface, has: readonly boolean[]): string {
   const { tint, painted } = s.outline!;
   return `precision highp float;
 uniform sampler2D map0, map4;
 uniform vec4 s[${Math.ceil(SURFACE_VALUES / 4)}];
-in vec2 uv;
+in vec2 uv${second(s)};
 in vec4 painted, tint;
 out vec4 shown;
 void main() {
 ${s.alpha === "cut" && has[0] ? `  if (texture(map0, ${flow(0)}).a * tint.a < ${v(SURFACE.cut)}) discard;\n` : ""}  vec3 c = ${vec(tint)} * mix(vec3(1.0), painted.rgb, ${num(painted)});
-  shown = vec4(${has[4] ? "mix(vec3(1.0), c, texture(map4, uv).r)" : "c"}, 1.0);
+  shown = vec4(${has[4] ? `mix(vec3(1.0), c, texture(map4, ${lies(s, 4)}).r)` : "c"}, 1.0);
 }`;
 }
 
@@ -167,8 +175,8 @@ export function surfaceFragment(s: Surface, has: readonly boolean[], { veil = fa
   const tinted = (k: string) => `c = mix(c, c * by.rgb, ${k} * ${v(SURFACE.particle)});`;
   const details = s.details != null && has[5] && !outline;
   const [tint, particle] = [s.masks_tint ? "mask" : "1.0", s.masks_particle ? "mask" : "1.0"];
-  const alpha = s.alpha === "none" ? "" : `  float a = ${has[0] ? `texture(map0, ${flow(s.two_alphas == null ? 0 : 1)}).a` : "1.0"};
-${s.two_alphas == null || !has[1] ? "" : `  float second = texture(map1, ${flow(2)}).r;\n  a = ${TWO[s.two_alphas] ?? TWO[0]};`}
+  const alpha = s.alpha === "none" ? "" : `  float a = ${has[0] ? `texture(map0, ${s.two_alphas == null ? flow(0) : flow(1, lies(s, 0))}).a` : "1.0"};
+${s.two_alphas == null || !has[1] ? "" : `  float second = texture(map1, ${flow(2, lies(s, 1))}).r;\n  a = ${TWO[s.two_alphas] ?? TWO[0]};`}
   float turned = abs(dot(n, toEye)), power = ${v(SURFACE.angle)};
   if (power != 0.0) a *= pow(max(power > 0.0 ? turned : 1.0 - turned, 0.001), abs(power));
   a *= by.a;`;
@@ -177,7 +185,7 @@ uniform sampler2D map0, map1, map2, map3${s.details != null && has[5] ? ", map5,
 uniform vec4 s[${Math.ceil(SURFACE_VALUES / 4)}];
 uniform vec3 eye, light, mean;
 in vec3 at, faces;
-in vec2 uv;
+in vec2 uv${second(s)};
 in vec4 painted, tint;
 out vec4 shown;
 ${s.lit ? LAMPS : ""}
@@ -197,12 +205,12 @@ ${s.levels ? `  c = (c - mean) * ${v(12)} + mean;
   c = max((grey + (c - grey) * ${v(13)}) * ${v(14)}, vec3(0.0));` : ""}
   c = mix(c, vec3(dot(vec4(c, 1.0), vec4(${v3(0)}, ${v(3)})), dot(vec4(c, 1.0), vec4(${v3(4)}, ${v(7)})), dot(vec4(c, 1.0), vec4(${v3(8)}, ${v(11)}))), ${tint});
   ${s.particle_first ? "" : tinted(particle)}
-${details ? `  vec3 detail = texture(map5, ${placed(SURFACE.detailFlow)}).rgb * ${v3(SURFACE.detailTint)};
+${details ? `  vec3 detail = texture(map5, ${placed(SURFACE.detailFlow, lies(s, 5))}).rgb * ${v3(SURFACE.detailTint)};
   float much = ${v(SURFACE.detail)}${has[6] ? ` * texture(map6, ${flow(0)}).r` : ""};` : ""}
   vec3 bare = c;
 ${details && s.details === 0 ? "  c += detail * much;" : details && s.details === 2 ? "  c *= 1.0 + much * (2.0 * detail - 1.0);" : ""}
 ${outline ? `  c = mix(c, ${DARK}, ${DARKER});` : ""}
-${s.glows ? `  float where = ${has[3] ? `texture(map3, ${flow(3)}).r` : "1.0"}, scale = ${v(SURFACE.glow)};
+${s.glows ? `  float where = ${has[3] ? `texture(map3, ${flow(3, lies(s, 3))}).r` : "1.0"}, scale = ${v(SURFACE.glow)};
   vec3 glow = ${v3(SURFACE.glowTint)} * mix(vec3(1.0), bare, ${v(SURFACE.share)})${details && s.details === 1 ? " + detail * much" : ""};
   float edge = pow(max(dot(toEye, n), 0.0), ${v(SURFACE.exponent)}), wide = ${v(SURFACE.range + 1)} - ${v(SURFACE.range)};
   edge = clamp((edge - ${v(SURFACE.range)}) / (wide == 0.0 ? 1e-6 : wide), 0.0, 1.0);
@@ -305,7 +313,9 @@ export class Statues {
       const g = new THREE.BufferGeometry();
       g.setAttribute("position", new THREE.BufferAttribute(p.places, 3));
       g.setAttribute("normal", new THREE.BufferAttribute(p.normals, 3));
-      g.setAttribute("uv0", new THREE.BufferAttribute(p.uvs, 2));
+      const uv0 = new THREE.BufferAttribute(p.uvs, 2);
+      g.setAttribute("uv0", uv0);
+      g.setAttribute("uv1", p.seconds === p.uvs ? uv0 : new THREE.BufferAttribute(p.seconds, 2));
       g.setAttribute("color", new THREE.BufferAttribute(p.colors, 4, true));
       if (p.held) {
         g.setAttribute("joints", new THREE.BufferAttribute(p.held.bones, 4));

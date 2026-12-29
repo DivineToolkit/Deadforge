@@ -204,12 +204,39 @@ fn frame_bytes(reply: &[u8]) -> &[u8] {
     &reply[40..]
 }
 
+/// Items whose effects a winter item uses too, and one of those effects.
+const SHARED: [(&str, &str); 5] = [
+    ("upgrade_ability_refresher", "items/tech_refresher"),
+    ("upgrade_ability_power_shard", "items/tech_power_shard"),
+    ("upgrade_health_regen_aura", "upgrades/healing_aura_buff"),
+    ("upgrade_return_fire", "upgrades/reactive_armor_attacker_hit"),
+    ("upgrade_trophy_collector", "upgrades/trophy_collector_earned"),
+];
+
+/// The page opens an effect that was picked at an item on the use of that item, so it has to be there.
+#[test]
+#[ignore = "reads the installed game"]
+fn an_effect_that_items_share_keeps_the_use_of_each() {
+    let (files, _) = game();
+    let b = files.read("scripts/abilities.vdata_c").unwrap();
+    let abilities = s2_resource::kv3::data_document(&b, Default::default()).unwrap().to_value();
+    let place = |code: &str| abilities.as_object().unwrap().iter().position(|(k, _)| k == code);
+    for (item, path) in SHARED {
+        let uses = dl_effect::driving::uses([&abilities], &format!("particles/{path}.vpcf_c"));
+        let by: Vec<&str> = uses.iter().map(|u| u.by.as_str()).collect();
+        println!("{path}: {:?}", by.iter().map(|b| (*b, place(b))).collect::<Vec<_>>());
+        assert!(by.contains(&item) && by.len() > 1, "{path}: {by:?}");
+        let old = place(item);
+        assert!(by.iter().filter(|b| **b != item).any(|b| place(b) > old), "{path}: no newer one");
+    }
+}
+
 /// How many of the effects that the scripts name have points only the code places, and how many of those the rules fill.
 #[test]
 #[ignore = "reads the installed game"]
 fn points_that_the_rules_fill() {
     let (files, _) = game();
-    let scripts = ["abilities", "heroes", "npc_units", "misc", "modifiers", "generic_data", "explosion_types"].map(|n| {
+    let scripts = dl_effect::driving::SCRIPTS.map(|n| {
         let b = files.read(&format!("scripts/{n}.vdata_c")).unwrap();
         s2_resource::kv3::data_document(&b, Default::default()).unwrap().to_value()
     });
@@ -344,7 +371,7 @@ fn the_index_says_how_emitters_look() {
     let start = Instant::now();
     let read = dl_effect::read_entries(&paths, &*files, &|_| {});
     let read_for = start.elapsed();
-    let i = dl_effect::Index::new(paths.into_iter().zip(read).collect());
+    let i = dl_effect::Index::new(paths.into_iter().zip(read).collect(), &Default::default());
     let all = start.elapsed();
     let count = |is: &dyn Fn(&dl_effect::Look) -> bool| i.files.iter().filter(|f| is(&f.look)).count();
     let distinct = i.files.iter().enumerate().filter(|(n, f)| f.alike as usize == *n).count();

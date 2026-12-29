@@ -24,6 +24,9 @@ out vec4 shown;
 ${LAMPS}
 void main() { shown = vec4(min(lamps(at, vec3(0.0, 0.0, 1.0)) * ${GIVES}, 65000.0), 0.0); }`;
 
+/** The picture repeats from the middle of the box; a row of the box is as long as one over its size. */
+const tiled = (d: Decal) => d.tile.map((t, i) => (t > 0 ? `  uv[${i}] = (uv[${i}] - 0.5) / (length(rows[${i}].xyz) * ${t.toFixed(4)}) + 0.5;\n` : "")).join("");
+
 const MARK = (d: Decal, has: readonly boolean[]) => `precision highp float;
 in vec3 at;
 out vec4 shown;
@@ -35,7 +38,7 @@ void main() {
   vec3 q = vec3(dot(rows[0], vec4(at, 1.0)), dot(rows[1], vec4(at, 1.0)), dot(rows[2], vec4(at, 1.0))) + 0.5;
   if (any(lessThan(q, vec3(0.0))) || any(greaterThan(q, vec3(1.0)))) discard;
   vec2 uv = vec2(q.x, ${d.upright ? "q.y" : "1.0 - q.y"});
-  float a = tint.a;
+${tiled(d)}  float a = tint.a;
   if (last.z > 0.0) a *= 1.0 - clamp(-4.0 * (normalize(box.xyz - at + vec3(0.0, 0.0, 1e-4)).z + 0.05), 0.0, 1.0);
   if (first.y > 0.0) a *= smoothstep(0.0, 1.0, min(min(min(q.x, 1.0 - q.x), min(q.y, 1.0 - q.y)), min(q.z, 1.0 - q.z)) / first.y);
   vec4 t = ${has[0] ? "texture(map0, uv)" : "vec4(1.0)"};

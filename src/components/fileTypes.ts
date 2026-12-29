@@ -1,4 +1,5 @@
 import { AudioLines, Box, Braces, File, FileText, Film, Image, Layers, Sparkles, Map as MapIcon, type LucideIcon } from "lucide-react";
+import { grouped } from "../lib/numbers.ts";
 
 /** How a file type is shown: an icon, a short name and a color family (see .ft-* in styles.css). */
 export type FileKind = { id: string; label: string; icon: LucideIcon; tone: string };
@@ -52,7 +53,7 @@ export function fileKind(ext: string): FileKind {
 /** Order of the filter chips. */
 export const KIND_ORDER = ["texture", "model", "material", "effect", "sound", "anim", "map", "ui", "text", "other"].map((k) => KINDS[k]);
 
-export const fileCount = (n: number) => `${n.toLocaleString()} file${n === 1 ? "" : "s"}`;
+export const fileCount = (n: number) => `${grouped(n)} file${n === 1 ? "" : "s"}`;
 
 export function fmtSize(n: number) {
   if (n < 1024) return `${n} B`;

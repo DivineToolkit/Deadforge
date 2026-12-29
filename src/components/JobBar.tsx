@@ -1,4 +1,4 @@
-import { cancelJob, countText, jobName, percent, stateText, useJobs } from "../lib/jobs";
+import { cancelJob, countLabel, jobName, share, stateText, useJobs } from "../lib/jobs";
 
 /** The running jobs, below the page. */
 export default function JobBar() {
@@ -13,14 +13,14 @@ export default function JobBar() {
               {stateText(j)}
             </div>
           );
-        const p = percent(j.done, j.total);
+        const p = share(j);
         return (
           <div key={j.id} className="jobbar-row">
             <b>{jobName(j.kind)}</b>
             <span className={"jobbar-bar" + (p === null ? " unknown" : "")} role="progressbar" aria-valuenow={p ?? undefined}>
               <i style={{ width: `${p ?? 100}%` }} />
             </span>
-            <span className="jobbar-count">{countText(j.done, j.total)}</span>
+            <span className="jobbar-count">{countLabel(j)}</span>
             <span className="jobbar-item muted" title={j.item}>
               {j.item}
             </span>

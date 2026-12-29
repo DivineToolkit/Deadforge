@@ -12,7 +12,7 @@ import TextureThumb from "./TextureThumb";
 export const STATE: Record<PartState, { text: string; tag: string; hint: string }> = {
   exact: { text: "exact", tag: "ok", hint: "Runs by the game's own rules" },
   about: { text: "about right", tag: "warn", hint: "Runs, with the difference named below" },
-  unsure: { text: "should match", tag: "warn", hint: "Runs by a rule read from the game, but the result was not compared with it" },
+  unsure: { text: "not compared", tag: "warn", hint: "Runs by a rule read from the game, but the result was not compared with it" },
   missing: { text: "missing", tag: "bad", hint: "The preview does not run this yet" },
   off: { text: "not run", tag: "", hint: "The game does not run it either" },
 };
@@ -30,7 +30,7 @@ function PartRow({ part, list, info, edit, find }: { part: Part; list: string; i
   const runs = part.state !== "missing" && part.state !== "off";
   const isOff = edit.off.some((o) => o.list === list && o.index === part.index);
   const drawer = list === RENDERERS ? info.renderers.find((r) => r.index === part.index) : undefined;
-  const pictures = [...new Set(drawer?.textures.flatMap((t) => (t.texture == null ? [] : [t.texture])).concat(drawer.relief?.texture ?? []))];
+  const pictures = [...new Set(drawer?.textures.flatMap((t) => (t.texture == null ? [] : [t.texture])).concat([drawer.relief?.texture ?? [], drawer.motion?.texture ?? []].flat()))];
   const textures: Textures = { session: info.session, list: info.textures };
   const name = plainName(part.class);
   const what = plainWhat(part.class);
@@ -96,9 +96,10 @@ function PartRow({ part, list, info, edit, find }: { part: Part; list: string; i
   );
 }
 
-export default function EffectParts({ info, edit, find }: { info: EffectInfo; edit: Edit; find: (cls: string) => void }) {
+export default function EffectParts({ info, note, edit, find }: { info: EffectInfo; /** How the tags go with the verdict. */ note: string | null; edit: Edit; find: (cls: string) => void }) {
   return (
     <>
+      {note && <p className="muted small">{note}</p>}
       {info.lists
         .filter((l) => l.parts.length > 0)
         .map((l) => (

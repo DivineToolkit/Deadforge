@@ -9,6 +9,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invokeGroup, useExternalEdits } from "../lib/edits";
 import { editCall } from "../lib/editCall";
 import { packNotes } from "../lib/pack";
+import { noted, wasCancelled } from "../lib/jobs";
+import { useSaidHere } from "../lib/saidHere";
+import { alsoWords, groupWords, replacePlan, rowAlso, takes, takesOf, type Branch } from "../lib/voiceAsk";
+import type { LineTakes } from "../lib/commands.gen";
+import { whyEmpty } from "../lib/voiceEmpty";
 import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import { confirm, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type {
@@ -20,6 +25,7 @@ import type {
   VoicePage,
   VoiceTreeGroup,
 } from "../types";
+import { grouped } from "../lib/numbers";
 
 const PAGE = 200;
 
@@ -64,11 +70,13 @@ const PING_SUBS: [string, string][] = [
 ];
 const subName = (id: string) => PING_SUBS.find(([k]) => k === id)?.[1] ?? id;
 
-/** Clips of a drop target are kept on the element as JSON, so a file dropped anywhere on it finds them. */
+/** The line of a drop target and its takes are kept on the element as JSON, so a file dropped anywhere on it finds them. */
 const DROP_ATTR = "data-drop-clips";
-/** A tree branch as a drop target: JSON of { patch: filter fields, lines: count, name }. */
+/** A tree branch as a drop target: JSON of { patch: filter fields, name }. */
 const BRANCH_ATTR = "data-drop-branch";
-type BranchDrop = { patch: Partial<VoiceFilter>; lines: number; name: string };
+
+/** Said instead of an error; it also keeps the page from reading again by itself. */
+const READ_CANCELLED = "Reading the voicelines was cancelled.";
 
 export default function Voicelines({ active, epoch }: { active: boolean; epoch: number }) {
   const [facets, setFacets] = useState<VoiceFacets | null>(null);
@@ -79,6 +87,8 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   const [filter, setFilter] = useState<VoiceFilter>(EMPTY);
   const [rows, setRows] = useState<VoiceLine[]>([]);
   const [matches, setMatches] = useState(0);
+  // What the rows answer: an empty list says why only once it is the answer to the filter now.
+  const [answered, setAnswered] = useState<{ facets: VoiceFacets; filter: VoiceFilter } | null>(null);
   const [openRow, setOpenRow] = useState<string | null>(null);
 
   // Clips the user edited (kept in memory until packed): clip -> true if muted, false if replaced.
@@ -86,6 +96,10 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [onlyEdits, setOnlyEdits] = useState(false);
   const [busy, setBusy] = useState(false);
+  const said = useSaidHere(active);
+  useEffect(() => {
+    said.showing("pack", note?.text);
+  }, [note]);
 
   const [now, setNow] = useState<Now>(null);
   const [playError, setPlayError] = useState("");
@@ -112,6 +126,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     editCall("voice_edits").then((l) => setEdited(new Map(l.map((e) => [e.clip, e.muted]))));
   useExternalEdits(() => {
     setNote(null);
+    said.forget("voice_mute", "voice_replace");
     setPlayError("");
     void refreshEdits().catch(() => {});
   });
@@ -127,10 +142,12 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   const editKey = filter.edited ? edited : null;
 
   const fail = (e: unknown) => setNote({ ok: false, text: String(e) });
+  const label = (hero: string) => heroLabel(hero, heroNames);
   const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
   /** Replace clips (one take, or every take of a line) with a sound file. Asks for the file if none is given. */
-  async function replaceClips(clips: string[], file?: string) {
+  async function replaceClips(line: LineTakes, file?: string) {
+    const { clips } = line;
     let picked: string | null = file ?? null;
     if (!picked) {
       const p = await openDialog({
@@ -144,6 +161,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     setBusy(true);
     setNote(null);
     try {
+      const also = await rowAlso(countLine, line, label);
       const r = await editCall("voice_replace", {
         clips,
         audioPath: picked,
@@ -154,7 +172,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
         return n;
       });
       const what = clips.length === 1 ? fileName(clips[0]) : `${clips.length} takes`;
-      setNote({ ok: true, text: `${what} replaced by ${fileName(picked)} (${r.duration.toFixed(1)}s). Play it to check, then pack.` });
+      setNote({ ok: true, text: `${what} replaced by ${fileName(picked)} (${r.duration.toFixed(1)}s). Play it to check, then pack.${also}` });
     } catch (e) {
       fail(e);
     } finally {
@@ -182,13 +200,14 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   }
 
   /** Mute or unmute clips (a take or a line). */
-  async function muteClips(clips: string[], mute: boolean) {
+  async function muteClips(line: LineTakes, mute: boolean) {
     setBusy(true);
     setNote(null);
     try {
-      const n = await editCall("voice_mute_clips", { clips, mute });
+      const also = mute ? await rowAlso(countLine, line, label, true) : "";
+      const n = await editCall("voice_mute_clips", { clips: line.clips, mute });
       await refreshEdits();
-      setNote({ ok: true, text: mute ? `Muted ${n} clip(s).` : `Unmuted ${n} clip(s).` });
+      setNote({ ok: true, text: `${mute ? "Muted" : "Unmuted"} ${takes(n)}.${n ? also : ""}` });
     } catch (e) {
       fail(e);
     } finally {
@@ -196,16 +215,26 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     }
   }
 
+  const countLine = (line: LineTakes) => editCall("voice_search", { filter: EMPTY, offset: 0, limit: 0, line });
+  const countLines = (where: VoiceFilter) => editCall("voice_search", { filter: where, offset: 0, limit: 0 });
+
   /** Mute or unmute a whole tree branch: every line that passes the filter plus the branch. */
   async function muteBranch(patch: Partial<VoiceFilter>, name: string, mute: boolean) {
+    const where = groupWords(filter, { patch, name }, label);
     setBusy(true);
-    setNote({ ok: true, text: mute ? `Muting ${name}…` : `Unmuting ${name}…` });
+    // Muting is a job, shown in the strip.
+    setNote(mute ? null : { ok: true, text: `Unmuting ${where}…` });
     try {
-      const n = await editCall("voice_mute_matching", { filter: { ...filter, ...patch }, mute });
+      const lines = { ...filter, ...patch };
+      // Before the change: a filter by edits passes other lines after it.
+      const also = mute ? alsoWords((await countLines(lines)).touched?.also ?? [], label, true) : "";
+      const n = await editCall("voice_mute_matching", { filter: lines, mute });
       await refreshEdits();
-      setNote({ ok: true, text: mute ? `Muted ${n} clip(s) in ${name}.` : `Unmuted ${n} clip(s) in ${name}.` });
+      setNote({ ok: true, text: `${mute ? "Muted" : "Unmuted"} ${takes(n)} in ${where}.${n && also ? " " + also : ""}` });
     } catch (e) {
-      fail(e);
+      said.ended("voice_mute", e);
+      if (wasCancelled(e)) setNote({ ok: true, text: "Muting cancelled." });
+      else fail(e);
     } finally {
       setBusy(false);
     }
@@ -241,10 +270,16 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
       });
       setNote({
         ok: true,
-        text: `Packed ${r.files} file(s), ${r.edited} edited file(s), ${(r.bytes / 1024 / 1024).toFixed(1)} MB: ${r.path}.${packNotes(r)} Copy it into Deadlock's game/citadel/addons folder.`,
+        text: `Packed ${grouped(r.files)} file(s), ${grouped(r.edited)} edited file(s), ${(r.bytes / 1024 / 1024).toFixed(1)} MB: ${r.path}.${packNotes(r)} Copy it into Deadlock's game/citadel/addons folder.`,
       });
     } catch (e) {
-      fail(e);
+      if (wasCancelled(e)) {
+        noted("pack", "cancelled", e);
+        setNote({ ok: true, text: "Pack cancelled." });
+      } else {
+        said.ended("pack", e);
+        fail(e);
+      }
     } finally {
       setBusy(false);
     }
@@ -268,7 +303,10 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
         return last ? editCall("voice_set_scope", { heroes: [last] }) : i;
       })
       .then(applyInfo)
-      .catch((e) => setLoadError(String(e)))
+      .catch((e) => {
+        said.ended("voice_open", e);
+        setLoadError(wasCancelled(e) ? READ_CANCELLED : String(e));
+      })
       .finally(() => setLoading(false));
   }, [applyInfo]);
 
@@ -277,6 +315,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   useEffect(() => {
     if (seenEpoch.current === epoch) return;
     seenEpoch.current = epoch;
+    said.forget("voice_open", "voice_mute", "voice_replace");
     setFacets(null);
     setInfo(null);
     setEdited(new Map());
@@ -305,6 +344,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
         .then((p) => {
           if (!live) return;
           setRows(p.rows);
+          setAnswered({ facets, filter });
           setMatches(p.matches);
         })
         .catch((e) => live && setLoadError(String(e)));
@@ -353,32 +393,34 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   /** Files dropped on a target (see targetAt below). */
   async function onDrop(target: string, paths: string[]) {
     if (target.startsWith("c:")) {
-      const clips = JSON.parse(target.slice(2)) as string[];
+      const line = JSON.parse(target.slice(2)) as LineTakes;
+      const { clips } = line;
       if (paths.length === 1 || clips.length === 1) {
         if (paths.length > 1) setNote({ ok: false, text: "One take holds one file: used the first one." });
-        return replaceClips(clips, paths[0]);
+        return replaceClips(line, paths[0]);
       }
-      return spread({ clips }, paths, `${clips.length} takes`);
+      return spread({ line }, paths, takes(clips.length));
     }
-    const b = JSON.parse(target.slice(2)) as BranchDrop;
-    const ok = await confirm(
-      `Replace every line in "${b.name}" (${b.lines.toLocaleString()} line${b.lines === 1 ? "" : "s"}${
-        filter.hero ? `, hero ${filter.hero}` : filter.text ? ", with your current filters" : ", all heroes"
-      }) with ${paths.length === 1 ? "this file" : `these ${paths.length} files in random order`}?
-
-You can undo it with Reset on the branch.`,
-    );
-    if (ok) return spread({ filter: { ...filter, ...b.patch } }, paths, `"${b.name}"`);
+    const b = JSON.parse(target.slice(2)) as Branch;
+    try {
+      const { where, question } = await replacePlan(countLines, filter, b, paths.length, label);
+      if (!question) return setNote({ ok: false, text: "No line there has a sound to replace." });
+      if (await confirm(question)) return spread({ filter: where }, paths, groupWords(filter, b, label));
+    } catch (e) {
+      fail(e);
+    }
   }
 
   /** Deal several files over lines in shuffled order (each file used about equally). */
-  async function spread(where: { clips?: string[]; filter?: VoiceFilter }, paths: string[], name: string) {
+  async function spread(where: { line: LineTakes } | { filter: VoiceFilter }, paths: string[], name: string) {
     setBusy(true);
-    setNote({ ok: true, text: `Replacing ${name}…` });
+    setNote(null);
     try {
+      const line = "line" in where ? where.line : null;
+      const also = line ? await rowAlso(countLine, line, label) : "";
       const r = await editCall("voice_replace_spread", {
-        clips: where.clips ?? null,
-        filter: where.filter ?? null,
+        clips: line?.clips ?? null,
+        filter: "filter" in where ? where.filter : null,
         audioPaths: paths,
       });
       await refreshEdits();
@@ -386,11 +428,13 @@ You can undo it with Reset on the branch.`,
         ok: true,
         text:
           r.files === 1
-            ? `Replaced ${r.clips} clip(s) in ${name} with ${fileName(paths[0])}.`
-            : `Replaced ${r.clips} clip(s) in ${name} with ${r.files} files in random order (each file used at most ${r.max_uses} time${r.max_uses === 1 ? "" : "s"}).`,
+            ? `Replaced ${takes(r.clips)} in ${name} with ${fileName(paths[0])}.${also}`
+            : `Replaced ${takes(r.clips)} in ${name} with ${r.files} files in random order (each file used at most ${r.max_uses} time${r.max_uses === 1 ? "" : "s"}).${also}`,
       });
     } catch (e) {
-      fail(e);
+      said.ended("voice_replace", e);
+      if (wasCancelled(e)) setNote({ ok: true, text: "Replacing cancelled." });
+      else fail(e);
     } finally {
       setBusy(false);
     }
@@ -401,7 +445,7 @@ You can undo it with Reset on the branch.`,
     try {
       const n = await editCall("voice_revert_matching", { filter: { ...filter, ...patch } });
       await refreshEdits();
-      setNote({ ok: true, text: `${name}: ${n} clip(s) back to the original.` });
+      setNote({ ok: true, text: `${groupWords(filter, { patch, name }, label)}: ${takes(n)} back to the original.` });
     } catch (e) {
       fail(e);
     }
@@ -413,7 +457,7 @@ You can undo it with Reset on the branch.`,
   // under the cursor (no screen-position maths, which went wrong with Windows display scaling).
   // The files' bytes are copied to a temp file in the backend, then used like a picked file.
   useEffect(() => {
-    // The drop target: "c:" + clips JSON (a line or take), or "b:" + branch JSON.
+    // The drop target: "c:" + takes JSON (a line or take), or "b:" + branch JSON.
     const targetOf = (node: EventTarget | null) => {
       const el = node instanceof Element ? node.closest(`[${DROP_ATTR}],[${BRANCH_ATTR}]`) : null;
       if (!el) return null;
@@ -577,8 +621,8 @@ You can undo it with Reset on the branch.`,
       else toggle();
     } else if (!r) return;
     else if (k === "enter") setOpenRow((o) => (o === cursor ? null : cursor));
-    else if (k === "m" && r.clips.length && !busy) void muteClips(r.clips, !r.clips.every((c) => edited.get(c) === true));
-    else if (k === "r" && r.clips.length && !busy) void replaceClips(r.clips);
+    else if (k === "m" && r.clips.length && !busy) void muteClips(takesOf(r), !r.clips.every((c) => edited.get(c) === true));
+    else if (k === "r" && r.clips.length && !busy) void replaceClips(takesOf(r));
     else return;
     e.preventDefault();
   };
@@ -589,8 +633,8 @@ You can undo it with Reset on the branch.`,
     const items: MenuItem[] = [
       { title: r.label || r.event },
       { label: "Play", icon: Play, keys: "Space", off: !n, run: () => void play(r, r.clips[0]) },
-      { label: n > 1 ? `Replace all ${n} takes…` : "Replace…", icon: Upload, keys: "R", off: !n || busy, run: () => void replaceClips(r.clips) },
-      { label: muted ? "Unmute" : "Mute", icon: muted ? Volume2 : VolumeX, keys: "M", off: !n || busy, run: () => void muteClips(r.clips, !muted) },
+      { label: n > 1 ? `Replace all ${n} takes…` : "Replace…", icon: Upload, keys: "R", off: !n || busy, run: () => void replaceClips(takesOf(r)) },
+      { label: muted ? "Unmute" : "Mute", icon: muted ? Volume2 : VolumeX, keys: "M", off: !n || busy, run: () => void muteClips(takesOf(r), !muted) },
       { label: "Back to the original", icon: RotateCcw, off: !changed.length, run: () => void revertClips(changed) },
       "line",
       { label: "Save as MP3…", icon: Download, off: !n, run: () => void saveClip(r.clips[0]) },
@@ -604,10 +648,11 @@ You can undo it with Reset on the branch.`,
   const num = (s: string) => (s.trim() === "" || isNaN(Number(s)) ? null : Number(s));
 
   if (loadError && !facets) {
+    const stopped = loadError === READ_CANCELLED;
     return (
       <div className="vo-msg">
-        <p className="vfx-err">{loadError}</p>
-        <p className="muted small">Open a VPK in the VPK Browser first (and a game VPK under it if it is a mod), then try again.</p>
+        <p className={stopped ? "muted" : "vfx-err"}>{loadError}</p>
+        {!stopped && <p className="muted small">Open a VPK in the VPK Browser first (and a game VPK under it if it is a mod), then try again.</p>}
         <button onClick={load}>Try again</button>
       </div>
     );
@@ -637,13 +682,12 @@ You can undo it with Reset on the branch.`,
     patch: Partial<VoiceFilter>,
     name: string,
     info: string,
-    lines: number,
     cls: string,
     loadsRows = false,
   ) => {
     const key = branchKey(patch);
     const open = openGroups.has(key);
-    const drop: BranchDrop = { patch, lines, name };
+    const drop: Branch = { patch, name };
     const dropJson = JSON.stringify(drop);
     const flip = () => toggleBranch(key, loadsRows ? patch : undefined);
     return (
@@ -672,7 +716,7 @@ You can undo it with Reset on the branch.`,
   };
 
   /** "Replace…" on a branch: pick one or more files, then the same as dropping them. */
-  async function pickForBranch(drop: BranchDrop) {
+  async function pickForBranch(drop: Branch) {
     const picked = await openDialog({
       multiple: true,
       title: `Pick audio files for "${drop.name}" (several = spread in random order)`,
@@ -687,7 +731,7 @@ You can undo it with Reset on the branch.`,
     const sel = now?.line.event === r.event;
     const rowKey = scope + "|" + r.event + r.source;
     const open = openRow === rowKey;
-    const lineDrop = JSON.stringify(r.clips);
+    const lineDrop = JSON.stringify(takesOf(r));
     const allMuted = r.clips.length > 0 && r.clips.every((c) => edited.get(c) === true);
     const anyReplaced = r.clips.some((c) => edited.get(c) === false);
     const anyMuted = r.clips.some((c) => edited.get(c) === true);
@@ -720,10 +764,10 @@ You can undo it with Reset on the branch.`,
           {anyReplaced && <span className="tag warn">replaced</span>}
           {anyMuted && <span className="tag muted-tag">muted</span>}
           <span className="vo-acts">
-            <button disabled={busy || !r.clips.length} title="Replace with your own sound" onClick={() => replaceClips(r.clips)}>
+            <button disabled={busy || !r.clips.length} title="Replace with your own sound" onClick={() => replaceClips(takesOf(r))}>
               <Upload size={14} /> Replace
             </button>
-            <button disabled={busy || !r.clips.length} title={allMuted ? "Unmute this line" : "Mute this line (every take)"} onClick={() => muteClips(r.clips, !allMuted)}>
+            <button disabled={busy || !r.clips.length} title={allMuted ? "Unmute this line" : "Mute this line (every take)"} onClick={() => muteClips(takesOf(r), !allMuted)}>
               {allMuted ? <Volume2 size={14} /> : <VolumeX size={14} />}
             </button>
             <button title="More (or right click)" aria-label="More" onClick={(e) => rowMenu(e, r)}>
@@ -746,14 +790,14 @@ You can undo it with Reset on the branch.`,
             {r.clips.length > 1 && (
               <div className="vo-clip">
                 <span className="muted">all {r.clips.length} takes:</span>
-                <button disabled={busy} onClick={() => replaceClips(r.clips)}>Replace all…</button>
+                <button disabled={busy} onClick={() => replaceClips(takesOf(r))}>Replace all…</button>
                 {r.clips.some((c) => edited.has(c)) && (
                   <button onClick={() => revertClips(r.clips.filter((c) => edited.has(c)))}>Undo all</button>
                 )}
               </div>
             )}
             {r.clips.map((c) => {
-              const takeDrop = JSON.stringify([c]);
+              const takeDrop = JSON.stringify(takesOf(r, [c]));
               const st = edited.get(c);
               return (
                 <div key={c} className={"vo-clip" + (dropOver === "c:" + takeDrop ? " drop" : "")} {...{ [DROP_ATTR]: takeDrop }}>
@@ -761,8 +805,8 @@ You can undo it with Reset on the branch.`,
                   <code title={c}>{c.split("/").slice(-2).join("/")}</code>
                   {st === false && <span className="tag warn">replaced</span>}
                   {st === true && <span className="tag muted-tag">muted</span>}
-                  <button disabled={busy} onClick={() => replaceClips([c])}>Replace…</button>
-                  {st !== true && <button disabled={busy} onClick={() => muteClips([c], true)}>Mute</button>}
+                  <button disabled={busy} onClick={() => replaceClips(takesOf(r, [c]))}>Replace…</button>
+                  {st !== true && <button disabled={busy} onClick={() => muteClips(takesOf(r, [c]), true)}>Mute</button>}
                   {st !== undefined && <button onClick={() => revertClips([c])}>Undo</button>}
                   <button onClick={() => saveClip(c)}>Save mp3</button>
                 </div>
@@ -785,6 +829,21 @@ You can undo it with Reset on the branch.`,
     (filter.only_with_clips ? 0 : 1);
   const moreOpen = moreCount > 0 || undefined;
   const filtersOn = JSON.stringify(filter) !== JSON.stringify(EMPTY);
+  const emptyList = () => {
+    if (answered?.facets !== facets || answered.filter !== filter) return null;
+    const why = whyEmpty({ scope: info?.scope ?? null, detected: info?.detected ?? [], total: facets.total, filtered: filtersOn }, label);
+    const act = () => {
+      if (why.act === "scope") void setScope(info!.detected);
+      else if (why.act === "filters") setFilter(EMPTY);
+      else set({ only_with_clips: false });
+    };
+    return (
+      <div className="vo-msg">
+        <p>{why.text}</p>
+        {why.button && <button onClick={act}>{why.button}</button>}
+      </div>
+    );
+  };
 
   return (
     <div className="vo">
@@ -809,7 +868,7 @@ You can undo it with Reset on the branch.`,
                 </button>
               ))}
               {info.scope.length === 0 && (
-                <span className="muted small">Your mod has no voicelines yet. Pick whose lines to change:</span>
+                <span className="muted small">{info.detected.length ? "No hero is picked." : "Your mod has no voicelines yet."} Pick whose lines to change:</span>
               )}
             </div>
             <select
@@ -849,7 +908,7 @@ You can undo it with Reset on the branch.`,
             .filter((h) => !otherIds.has(h.id))
             .sort((x, y) => heroLabel(x.id, heroNames).localeCompare(heroLabel(y.id, heroNames)))
             .map((h) => (
-              <button key={h.id} className={"vo-face" + (filter.hero === h.id ? " on" : "")} onClick={() => set({ hero: filter.hero === h.id ? null : h.id, topic: null })} title={`${heroLabel(h.id, heroNames)}: ${h.count.toLocaleString()} lines`}>
+              <button key={h.id} className={"vo-face" + (filter.hero === h.id ? " on" : "")} onClick={() => set({ hero: filter.hero === h.id ? null : h.id, topic: null })} title={`${heroLabel(h.id, heroNames)}: ${grouped(h.count)} lines`}>
                 <HeroFace hero={h.id} size={34} />
               </button>
             ))}
@@ -958,15 +1017,15 @@ You can undo it with Reset on the branch.`,
             <button className={view === "list" ? "on" : ""} onClick={() => setView("list")} title="Every line, one per row">List</button>
             <button className={view === "tree" ? "on" : ""} onClick={() => setView("tree")} title="Grouped by what they are about; whole groups can be replaced or muted">Groups</button>
           </span>
-          <span title={`${facets.total.toLocaleString()} voice events${info?.scope ? " for the chosen heroes" : " in this VPK"}. “What” is guessed from the event name.`}>
-            {matches.toLocaleString()} of {facets.total.toLocaleString()} lines
+          <span title={`${grouped(facets.total)} voice events${info?.scope ? " for the chosen heroes" : " in this VPK"}. “What” is guessed from the event name.`}>
+            {grouped(matches)} of {grouped(facets.total)} lines
           </span>
           {filter.topic && (
             <button className="vo-topic-chip" onClick={() => set({ topic: null })} title="Show other lines again">
               {filter.topic} <X size={11} />
             </button>
           )}
-          {view === "list" && rows.length < matches && ` · showing ${rows.length}`}
+          {view === "list" && rows.length < matches && ` · showing ${grouped(rows.length)}`}
           <span className="vo-hint">{dragging ? "Drop on a line to replace it" : "Space plays, R replaces, M mutes"}</span>
         </div>
         <div className={"vo-list" + (dragging ? " dragging" : "")} ref={listRef} tabIndex={0} onKeyDown={onKeys}>
@@ -975,17 +1034,17 @@ You can undo it with Reset on the branch.`,
               {rows.map((r) => renderRow(r, ""))}
               {rows.length < matches && (
                 <button className="vo-more" onClick={more}>
-                  Show more ({(matches - rows.length).toLocaleString()} left)
+                  Show more ({grouped(matches - rows.length)} left)
                 </button>
               )}
-              {!rows.length && <p className="muted vo-msg">Nothing matches these filters.</p>}
+              {!rows.length && emptyList()}
             </>
           )}
           {view === "tree" &&
             (tree == null ? (
               <p className="muted vo-msg">Building the tree…</p>
             ) : tree.length === 0 ? (
-              <p className="muted vo-msg">Nothing matches these filters.</p>
+              emptyList()
             ) : (
               tree.map((g) => {
                 const gp = { group: g.id };
@@ -994,14 +1053,14 @@ You can undo it with Reset on the branch.`,
                 const kinds = g.subs.reduce((n, x) => n + x.topics.length, 0);
                 return (
                   <div key={branchKey(gp)} className="vo-branch">
-                    {branchHead(gp, groupName(g.id), `${g.count.toLocaleString()} line${g.count === 1 ? "" : "s"} · ${kinds} kind${kinds === 1 ? "" : "s"}`, g.count, "vo-group")}
+                    {branchHead(gp, groupName(g.id), `${grouped(g.count)} line${g.count === 1 ? "" : "s"} · ${kinds} kind${kinds === 1 ? "" : "s"}`, "vo-group")}
                     {gOpen &&
                       g.subs.map((sb) => {
                         const sp = { ...gp, sub: sb.id };
                         const sOpen = !hasSubs || openGroups.has(branchKey(sp));
                         return (
                           <div key={branchKey(sp)} className={hasSubs ? "vo-branch vo-sub" : ""}>
-                            {hasSubs && branchHead(sp, subName(sb.id), `${sb.count.toLocaleString()} lines`, sb.count, "vo-subhead")}
+                            {hasSubs && branchHead(sp, subName(sb.id), `${grouped(sb.count)} lines`, "vo-subhead")}
                             {sOpen &&
                               sb.topics.map((t) => {
                                 const tp = { ...sp, topic: t.id };
@@ -1009,14 +1068,14 @@ You can undo it with Reset on the branch.`,
                                 const page = topicRows.get(tk);
                                 return (
                                   <div key={tk} className="vo-branch vo-topic">
-                                    {branchHead(tp, t.id, `${t.count.toLocaleString()} line${t.count === 1 ? "" : "s"}`, t.count, "", true)}
+                                    {branchHead(tp, t.id, `${grouped(t.count)} line${t.count === 1 ? "" : "s"}`, "", true)}
                                     {openGroups.has(tk) && (
                                       <div className="vo-topic-rows">
-                                        {!page && <p className="muted small vo-msg">Loading…</p>}
+                                        {!page && <p className="muted small vo-msg">Reading these lines…</p>}
                                         {page?.rows.map((r) => renderRow(r, tk))}
                                         {page && page.matches > page.rows.length && (
                                           <p className="muted small vo-msg">
-                                            Showing the first {page.rows.length} of {page.matches.toLocaleString()}. Pick a hero
+                                            Showing the first {grouped(page.rows.length)} of {grouped(page.matches)}. Pick a hero
                                             to narrow it down.
                                           </p>
                                         )}

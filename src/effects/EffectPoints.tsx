@@ -1,44 +1,32 @@
 // Where the control points are that the game sets while an ability runs.
-import { useEffect, useState } from "react";
 import { Plus, RotateCcw } from "lucide-react";
+import NumberField from "../components/NumberField";
 import { plainName } from "./classes";
 import type { Playable, Vec3 } from "./info";
 import { nextPoint, pointRows, pointSource, type Hand, type PointRow } from "./points";
 import { digits } from "./settings";
 
+const place = (text: string) => (text.trim() && Number.isFinite(Number(text)) ? Number(text) : null);
+
 const AXES = ["x", "y", "z"] as const;
 const HINT = ["x: forwards, in inches", "y: to the left, in inches", "z: up, in inches"];
 
 function Axis({ label, title, value, set }: { label: string; title: string; value: number; set: (v: number) => void }) {
-  const [text, setText] = useState(digits(value));
-  // Dragged in the picture, or reset.
-  useEffect(() => setText((t) => (Number(t) === value && t.trim() ? t : digits(value))), [value]);
   return (
     <label title={title}>
       <span className="muted">{label.slice(-1)}</span>
-      <input
-        type="number"
-        step="any"
-        aria-label={label}
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          const v = Number(e.target.value);
-          if (e.target.value.trim() && Number.isFinite(v)) set(v);
-        }}
-        onBlur={() => setText(digits(value))}
-      />
+      <NumberField aria-label={label} value={value} show={digits} read={place} set={set} />
     </label>
   );
 }
 
-function PointFields({ row, hero, set }: { row: PointRow; hero: boolean; set: (at: Vec3 | null) => void }) {
+function PointFields({ row, hero, unstarted, set }: { row: PointRow; hero: boolean; unstarted: boolean; set: (at: Vec3 | null) => void }) {
   const names = [...new Set(row.classes.map(plainName))];
   return (
     <li className="efx-point">
       <div className="efx-point-head">
         <b>Control point {row.point}</b>
-        {row.point === 0 ? <span className="muted">where the effect stands</span> : <span className="muted">{row.is_place && row.is_value ? "a place and numbers" : row.is_value ? "numbers or a colour" : "a place"}</span>}
+        {row.point === 0 ? <span className="muted">where the effect stands</span> : <span className="muted">{row.is_place && row.is_value ? "a place and numbers" : row.is_value ? "numbers or a color" : "a place"}</span>}
         {row.byHand && (
           <button className="efx-mini" aria-label={`Reset control point ${row.point}`} title="Back to where it was" onClick={() => set(null)}>
             <RotateCcw size={13} />
@@ -51,7 +39,7 @@ function PointFields({ row, hero, set }: { row: PointRow; hero: boolean; set: (a
         ))}
       </div>
       <p className="muted small">
-          {pointSource(row, hero)}
+          {pointSource(row, hero, unstarted)}
           {!row.byHand && row.hint && (
             <>
               {" "}
@@ -80,7 +68,7 @@ export default function EffectPoints({ info, hand, setHand }: { info: Playable; 
       <p className="muted small">{info.points.length ? "The effect reads these. Type their places, or drag the marks in the picture." : "It reads no other point than its own. You can still move the effect, or add a point."}</p>
       <ul>
         {pointRows(info, hand).map((r) => (
-          <PointFields key={r.point} row={r} hero={!!info.hero && !info.hero.fault} set={(at) => set(r.point, at)} />
+          <PointFields key={r.point} row={r} hero={!!info.hero && !info.hero.fault} unstarted={info.unstarted} set={(at) => set(r.point, at)} />
         ))}
       </ul>
       {next != null && (

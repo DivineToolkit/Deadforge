@@ -231,7 +231,7 @@ pub fn moving(
         ("m_vectorAttributes", none()),
         ("m_textureAttributes", none()),
         ("m_stringAttributes", none()),
-        ("m_renderAttributesUsed", none()),
+        ("m_renderAttributesUsed", Value::Array(vec![s("$OFFSET"), s("time")])),
     ]);
     file(&[(FourCC::DATA, &v)])
 }

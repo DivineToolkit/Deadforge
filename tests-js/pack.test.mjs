@@ -123,6 +123,7 @@ test("an install says which files were gone from your pack", () => {
   assert.match(installedText({ ...r, put_back: ["a.vmdl_c"] }, "pak05_dir.vpk"), / pak05_dir\.vpk was changed after Deadforge installed it\. These files were not in it any more, and are again: a\.vmdl_c\.$/);
   assert.match(installedText({ ...r, put_back: ["a", "b", "c", "d", "e"] }, ""), /again: a, b, c and 2 more\.$/);
   assert.match(installedText({ ...r, late: "C:/x.bak2, C:/x.bak3" }, "pak05_dir.vpk"), /wrote pak05_dir\.vpk while.*kept as C:\/x\.bak2, C:\/x\.bak3\./);
+  assert.match(installedText({ ...r, left: "C:/x.bak2" }, "pak05_dir.vpk"), /could not be deleted.*It is C:\/x\.bak2 now\./);
 });
 
 test("a save over changes that were not restored offers to keep both first", () => {

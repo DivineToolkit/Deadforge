@@ -7,7 +7,7 @@ import { rowsOf, wayTo, type Known, type Node } from "../effects/tree";
 import { toast } from "../lib/toast";
 import { borrow, planBorrow } from "./api";
 import { ColorField, Num } from "./Controls";
-import { alsoIn, choicesOf, comesText, endText, fixText, idOf, needText, remarksOf, staysOn, type CopyNeed, type CopyPlan, type End, type Fix } from "./copying";
+import { alsoIn, choicesOf, comesText, endText, fixText, goesOnText, idOf, lateText, needText, remarksOf, staysOn, type CopyNeed, type CopyPlan, type End, type Fix } from "./copying";
 import { refusalOf } from "./model";
 import { emitterName, othersOf } from "./parts";
 import { takenName, type Taken } from "./taken";
@@ -60,6 +60,7 @@ export default function CopySheet({ from, root, place, known, close, done }: Pro
 
   const stays = !!plan && staysOn(plan, atEnd);
   const ends = stays ? endText(plan, end, into) : null;
+  const goesOn = plan && (goesOnText(plan, atEnd, into) ?? lateText(plan, atEnd, into));
   const copy = async () => {
     setBusy(true);
     setWhy(null);
@@ -114,6 +115,7 @@ export default function CopySheet({ from, root, place, known, close, done }: Pro
             </div>
           )}
           {ends && <p className={"small " + (ends.ok ? "muted" : "fxe-warn")}>{ends.text}</p>}
+          {goesOn && <p className="small">{goesOn}</p>}
           {also && <p className="small">{also}</p>}
           {plan && remarksOf(plan, into).map((t) => <p className="small" key={t}>{t}</p>)}
           {plan && plan.needs.length === 0 && <p className="small">It needs nothing but the place of the effect.</p>}

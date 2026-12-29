@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Check, ChevronRight, Minus, Star } from "lucide-react";
 import { visibleRows } from "../effects/list";
 import { between, grouped, isHead, rowsOfGroups, treeKey, withTicks } from "../lib/grouped";
+import { grouped as thousands } from "../lib/numbers";
 import "./group-list.css";
 
 const ROW = 46;
@@ -70,7 +71,7 @@ export default function GroupList({ label, items, picked, onPick, openAll = fals
     [],
   );
   // Another search starts with every group open again.
-  useEffect(() => setHand({}), [openAll]);
+  useEffect(() => void setHand({}), [openAll]);
   useEffect(() => {
     if (openAll) box.current?.scrollTo({ top: 0 });
   }, [items, openAll]);
@@ -87,7 +88,7 @@ export default function GroupList({ label, items, picked, onPick, openAll = fals
     const group = items.find((i) => i.id === picked)?.group;
     if (group === undefined) return;
     const i = rows.findIndex((r) => !isHead(r) && r.item.id === picked);
-    if (i < 0) return setHand((h) => ({ ...h, [group]: true }));
+    if (i < 0) return void setHand((h) => ({ ...h, [group]: true }));
     seen.current = picked;
     // Its group stays open when another is picked.
     setHand((h) => (h[group] ? h : { ...h, [group]: true }));
@@ -179,7 +180,7 @@ export default function GroupList({ label, items, picked, onPick, openAll = fals
               <div key={keyOf(r)} {...place} aria-level={1} aria-expanded={r.open} className={"gl-head" + here} onClick={() => toggle(r.group)}>
                 <ChevronRight size={15} className={r.open ? "open" : ""} />
                 <b>{r.group}</b>
-                <span className="gl-count">{r.count.toLocaleString("en")}</span>
+                <span className="gl-count">{thousands(r.count)}</span>
                 {ticks && <Tick on={n === all.length} some={n > 0} title={n === all.length ? "Untick this group" : "Tick all of this group"} click={() => ticks.set(withTicks(ticks.on, all, n < all.length))} />}
               </div>
             );

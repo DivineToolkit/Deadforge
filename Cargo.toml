@@ -11,6 +11,7 @@ license = "Apache-2.0"
 repository = "https://github.com/DivineToolkit/Deadforge"
 
 [workspace.dependencies]
+dl-addons = { path = "crates/dl-addons" }
 dl-audio = { path = "crates/dl-audio" }
 dl-data = { path = "../DTK/deadlock-toolkit/crates/dl-data" }
 dl-effect = { path = "crates/dl-effect" }

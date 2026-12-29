@@ -4,6 +4,7 @@
 
 mod checks;
 mod copy;
+mod defaults;
 mod ending;
 mod field;
 mod op;
@@ -18,7 +19,7 @@ mod stand_in;
 mod starts;
 mod view;
 
-pub use checks::{NeedView, ProblemView};
+pub use checks::{NeedView, ProblemView, SnapshotView};
 pub use copy::{draws, entry, Branch, CopyNeed, CopyPlan, Fix, Has, Host, PointFix};
 pub use ending::{End, Way};
 pub use field::{Bias, Choice, Curve, Field, FloatIn, Key, Map, Noise, Source, Stop, VecIn};
@@ -30,7 +31,7 @@ pub use refusal::{field_name, part_name, Refusal};
 pub use session::{same_effect, Bytes, Lost, Planned, Saved, Session, Starts, LEVELS};
 pub use shapes::{shape, Shape};
 pub use stand_in::{stand_in, GivenAs, Lasts, StandIn, StandInPoint};
-pub use view::{code_point, ChildView, Doc, FieldView, ListView, PartView, PlaceView, PointView, ValueState};
+pub use view::{code_point, ChildView, Doc, FieldView, ListView, PartView, PlaceView, PointView, Takes, ValueState};
 
 /// The files beside the edited one, by compiled path: the open mod over the game.
 pub trait Files {

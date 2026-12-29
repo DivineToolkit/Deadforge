@@ -85,7 +85,7 @@ pub(super) fn mute(h: &Harness, clip: &str) {
 
 pub(super) fn error(r: Reply) -> String {
     match r {
-        Reply::Err(e) => e.as_str().unwrap().to_string(),
+        Reply::Err(e) => e.as_str().or(e["message"].as_str()).unwrap().to_string(),
         other => panic!("no error: {other:?}"),
     }
 }
@@ -129,6 +129,20 @@ fn the_window_stays_open_for_unsaved_edits_and_unapplied_sliders() {
     assert!(keeps());
     h.call("page_pending", json!({ "on": false })).ok();
     assert!(!keeps());
+}
+
+#[test]
+fn a_save_with_nothing_in_it_offers_nothing() {
+    let f = Files::new();
+    let one = f.a_mod("one_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &one);
+    mute(&h, LINE);
+    assert_eq!(h.call("edits_save", json!({})).ok()["saved"], true);
+    h.call("undo", json!({})).ok();
+    let now = h.call("edits_save", json!({})).ok().clone();
+    assert_eq!((&now["saved"], now.get("unloaded_save")), (&json!(false), None));
+    assert_eq!(h.call("edit_state", json!({})).ok()["saved"], false);
 }
 
 #[test]
@@ -713,11 +727,16 @@ fn a_renamed_hero_goes_by_the_new_name_at_once() {
     std::fs::write(dir.join(&paths.hero_names_english), "\"lang\"\r\n{\r\n\t\"Tokens\"\r\n\t{\r\n\t\t\"hero_astro:n\" \"Holliday\"\r\n\t}\r\n}\r\n").unwrap();
     let h = Harness::new();
     open(&h, &f, &f.a_mod("one_dir.vpk"));
-    let name = || h.call("hero_names", json!({})).ok()["astro"].clone();
+    let name = || h.call("hero_names", json!({})).ok()["shown"]["astro"].clone();
     assert_eq!(name(), "Holliday");
     edit(&h, "hero_name_set", json!({ "code": "astro", "name": "Doc" })).ok();
-    assert_eq!(name(), "Doc");
+    assert_eq!(h.call("hero_names", json!({})).ok(), &json!({ "game": { "astro": "Holliday" }, "shown": { "astro": "Doc" } }));
     h.call("undo", json!({})).ok();
+    assert_eq!(name(), "Holliday");
+    // The next mod has names of its own.
+    edit(&h, "hero_name_set", json!({ "code": "astro", "name": "Doc" })).ok();
+    h.call("edits_save", json!({})).ok();
+    open(&h, &f, &f.a_mod("two_dir.vpk"));
     assert_eq!(name(), "Holliday");
 }
 
@@ -1111,7 +1130,7 @@ fn an_edit_that_ends_after_another_mod_was_opened_is_dropped() {
             wrong.push(format!("{cmd} {args}: {e}"));
         }
         let (h, r) = run(true);
-        if r != Reply::Err(json!(super::LEFT)) {
+        if !matches!(&r, Reply::Err(e) if e.as_str().or(e["message"].as_str()) == Some(super::LEFT)) {
             wrong.push(format!("{cmd} {args}: {r:?}"));
         }
         let now = h.call("edit_state", json!({})).ok().clone();

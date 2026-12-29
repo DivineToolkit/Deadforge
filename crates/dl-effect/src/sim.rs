@@ -22,15 +22,15 @@ use crate::body::Body;
 use crate::compiled;
 use crate::decal::{Mark, Marks};
 use crate::figure::{Paints, Shown, Troupe};
-use crate::info::{Cut, Part, PartList, PartState, Runs, Strip, TableState};
+use crate::info::{Blend, Cut, Part, PartList, PartState, Runs, Strip, TableState};
 use crate::near::Near;
 use crate::order::MEASURED_IN;
 use crate::packet::{put_f32s, put_u32, LAMP, PARAMS, SURFACE_VALUES, TEXTURE_PARAMS};
 use crate::points;
 use crate::scene::Scene;
 
-/// The `particles.dll` the rules were worked out from: its length and hash.
-const TRACED: (usize, &str) = (6_125_720, "6b5fc218b59281c028a17bdce96c0199e0cf1c97d6b5664804de428cc41f8302");
+/// The `particles.dll` the rules were last compared with: its length and hash.
+const TRACED: (usize, &str) = (6_126_744, "931b0ccafaeb5616ea0d2c176fd28672adf6065e5dd7e7a36241e148a4dd4536");
 
 fn is_traced(dll: &[u8]) -> bool {
     dll.len() == TRACED.0 && blake3::hash(dll).to_hex().as_str() == TRACED.1
@@ -113,8 +113,29 @@ fn looks_at_point(file: &ParticleFile, index: usize) -> bool {
     renderer.and_then(looks).unwrap_or(false)
 }
 
+/// Whether how strong and large its sprites are goes by how much of a point is seen.
+pub(crate) fn fades_by_sight(file: &ParticleFile, index: usize) -> bool {
+    let renderer = file.system().functions(List::Renderers).into_iter().filter_map(Entry::function).find(|f| f.index == index);
+    let even = |f: Function<'_>| {
+        let inputs = f.typed().ok()?.object("VisibilityInputs").ok()?;
+        let [from, to] = ["m_flInputMin", "m_flInputMax"].map(|n| match inputs.effective(n).ok()?.value()? {
+            Value::Int(v) => Some(*v as f64),
+            Value::Float(v) => Some(*v),
+            _ => None,
+        });
+        Some(from? == to?)
+    };
+    looks_at_point(file, index) && !renderer.and_then(even).unwrap_or(false)
+}
+
 /// Classes that ask where the camera is.
 const WATCHING: [&str; 3] = ["C_OP_ControlPointToRadialScreenSpace", "C_OP_DecayOffscreen", "C_OP_RenderScreenVelocityRotate"];
+
+/// What runs as in the game, but goes by something that is not the same here.
+const LEFT_OPEN: [(&[&str], &str); 2] = [
+    (&WATCHING, "it goes by the camera, and here that is the one of this picture, not a player's"),
+    (&["C_OP_ExternalWindForce"], "the wind of a map is not here"),
+];
 
 /// A renderer that draws, with what the page needs of its settings.
 pub(crate) struct Drawer {
@@ -260,8 +281,8 @@ impl Source {
 }
 
 impl Program {
-    pub fn build(file: &ParticleFile) -> Result<Program, String> {
-        engine::Program::build(file).map(|p| Program(Arc::new(p), None)).map_err(|e| e.to_string())
+    pub fn build(file: &ParticleFile) -> Result<Program, engine::SimError> {
+        engine::Program::build(file).map(|p| Program(Arc::new(p), None))
     }
 
     /// `load` gives the snapshot of a path.
@@ -286,6 +307,10 @@ impl Program {
         sim
     }
 
+    pub fn configurations(&self) -> &[engine::Configuration] {
+        self.0.configurations()
+    }
+
     pub fn max_particles(&self) -> usize {
         self.0.definition().max_particles
     }
@@ -294,23 +319,33 @@ impl Program {
         Start::all(self.0.start(Some(configuration.unwrap_or(CONFIGURATION))), on)
     }
 
-    /// The seven lists of `file`, which it was built from, with how each function runs.
-    pub fn lists(&self, file: &ParticleFile) -> Vec<PartList> {
+    /// The seven lists of `file`, which it was built from, with how each function runs. `clothless`: the renderers whose models
+    /// have no cloth.
+    pub fn lists(&self, file: &ParticleFile, clothless: &[usize]) -> Vec<PartList> {
         let functions = &self.0.report().functions;
-        let now = crate::open::up_to_date(file);
         let part = |f: &engine::FunctionReport| {
             let index = f.path.segs().iter().find_map(|s| if let Seg::Index(i) = s { Some(*i) } else { None }).unwrap_or(0);
-            let quiet = UNWATCHED.contains(&f.class.as_str()) && unwatched(&now, index).is_some_and(|pull| pull == 0.0 || f.class != MODELS);
-            let is_done = |r: &engine::Reason| quiet && matches!(r, engine::Reason::Field { field } if field == INPUTS);
-            let left = |r: &[engine::Reason]| r.iter().filter(|r| !is_done(r)).map(reason).collect();
             let (state, reasons) = match &f.state {
                 engine::State::Implemented => (PartState::Exact, Vec::new()),
-                engine::State::Approximate(r) if r.iter().all(is_done) => (PartState::Exact, Vec::new()),
-                engine::State::Approximate(r) if r.iter().all(|r| is_open(r) || is_done(r)) => (PartState::Unsure, left(r)),
-                engine::State::Approximate(r) => (PartState::About, left(r)),
+                engine::State::Approximate(r) => {
+                    let left: Vec<_> =
+                        r.iter().filter(|r| !(is_cloth(r) && clothless.contains(&index) && f.path.to_string().starts_with(List::Renderers.key()))).collect();
+                    let state = match () {
+                        () if left.is_empty() => PartState::Exact,
+                        () if left.iter().all(|r| is_open(r)) => PartState::Unsure,
+                        () => PartState::About,
+                    };
+                    (state, left.into_iter().map(reason).collect())
+                }
                 engine::State::Missing(r @ engine::Reason::Dropped) => (PartState::Off, vec![reason(r)]),
                 engine::State::Missing(r) => (PartState::Missing, vec![reason(r)]),
                 _ => (PartState::About, vec!["how well it runs is not known to the preview yet".into()]),
+            };
+            let (state, reasons) = match LEFT_OPEN.iter().find(|(classes, _)| classes.contains(&f.class.as_str())) {
+                Some((_, why)) if matches!(state, PartState::Exact | PartState::Unsure | PartState::About) => {
+                    (if state == PartState::Exact { PartState::Unsure } else { state }, reasons.into_iter().chain([(*why).to_owned()]).collect())
+                }
+                _ => (state, reasons),
             };
             let (state, reasons) = if f.disabled { (PartState::Off, vec!["it is turned off in the file".into()]) } else { (state, reasons) };
             Part { index, class: f.class.clone(), state, reasons, runs: Runs::Always, settings: Vec::new() }
@@ -411,21 +446,9 @@ fn runs(f: &Function<'_>) -> Runs {
     }
 }
 
-const INPUTS: &str = "VisibilityInputs";
-const MODELS: &str = "C_OP_RenderModels";
-const UNWATCHED: [&str; 4] = ["C_OP_RenderSprites", "C_OP_RenderTrails", "C_OP_RenderRopes", MODELS];
-
-/// Without a point to watch and a field of view to go by, a renderer reads of its inputs only how far it moves its particles
-/// towards the camera, and trails and ropes not even that. `file` is up to date.
-pub(crate) fn unwatched(file: &ParticleFile, index: usize) -> Option<f32> {
-    let renderer = file.system().functions(List::Renderers).into_iter().filter_map(Entry::function).find(|f| f.index == index)?;
-    let inputs = renderer.typed().ok()?.object(INPUTS).ok()?;
-    let number = |field| match inputs.effective(field).ok()?.value()? {
-        Value::Int(v) => Some(*v as f32),
-        Value::Float(v) => Some(*v as f32),
-        _ => None,
-    };
-    (number("m_nCPin")? < 0.0 && number("m_flRadiusScaleFOVBase").unwrap_or(0.0) <= 0.0).then(|| number("m_flCameraBias").unwrap_or(0.0))
+/// It matters only for models with cloth.
+fn is_cloth(r: &engine::Reason) -> bool {
+    matches!(r, engine::Reason::Field { field } if field == "m_bEnableClothSimulation")
 }
 
 /// It runs by a rule that nobody proved, rather than differently.
@@ -438,6 +461,8 @@ fn reason(r: &engine::Reason) -> String {
         engine::Reason::Class => "the preview does not run this class yet".into(),
         engine::Reason::Dropped => "the game drops it when it loads the file".into(),
         engine::Reason::SheetTimes => "how long the pictures of a texture play could not be read, so what should live that long keeps the life it had".into(),
+        engine::Reason::LightStyle => "the light style by which it flickers could not be read, so it shines evenly".into(),
+        engine::Reason::Field { field } if field.ends_with(".m_nTextureType") => crate::open::MOVES_NOT.into(),
         r => r.to_string(),
     }
 }
@@ -485,10 +510,10 @@ impl Drawer {
         settings.end_fade_dot = s.end_fade_dot;
         settings.feathering = s.feathering;
         settings.disable_depth_test = s.disable_depth_test;
+        settings.reverse_depth_test = s.reverse_depth_test;
         settings.alpha_reference = s.alpha_reference;
         settings.crops = s.crops;
         settings.refraction = s.refraction;
-        settings.only_in_glow = s.only_in_glow;
         settings.only_in_glow = s.only_in_glow;
         Drawer { index, settings, strip: Some(strip) }
     }
@@ -516,21 +541,21 @@ impl Drawer {
         self.strip.is_some_and(|s| s.along)
     }
 
-    fn known_blend(&self) -> Option<&'static str> {
+    fn known_blend(&self) -> Option<Blend> {
         Some(match self.settings.blend {
-            BlendMode::Alpha => "alpha",
-            BlendMode::Add => "add",
-            BlendMode::BlendAdd => "blend_add",
-            BlendMode::HalfBlendAdd => "half_blend_add",
-            BlendMode::NegHalfBlendAdd => "neg_half_blend_add",
-            BlendMode::Mod2x => "mod2x",
-            BlendMode::Lighten => "lighten",
+            BlendMode::Alpha => Blend::Alpha,
+            BlendMode::Add => Blend::Add,
+            BlendMode::BlendAdd => Blend::BlendAdd,
+            BlendMode::HalfBlendAdd => Blend::HalfBlendAdd,
+            BlendMode::NegHalfBlendAdd => Blend::NegHalfBlendAdd,
+            BlendMode::Mod2x => Blend::Mod2x,
+            BlendMode::Lighten => Blend::Lighten,
             _ => return None,
         })
     }
 
-    pub fn blend(&self) -> &'static str {
-        self.known_blend().unwrap_or("alpha")
+    pub fn blend(&self) -> Blend {
+        self.known_blend().unwrap_or(Blend::Alpha)
     }
 
     /// `m_nOrientationType`.
@@ -567,7 +592,7 @@ impl Drawer {
 }
 
 /// The set of control points that the game takes when an ability names none.
-const CONFIGURATION: &str = "game";
+pub(crate) const CONFIGURATION: &str = "game";
 
 #[derive(Debug, Clone, PartialEq)]
 enum On {
@@ -749,6 +774,10 @@ impl Play {
             if !size.sequences.is_empty() {
                 sim.set_model_sequences(name, size.sequences.clone());
             }
+        }
+        let flickers = |s: &engine::Sim| s.program().renderers().any(|(_, r)| matches!(r, RendererSettings::Omni(o) if o.style.is_some()));
+        if sim.systems().into_iter().any(flickers) {
+            scene.light_styles().iter().for_each(|(name, style)| sim.set_light_style(name, style.clone()));
         }
         sim.set_world(Arc::<Scene>::clone(scene));
         Ok(Play(sim))
@@ -1122,6 +1151,8 @@ fn params(p: &SpriteParams) -> [f32; PARAMS] {
         p.hsv_shift[0],
         p.hsv_shift[1],
         p.hsv_shift[2],
+        p.motion_scale[0],
+        p.motion_scale[1],
         p.refract_amount,
     ]
 }
@@ -1215,6 +1246,40 @@ mod tests {
     }
 
     #[test]
+    fn a_light_flickers_by_the_style_it_names() {
+        use crate::testutil::{arr, burst, class, effect, num, obj, s, vdata, Memory, GLOW};
+        let of = |fields| {
+            let mut m = burst(1, GLOW);
+            m.retain(|(k, _)| *k != "m_Renderers");
+            m.push(("m_Renderers", arr(vec![class("C_OP_RenderOmni2Light", fields)])));
+            let file = Box::new(ParticleFile::read(&effect(m)).unwrap());
+            Source::One { program: Program::build(&file).unwrap(), file, sizes: Sizes::default() }
+        };
+        let key = |x, y| obj(vec![("x", num(x)), ("y", num(y))]);
+        let line = || obj(vec![("m_nIncomingTangent", s("CURVE_TANGENT_LINEAR")), ("m_nOutgoingTangent", s("CURVE_TANGENT_LINEAR"))]);
+        let dimmer = obj(vec![
+            ("m_spline", arr(vec![key(0.0, 0.0), key(1.0, 1.0)])),
+            ("m_tangents", arr(vec![line(), line()])),
+            ("m_vDomainMins", arr(vec![num(0.0), num(0.0)])),
+            ("m_vDomainMaxs", arr(vec![num(1.0), num(1.0)])),
+        ]);
+        let styles = vdata(vec![("generic_data_type", s("light_styles")), ("ramp", obj(vec![("dimmer", dimmer)])), ("events", obj(vec![]))]);
+        let there = Memory([("scripts/light_styles.vdata_c".to_owned(), styles)].into());
+        let shine = |fields, files: Memory| {
+            let mut play = Play::new(&of(fields), &Tables::stand_in(), Cast::Game(1), &Scene::new(Arc::new(files))).unwrap();
+            play.step(0.1, &[]);
+            let mut drawn = [Drawn::new(Props::default())];
+            play.draw(&mut drawn);
+            (drawn[0].list.omni[0].records[0].color[0], play.remarks())
+        };
+        let named = |name| vec![("m_strLightStyle", s(name)), ("m_flLightStyleTime", num(2.25))];
+        let (even, _) = shine(vec![], Memory::default());
+        assert_eq!(shine(named("ramp"), there), (even * 0.25, vec![]));
+        let (lost, said) = shine(named("ramp"), Memory::default());
+        assert!(lost == even && matches!(&said[..], [r] if r.contains("shines evenly")), "{said:?}");
+    }
+
+    #[test]
     fn a_strip_without_numbers_is_left_out() {
         let batch = |change: fn(&mut StripBatch)| {
             let mut b = StripBatch::default();
@@ -1273,7 +1338,8 @@ mod tests {
         params.alpha_to_one = 17.0;
         params.alpha_softness = 18.0;
         params.hsv_shift = [19.0, 20.0, 21.0];
-        params.refract_amount = 22.0;
+        params.motion_scale = [22.0, 23.0];
+        params.refract_amount = 24.0;
         let mut texture = TextureParams::default();
         (texture.blend, texture.scale, texture.offset) = (1.0, [2.0, 3.0], [4.0, 5.0]);
         (texture.rotation, texture.zoom, texture.distortion) = (6.0, 7.0, 8.0);
@@ -1333,8 +1399,8 @@ mod tests {
         let mut f = Frames::new(7);
         f.add(&Head { tick: 0, seconds: 0.0, alive: &[0], ended: false, broken: 0, sort: [0.0; 4] }, |_| 0);
         f.add(&Head { tick: 1, seconds: 0.5, alive: &[1, 2], ended: true, broken: 5, sort: [1.0, 2.0, 3.0, -4.0] }, |o| drawn.write(4, o));
-        let bytes = f.finish();
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v13.bin");
+        let bytes = f.finish(false);
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v14.bin");
         if std::env::var_os("DL_EFFECT_WRITE").is_some() {
             std::fs::create_dir_all(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures")).unwrap();
             std::fs::write(path, &bytes).unwrap();

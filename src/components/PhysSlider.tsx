@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { RotateCcw } from "lucide-react";
+import { typedNumber } from "../lib/numbers";
 
 /** One value of the physics: a slider, the number to type, and a button back to `own` when that is known. */
 export default function PhysSlider({ label, hint, value, min, max, step, unit = "", own, mixed = false, disabled = false, onChange }: { label: string; hint?: string; value: number; min: number; max: number; step: number; unit?: string; own?: number; /** The parts it changes have other values now. */ mixed?: boolean; disabled?: boolean; onChange: (v: number) => void }) {
@@ -8,7 +9,7 @@ export default function PhysSlider({ label, hint, value, min, max, step, unit = 
   const [text, setText] = useState<string | null>(null);
   const places = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
   const put = () => {
-    const v = parseFloat((text ?? "").replace(",", "."));
+    const v = parseFloat(typedNumber(text ?? ""));
     setText(null);
     if (Number.isFinite(v)) onChange(Math.min(max, Math.max(min, v)));
   };

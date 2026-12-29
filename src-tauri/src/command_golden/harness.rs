@@ -8,8 +8,7 @@ use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, Moc
 use tauri::{Listener, WebviewWindow};
 
 /// Every event the backend sends.
-const EVENTS: [&str; 9] =
-    ["effect-index", "game-cache", "vpk-changed", "mod-moved", "extract-progress", "viewer-open", "viewer-play", "textures-changed", "close-asked"];
+const EVENTS: [&str; 8] = ["effect-index", "game-cache", "vpk-changed", "mod-moved", "viewer-open", "viewer-play", "textures-changed", "close-asked"];
 
 /// Commands that start a program or a window: never called by a recording.
 const REFUSED: [&str; 6] = ["start_game", "open_kofi", "open_link", "library_reveal", "open_viewer_window", "quit"];
@@ -27,6 +26,14 @@ impl Reply {
         match self {
             Reply::Json(v) => v,
             other => panic!("expected a JSON reply, got {other:?}"),
+        }
+    }
+
+    /// The binary reply; panics on any other.
+    pub fn raw(&self) -> &[u8] {
+        match self {
+            Reply::Raw(b) => b,
+            other => panic!("expected bytes, got {other:?}"),
         }
     }
 }
@@ -91,6 +98,13 @@ impl Harness {
     /// The app's own state.
     pub fn state(&self) -> tauri::State<'_, crate::AppState> {
         tauri::Manager::state(&self.window)
+    }
+
+    /// What `open_viewer_window` leaves for the viewer to ask, without its window.
+    pub fn show_in_viewer(&self, model: &str, clip: Option<&str>) {
+        let state = self.state();
+        let mut v = crate::held(&state.viewer);
+        (v.target, v.clip) = (Some(model.to_owned()), clip.map(str::to_owned));
     }
 
     /// The window, to call from other threads (the app itself stays on this one).

@@ -30,15 +30,17 @@ export type CopyNeed = {
   filed: boolean;
   /** The other ends of a beam that has one here, 0 for the place of the effect. */
   ends: number[];
+  /** Particles fly from one of them to the other. */
+  flies: boolean;
   best: Fix;
 };
 /** `fade`: what lives plays out; `clear` and `cut`: it goes at once. Shape of `crates/dl-effect-edit/src/ending.rs`. */
 export type End = { seconds: number; way: "fade" | "clear" | "cut" };
-export type CopyPlan = { files: string[]; uses: string[]; /** Those of them that are nowhere. */ gone: string[]; delay: number; end_cap: boolean; /** When the effect it goes into is over by itself; null when it goes on until it is told to end or shows nothing by itself. */ host_ends: number | null; /** It goes on long after that. */ lasts: boolean; /** The end it can be given. */ end: End | null; needs: CopyNeed[]; reads_parent: boolean; on_model: boolean; draws_nothing: boolean; /** Some of it is from a mod's file, not the game's. */ of_mod: boolean };
+export type CopyPlan = { files: string[]; uses: string[]; /** Those of them that are nowhere. */ gone: string[]; delay: number; end_cap: boolean; /** When the effect it goes into is over by itself; null when it goes on until it is told to end or shows nothing by itself. */ host_ends: number | null; /** It shows something here, which tells whether it ends. */ host_known: boolean; /** It goes on long after that. */ lasts: boolean; /** When the copy is over by itself, after its own start; null when it `lasts`. */ ends: number | null; /** The end it can be given. */ end: End | null; /** Why no end could even be tried. */ end_fault?: { said: string }; needs: CopyNeed[]; reads_parent: boolean; on_model: boolean; draws_nothing: boolean; /** Some of it is from a mod's file, not the game's. */ of_mod: boolean };
 
 /** What a point is to the emitter. */
 export function needText(n: CopyNeed): string {
-  const what = n.is_color ? "a colour" : n.is_value ? "a number" : "a place";
+  const what = n.is_color ? "a color" : n.is_value ? "a number" : "a place";
   // A number says little without the setting it is for.
   const by = [...new Set(n.by.map(([c, f]) => (n.is_value && !n.is_color ? `${fieldName(f.split(".").pop()!)}” of “${plainName(c)}` : plainName(c))))];
   return `${what}${by.length ? `, for ${by.slice(0, 2).map((b) => `“${b}”`).join(" and ")}${by.length > 2 ? ` and ${by.length - 2} more` : ""}` : ""}`;
@@ -78,8 +80,10 @@ export function fixText(n: CopyNeed, fix: Fix, into: string, fixes: Record<numbe
     const near = tooNear(n, fix.value, fixes);
     if (near) {
       const other = near.point === 0 ? "the place of the effect" : `control point ${near.point}`;
-      const where = near.far === 0 ? `This is the same place as ${other}, so the beam or chain between them has no length` : `This is only ${Number(near.far.toFixed(1))} inches from ${other}, so the beam or chain between them has almost no length`;
-      return { ok: false, text: `${where} and may not show. Set one of them farther away.` };
+      const where = near.far === 0 ? `This is the same place as ${other}` : `This is only ${Number(near.far.toFixed(1))} inches from ${other}`;
+      const few = near.far === 0 ? "no" : "almost no";
+      const so = n.flies ? `the particles that fly between them have ${few} way to go` : `the beam or chain between them has ${few} length`;
+      return { ok: false, text: `${where}, so ${so} and may not show. Set one of them farther away.` };
     }
     return { ok: true, text: "Forward, left and up from the effect, in inches. It moves and turns with the effect." };
   }
@@ -95,7 +99,7 @@ export function fixText(n: CopyNeed, fix: Fix, into: string, fixes: Record<numbe
 export function choicesOf(n: CopyNeed): { id: string; label: string; fix: Fix }[] {
   return [
     { id: "same", label: `Control point ${n.point}, as it is`, fix: { fix: "same" } },
-    ...(n.fixed ? [{ id: "fixed", label: n.is_color ? "Always this colour" : n.is_value ? "Always these numbers" : "A fixed place", fix: { fix: "fixed", value: n.fixed } as Fix }] : []),
+    ...(n.fixed ? [{ id: "fixed", label: n.is_color ? "Always this color" : n.is_value ? "Always these numbers" : "A fixed place", fix: { fix: "fixed", value: n.fixed } as Fix }] : []),
     ...n.others.map((to) => ({ id: `to ${to}`, label: to === 0 ? "The place of the effect" : `Control point ${to} instead`, fix: { fix: "renumber", to } as Fix })),
   ];
 }
@@ -107,6 +111,22 @@ export function comesText({ files, uses }: Pick<CopyPlan, "files" | "uses">): st
   if (!uses.length) return one;
   const names = [...new Set(uses.map(useName))];
   return `${one} It keeps its textures and models: ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}.`;
+}
+
+/** Seconds a copy may go on after its effect before the sheet says so. */
+const LATE = 2;
+/** Of a copy that ends by itself, but well after the effect it goes into. */
+export function lateText(p: Pick<CopyPlan, "ends" | "host_ends" | "delay">, atEnd: boolean, into: string): string | null {
+  if (p.ends === null || (!atEnd && p.host_ends === null)) return null;
+  const late = atEnd ? p.ends : p.delay + p.ends - p.host_ends!;
+  return late > LATE ? `It ends by itself, about ${Math.round(late)} s after “${into}” is over. Until then it still shows or plays in the game.` : null;
+}
+
+/** Of a copy without an end where none is proposed. */
+export function goesOnText(p: Pick<CopyPlan, "lasts" | "host_ends" | "host_known" | "end_fault">, atEnd: boolean, into: string): string | null {
+  if (!p.lasts || staysOn(p, atEnd)) return null;
+  if (p.end_fault) return `${p.end_fault.said} Whether it ends by itself cannot be told.`;
+  return p.host_known ? `This emitter never ends by itself, and neither does “${into}”. Both stay until the game ends them.` : `This emitter never ends by itself. “${into}” shows nothing here yet, so nobody can tell whether something ends it.`;
 }
 
 /** What else to know before it is copied. */
@@ -131,7 +151,8 @@ export function alsoIn(others: string[], into: string): string | null {
 /** Whether the copy would stay when the effect is over. Nothing tells one that starts with the end to stop. */
 export const staysOn = (p: Pick<CopyPlan, "lasts" | "host_ends">, atEnd: boolean) => p.lasts && (p.host_ends !== null || atEnd);
 /** What becomes of a copy that would stay; `end` is the one it gets. */
-export function endText(p: Pick<CopyPlan, "end">, end: End | null, into: string): { text: string; ok: boolean } {
+export function endText(p: Pick<CopyPlan, "end" | "end_fault">, end: End | null, into: string): { text: string; ok: boolean } {
+  if (!p.end && p.end_fault) return { ok: false, text: `${p.end_fault.said} In the game it may stay after “${into}” is over.` };
   if (!p.end) return { ok: false, text: `This emitter never ends, and nothing safe ends it. In the game it stays after “${into}” is over. Better take another one.` };
   if (!end) return { ok: false, text: `Without an end the copy stays in the game after “${into}” is over.` };
   return { ok: true, text: end.way === "fade" ? "Then all of the copy stops giving particles, also what would have stopped by itself later. Those there play out." : "Its particles have no end of their own, so then they all go at once, also what would have ended by itself later." };

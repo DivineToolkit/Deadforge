@@ -5,6 +5,7 @@ import { onlyStarts } from "../src/effects/tree.ts";
 
 const list = {
   mod_files: ["particles/abilities/astro/astro_glow.vpcf_c"],
+  changed: [],
   game_files: ["particles/abilities/astro/astro_marksman_projectile_impact_flash.vpcf_c", "particles/abilities/disarm_projectile_impact_flash.vpcf_c", "particles/ui/click.vpcf_c"],
 };
 const files = effectFiles(list, (folder) => (folder.includes("astro") ? "Holliday" : undefined));
@@ -35,7 +36,7 @@ test("the list narrows to a hero, an ability, a kind and what plays", () => {
 
 test("the developers' tries are left out unless an ability or the mod has them", () => {
   const paths = ["materials/dev/steam_test.vpcf_c", "models/heroes_wip/mcginnis/smoke.vpcf_c", "particles/abilities/a_debuff_test.vpcf_c", "particles/dev/ring.vpcf_c", "particles/ui/click.vpcf_c"];
-  const all = effectFiles({ mod_files: ["particles/dev/mine.vpcf_c"], game_files: paths });
+  const all = effectFiles({ mod_files: ["particles/dev/mine.vpcf_c"], changed: [], game_files: paths });
   assert.deepEqual(names(withoutTests(all, new Set([paths[2]]))), ["mine", "a debuff test", "click", "smoke"]);
   assert.deepEqual(["latest", "contest_a", "devil", "hero_test", "x_debug_2"].map(isTest), [false, false, false, true, true]);
   assert.deepEqual(realHeroes({ astro: "Holliday", test: "Test Hero", genericperson: "Generic Person", targetdummy: "TargetDummy" }), { astro: "Holliday" });
@@ -58,6 +59,8 @@ test("the mod's own effects come first and can be shown alone", () => {
   assert.deepEqual([files[0].mod, files[1].mod], [true, false]);
   assert.deepEqual(names(filterEffects(files, "", true)), ["astro glow"]);
   assert.equal(filterEffects(files, "disarm", true).length, 0);
+  const changed = effectFiles({ ...list, changed: [list.game_files[1]] });
+  assert.deepEqual([names(changed), names(filterEffects(changed, "", true))], [names(files), ["astro glow", "disarm projectile impact flash"]], "a changed file keeps its place");
 });
 
 test("a file is shown by its name and folder", () => {
@@ -83,6 +86,11 @@ test("items go by the name players know, those without one apart", () => {
     { code: "ability_x", name: "Beam" },
   ];
   const { named, unnamed } = abilityLabels(all);
-  assert.deepEqual(named.map((n) => n[1]), ["Beam", "Silencer · upgrade proc silence", "Silencer · upgrade silencer", "Tesla Bullets"]);
-  assert.deepEqual([named[0][0], unnamed], ["ability_x", [["upgrade_a_b", "upgrade a b"]]]);
+  assert.deepEqual(named.map((n) => n[1]), ["Beam", "Silencer · proc silence", "Silencer · silencer", "Tesla Bullets"]);
+  assert.deepEqual([named[0][0], unnamed], ["ability_x", [["upgrade_a_b", "A b"]]]);
+  const weapons = (...of) => abilityLabels(of.map((x) => ({ code: `citadel_weapon_${x}_set` }))).unnamed.map((n) => n[1]);
+  assert.deepEqual([weapons("bull"), weapons("bull", "tengu")], [["Weapon"], ["Weapon bull set", "Weapon tengu set"]]);
+  assert.deepEqual(["particles/a/fire_ring_bad.vpcf_c", "particles/a/bad_fire_ring.vpcf_c"].map(effectName), ["fire_ring_bad", "bad fire ring"], "no verdict on the effect");
+  // Two that would read the same keep the whole of it.
+  assert.deepEqual(abilityLabels([{ code: "citadel_ability_sprint" }, { code: "ability_a" }, { code: "upgrade_a" }]).unnamed.map((n) => n[1]), ["Ability a", "Sprint", "Upgrade a"]);
 });

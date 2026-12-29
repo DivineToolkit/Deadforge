@@ -83,32 +83,13 @@ pub fn effect_slots(ability: String, state: State<AppState>) -> Result<Vec<Slot>
     let alone = Value::Object(vec![(ability.clone(), data.clone())]);
     let starts = ability_data::started(&alone);
     let view = view_of(layers, &edits);
-    let mut paths = Default::default();
-    effect::effects_in(data, &mut paths);
-    let rest: Vec<(&String, BTreeSet<String>)> = scripts
-        .iter()
-        .skip(1)
-        .flat_map(|s| s.as_object().unwrap_or_default())
-        .map(|(k, v)| {
-            let mut all = BTreeSet::new();
-            effect::effects_in(v, &mut all);
-            (k, all)
-        })
-        .collect();
+    let paths = driving::named([data]);
+    let rest: Vec<(&String, BTreeSet<String>)> =
+        scripts.iter().skip(1).flat_map(|s| s.as_object().unwrap_or_default()).map(|(k, v)| (k, driving::named([v]))).collect();
     let mut out = Vec::new();
     for path in paths {
         let elsewhere: Vec<String> = rest.iter().filter(|(_, all)| all.contains(&path)).map(|(k, _)| (*k).clone()).collect();
-        let others: Vec<String> = abilities
-            .iter()
-            .filter(|(k, v)| {
-                let mut all = Default::default();
-                *k != ability && {
-                    effect::effects_in(v, &mut all);
-                    all.contains(&path)
-                }
-            })
-            .map(|(k, _)| k.clone())
-            .collect();
+        let others: Vec<String> = abilities.iter().filter(|(k, v)| *k != ability && driving::named([v]).contains(&path)).map(|(k, _)| k.clone()).collect();
         let own = edits.vfx_edits.get(&path).and_then(|e| e.own.as_ref());
         for by in driving::uses([&alone], &path) {
             let here = starts.iter().filter(|s| s.file == path && s.idle.is_none() && s.field.rsplit('/').next() == Some(by.field.as_str()));
@@ -221,9 +202,10 @@ mod tests {
     use std::collections::BTreeSet;
 
     use serde_json::{json, Value};
+    use tauri::ipc::InvokeBody;
 
     use crate::ability_data::tests::data;
-    use crate::command_golden::harness::{Harness, Reply};
+    use crate::command_golden::harness::{invoke, Harness, Reply};
     use crate::creator_tests::{edit, effect, open, paths, Files};
 
     const HAT: &str = "particles/hat.vpcf_c";
@@ -235,6 +217,17 @@ mod tests {
         f.upgrade().unwrap();
         f.insert_function(s2_particle::List::Renderers, 0, "C_OP_RenderSprites").unwrap();
         f.write().unwrap()
+    }
+
+    #[test]
+    fn a_point_that_code_writes_has_three_numbers_known_or_not() {
+        let set = |at: Value| {
+            let sets = json!([{ "point": 1, "at": at, "on": null, "what": "the radius", "sure": true, "over": true }]);
+            let by = json!({ "by": "ice", "field": FIELD, "kind": "cast", "ends": "alone", "configuration": null, "sets": sets, "whole": false });
+            serde_json::from_value::<super::driving::Use>(by).map(|u| serde_json::to_value(u.sets[0].at).unwrap())
+        };
+        assert_eq!(set(json!([276.0, null, null])).unwrap(), json!([276.0, null, null]));
+        assert!(set(json!([276.0])).is_err() && set(json!([1.0, 2.0, 3.0, 4.0])).is_err());
     }
 
     /// `ice` and `fire` both play the hat, `ice` a spark too.
@@ -284,6 +277,17 @@ mod tests {
     }
 
     #[test]
+    fn the_delete_question_names_a_copy_nothing_was_changed_in() {
+        let (_f, h, _) = start();
+        let (glow, spark) = glow(&h);
+        let most = json!([{ "op": "set", "at": { "on": "system", "path": ["m_nMaxParticles"] }, "value": { "kind": "int", "value": 7 } }]);
+        edit(&h, "effect_edit_apply", json!({ "path": glow, "label": "x", "ops": most })).ok();
+        let Reply::Err(no) = edit(&h, "effect_delete", json!({ "path": glow })) else { panic!("it was deleted") };
+        let untouched = json!({ "path": spark, "changes": 0, "look": false });
+        assert!(no["drops"].as_array().unwrap().contains(&untouched), "{no}");
+    }
+
+    #[test]
     fn a_new_effect_stays_until_it_is_deleted_and_no_pack_holds_it() {
         let (f, h, file) = start();
         let (glow, spark) = glow(&h);
@@ -306,8 +310,65 @@ mod tests {
         assert_eq!(said(edit(&h, "effect_delete", json!({ "path": HAT }))), "The effect was not deleted. Only one you made here can be deleted.");
         edit(&h, "effect_delete", json!({ "path": glow, "drop": true })).ok();
         assert_eq!(edited(&h), [HAT]);
+        for gone in [&glow, &spark] {
+            let Reply::Err(e) = h.call("effect_tree", json!({ "path": gone })) else { panic!("it opened") };
+            assert_eq!(e, json!(format!("Neither the game nor your mod has {gone}.")));
+        }
         h.call("undo", json!({})).ok();
         assert_eq!(edited(&h).len(), 3);
+    }
+
+    #[test]
+    fn effects_are_looked_at_inside_what_starts_them() {
+        let (_f, h, _) = start();
+        let (glow, spark) = glow(&h);
+        let one = |path: &str, homes: &[&str]| json!({ "path": path, "homes": homes });
+        let all = [one(&spark, &[HAT, &glow]), one(&spark, &[]), one("particles/nowhere.vpcf_c", &[]), one(HAT, &[])];
+        let said = h.call("effect_look_at", json!({ "all": all })).ok().clone();
+        assert_eq!((&said[0]["part"], &said[1]["part"], &said[2]), (&json!([0]), &json!([]), &Value::Null));
+        assert_eq!((said[0]["members"].as_array().unwrap().len(), said[3]["exact"].is_boolean()), (2, true));
+    }
+
+    #[test]
+    fn an_edit_never_waits_for_grading() {
+        let (_f, h, _) = start();
+        let all: Vec<_> = (0..4000).map(|_| json!({ "path": HAT, "homes": [] })).collect();
+        let (told, over) = std::sync::mpsc::channel();
+        // One for each thread that answers the page, and one more.
+        let looks = std::thread::available_parallelism().map_or(1, |n| n.get()) + 1;
+        let state = h.state();
+        std::thread::scope(|s| {
+            // None of these can stop: each waits for the scripts.
+            let scripts = crate::held(&state.effect.scripts);
+            for _ in 0..looks {
+                let window = h.window();
+                s.spawn(move || drop(invoke(&window, "effect_look_at", InvokeBody::Json(json!({ "all": [{ "path": HAT, "homes": [] }] })), &[])));
+            }
+            let is_free = (0..400).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                state.effect.looks.load(std::sync::atomic::Ordering::Relaxed) as usize == looks
+            });
+            drop(scripts);
+            assert!(is_free, "the threads that answer the page wait for the grading");
+        });
+        std::thread::scope(|s| {
+            for n in 0..looks {
+                let (window, all, told) = (h.window(), &all, told.clone());
+                s.spawn(move || {
+                    let said = invoke(&window, "effect_look_at", InvokeBody::Json(json!({ "all": all })), &[]);
+                    told.send((n, said.is_ok())).unwrap();
+                });
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            let most = json!([{ "op": "set", "at": { "on": "system", "path": ["m_nMaxParticles"] }, "value": { "kind": "int", "value": 24 } }]);
+            edit(&h, "effect_edit_apply", json!({ "path": HAT, "label": "most", "ops": most })).ok();
+            h.call("edits_save", json!({ "replace": true })).ok();
+            let ended: Vec<_> = over.try_iter().collect();
+            h.call("effect_look_at", json!({ "all": [] })).ok();
+            assert!(ended.iter().all(|(_, whole)| !whole), "the edit waited until one was whole: {ended:?}");
+        });
+        drop(told);
+        assert!(over.iter().all(|(_, whole)| !whole), "each stops when the next is asked for");
     }
 
     #[test]

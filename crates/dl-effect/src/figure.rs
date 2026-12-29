@@ -57,6 +57,11 @@ fn pieces(model: &Model<'_>) -> s2_model::Result<Vec<(Piece, Vec<Draw>)>> {
     Ok(out)
 }
 
+/// A model that cannot be read counts as one with cloth.
+pub(crate) fn has_cloth(vmdl: &[u8]) -> bool {
+    Model::parse(vmdl).and_then(|m| m.fe_model_unchecked()).map_or(true, |cloth| cloth.is_some())
+}
+
 fn middle(low: [f32; 3], high: [f32; 3]) -> [f32; 3] {
     [0, 1, 2].map(|k| (low[k] + high[k]) / 2.0)
 }
@@ -157,33 +162,40 @@ fn write(model: &Model<'_>) -> s2_model::Result<Vec<u8>> {
     let place = |bone: u16| holding.binary_search(&bone).unwrap_or(0) as u16;
     let mut out = Vec::new();
     [MODEL, pieces.len() as u32].into_iter().for_each(|v| put_u32(&mut out, v));
-    for parts in &pieces {
-        let count = |f: fn(&s2_model::Part) -> usize| parts.iter().map(f).sum::<usize>() as u32;
-        put_u32(&mut out, count(|p| p.positions.len()));
-        put_u32(&mut out, count(|p| p.triangles.len() * 3));
-        let bends = parts.iter().any(|p| p.influences > 0);
-        put_u32(&mut out, bends.into());
-        parts.iter().flat_map(|p| &p.positions).for_each(|v| put_f32s(&mut out, v));
-        for p in parts {
-            (0..p.positions.len()).for_each(|i| put_f32s(&mut out, p.normals.get(i).unwrap_or(&[0.0, 0.0, 1.0])));
-        }
-        for p in parts {
-            (0..p.positions.len()).for_each(|i| put_f32s(&mut out, p.uv0.get(i).unwrap_or(&[0.0; 2])));
-        }
-        for p in parts {
-            (0..p.positions.len()).for_each(|i| out.extend(p.colors.get(i).map_or([255; 4], |c| c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8))));
-        }
-        for held in parts.iter().filter(|_| bends).flat_map(holds) {
-            held.iter().for_each(|(bone, _)| out.extend(place(*bone).to_le_bytes()));
-            out.extend(held.map(|(_, weight)| weight));
-        }
-        let mut first = 0;
-        for p in parts {
-            p.triangles.iter().flatten().for_each(|i| put_u32(&mut out, first + i));
-            first += p.positions.len() as u32;
-        }
-    }
+    pieces.iter().for_each(|parts| put_piece(&mut out, parts, place));
     Ok(out)
+}
+
+fn put_piece(out: &mut Vec<u8>, parts: &[s2_model::Part], place: impl Fn(u16) -> u16) {
+    let count = |f: fn(&s2_model::Part) -> usize| parts.iter().map(f).sum::<usize>() as u32;
+    put_u32(out, count(|p| p.positions.len()));
+    put_u32(out, count(|p| p.triangles.len() * 3));
+    let bends = parts.iter().any(|p| p.influences > 0);
+    let second = parts.iter().any(|p| !p.uv1.is_empty());
+    put_u32(out, u32::from(bends) | u32::from(second) << 1);
+    parts.iter().flat_map(|p| &p.positions).for_each(|v| put_f32s(out, v));
+    for p in parts {
+        (0..p.positions.len()).for_each(|i| put_f32s(out, p.normals.get(i).unwrap_or(&[0.0, 0.0, 1.0])));
+    }
+    for p in parts {
+        (0..p.positions.len()).for_each(|i| put_f32s(out, p.uv0.get(i).unwrap_or(&[0.0; 2])));
+    }
+    // A part without them has its first set twice.
+    for p in parts.iter().filter(|_| second) {
+        (0..p.positions.len()).for_each(|i| put_f32s(out, p.uv1.get(i).or(p.uv0.get(i)).unwrap_or(&[0.0; 2])));
+    }
+    for p in parts {
+        (0..p.positions.len()).for_each(|i| out.extend(p.colors.get(i).map_or([255; 4], |c| c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8))));
+    }
+    for held in parts.iter().filter(|_| bends).flat_map(holds) {
+        held.iter().for_each(|(bone, _)| out.extend(place(*bone).to_le_bytes()));
+        out.extend(held.map(|(_, weight)| weight));
+    }
+    let mut first = 0;
+    for p in parts {
+        p.triangles.iter().flatten().for_each(|i| put_u32(out, first + i));
+        first += p.positions.len() as u32;
+    }
 }
 
 /// What each piece is made of.
@@ -461,6 +473,25 @@ mod tests {
         p.joints = vec![9, 4, 7, 1, 2, 4, 30, 0, 0, 0];
         p.weights = vec![0.3, 0.3, 0.2, 0.15, 0.05, 0.999, 0.001, 0.0, 0.0, 0.0];
         assert_eq!(holding(&[vec![p]]), [1, 4, 7, 9], "neither the fifth nor one that hardly holds");
+    }
+
+    #[test]
+    fn a_second_set_of_texture_coordinates_is_sent_when_there_is_one() {
+        let part = |uv0, uv1| {
+            let mut p = s2_model::Part::default();
+            (p.positions, p.uv0, p.uv1) = (vec![[0.0; 3]], vec![[uv0; 2]], uv1);
+            p
+        };
+        let sent = |parts: &[s2_model::Part]| {
+            let mut out = Vec::new();
+            put_piece(&mut out, parts, |b| b);
+            let words: Vec<u32> = out.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)).collect();
+            // Past the counts, the places and the normals, without the colours.
+            (words[2], words[3 + 6 * parts.len()..words.len() - parts.len()].iter().map(|w| f32::from_bits(*w)).collect::<Vec<_>>())
+        };
+        assert_eq!(sent(&[part(0.5, vec![])]), (0, vec![0.5; 2]));
+        let (extras, uvs) = sent(&[part(0.5, vec![[0.25; 2]]), part(0.75, vec![])]);
+        assert_eq!((extras, uvs), (2, vec![0.5, 0.5, 0.75, 0.75, 0.25, 0.25, 0.75, 0.75]));
     }
 
     #[test]

@@ -112,10 +112,28 @@ export function onMod(): () => Promise<void> {
   };
 }
 
+// Undo and redo steps run one at a time, in the order they were asked for.
+let stepping: Promise<unknown> = Promise.resolve();
+function inTurn<T>(run: () => Promise<T>): Promise<T> {
+  const p = stepping.then(run);
+  stepping = p.catch(() => {});
+  return p;
+}
+/** Waits until every undo and redo asked for is over. */
+export async function stepsOver(): Promise<void> {
+  for (let last; last !== stepping; ) {
+    last = stepping;
+    await last;
+  }
+}
+
 export type Backend = { undo: () => Promise<string | null>; redo: () => Promise<string | null> };
 
 export async function undoStep(b: Backend): Promise<string | null> {
   refuseHalfDone();
+  return inTurn(() => undoNow(b));
+}
+async function undoNow(b: Backend): Promise<string | null> {
   const e = done.pop();
   // Edits made before this list began (a reload) are still known to the backend.
   if (e === undefined || e === null) {
@@ -131,6 +149,9 @@ export async function undoStep(b: Backend): Promise<string | null> {
 }
 export async function redoStep(b: Backend): Promise<string | null> {
   refuseHalfDone();
+  return inTurn(() => redoNow(b));
+}
+async function redoNow(b: Backend): Promise<string | null> {
   const e = undone.pop();
   if (e === undefined) return null;
   if (e === null) {

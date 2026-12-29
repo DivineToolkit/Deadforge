@@ -5,14 +5,21 @@ import { ahead, catchUp, colorsOf, drawnAlike, planOf, textureKey } from "../src
 const node = (path, children = [], more = {}) => ({ path, found: true, disabled: false, end_cap: false, delay: 0, draws: ["C_OP_RenderSprites"], children, ...more });
 const root = (path, children, uses = []) => ({ ...node(path, children), uses });
 
-test("a recolor changes what plays: each file once, read or not, no ending and nothing turned off", () => {
-  const tree = root("a", [node("b", [node("c")], { draws: [] }), node("c"), node("off", [node("d")], { disabled: true }), node("end", [], { end_cap: true }), node("gone", [], { found: false }), node("gone", [], { found: false })], [{ by: "x" }]);
-  assert.deepEqual(planOf(tree, "a"), { path: "a", part: [], by: { by: "x" }, files: ["a", "b", "c"], drawn: ["a", "c"], unread: 1 });
+test("a recolor changes what plays: each file once, read or not, and nothing turned off", () => {
+  const tree = root("a", [node("b", [node("c")], { draws: [] }), node("c"), node("off", [node("d")], { disabled: true }), node("gone", [], { found: false }), node("gone", [], { found: false })], [{ by: "x" }]);
+  assert.deepEqual(planOf(tree, "a"), { path: "a", part: [], by: { by: "x" }, files: ["a", "b", "c"], drawn: ["a", "c"], ends: 0, unread: 1 });
+});
+
+test("an ending is recolored too, but not one the game never starts", () => {
+  const end = (path, children, more) => node(path, children, { end_cap: true, ...more });
+  const tree = root("a", [node("b"), end("b"), end("end", [node("spark"), end("never")]), end("off", [], { disabled: true }), end("gone", [], { found: false })]);
+  const { files, drawn, ends, unread } = planOf(tree, "a");
+  assert.deepEqual({ files, drawn, ends, unread }, { files: ["a", "b", "end", "spark"], drawn: ["a", "b", "end", "spark"], ends: 2, unread: 1 }, "b plays before the end too");
 });
 
 test("an effect inside another plays there and is recolored alone", () => {
   const tree = root("home", [node("x"), node("b", [node("c")])]);
-  assert.deepEqual(planOf(tree, "b"), { path: "home", part: [1], by: null, files: ["b", "c"], drawn: ["b", "c"], unread: 0 });
+  assert.deepEqual(planOf(tree, "b"), { path: "home", part: [1], by: null, files: ["b", "c"], drawn: ["b", "c"], ends: 0, unread: 0 });
   assert.equal(planOf(tree, "other"), null);
 });
 

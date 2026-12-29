@@ -4,14 +4,18 @@ import { call } from "../lib/call";
 import { listen } from "@tauri-apps/api/event";
 import ModelViewer, { type PlayState, type ViewerHandle } from "../components/ModelViewer";
 import { clearTextureCache, fetchClip, loadTexture } from "../lib/backend";
-import { notFollowed } from "./features";
+import { useDeadlockShader } from "../components/ShaderToggle";
+import { byGame, overTime, setting, slotName, switchedOff, type Line } from "./features";
 import type { ClipInfo, MaterialInfo, SessionSummary, TexturePreview } from "../types";
+import { grouped } from "../lib/numbers";
 
 const SPEEDS = [0.1, 0.25, 0.5, 1, 1.5, 2];
 
 function fmt(t: number) {
   return t.toFixed(2) + "s";
 }
+
+const s = (n: number) => (n === 1 ? "" : "s");
 
 function fileName(p: string) {
   return p.split("/").pop() ?? p;
@@ -75,8 +79,8 @@ export default function ViewerWindow() {
         <span className="muted small vw-path">{path}</span>
         {summary && (
           <span className="muted small vw-stats">
-            {summary.stats.triangles.toLocaleString()} tris · {summary.stats.bones} bones ·{" "}
-            {summary.stats.materials} materials · {summary.stats.clips} clips
+            {grouped(summary.stats.triangles)} triangle{s(summary.stats.triangles)} · {summary.stats.bones} bone{s(summary.stats.bones)} ·{" "}
+            {summary.stats.materials} material{s(summary.stats.materials)} · {summary.stats.clips} clip{s(summary.stats.clips)}
           </span>
         )}
       </header>
@@ -304,15 +308,27 @@ function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer })
   );
 }
 
+function Said({ line, bad }: { line: Line; bad?: boolean }) {
+  return (
+    <div className={"vw-line small" + (bad ? " bad" : "")}>
+      {line.text} <code title="The name in the game's files">{line.raw}</code>
+    </div>
+  );
+}
+
 function Material({ m }: { m: MaterialInfo }) {
+  const lit = useDeadlockShader();
   const [open, setOpen] = useState(false);
   const [big, setBig] = useState<{ title: string; file: string } | null>(null);
+  const on = m.features.filter((f) => !m.off?.[f]);
+  const left = [...byGame(m.by_game), ...overTime(m.over_time)];
   return (
     <div className={"vw-mat" + (m.found ? "" : " missing")}>
       <button className="vw-mathead" onClick={() => setOpen(!open)}>
         <ChevronRight size={13} className={"chev" + (open ? " open" : "")} />
         <span className="vw-clipname" title={m.path}>{fileName(m.path)}</span>
         {!m.found && <span className="tag warn">missing</span>}
+        {left.length > 0 && <span className="tag" title={left.map((l) => l.text).join("\n")}>{left.length} vary in game</span>}
         <span className="muted small">{m.textures.length} tex</span>
       </button>
       {open && (
@@ -321,23 +337,25 @@ function Material({ m }: { m: MaterialInfo }) {
             shader: <code>{m.shader || "unknown"}</code>
           </div>
           {m.features.length > 0 && (
-            <div className="vw-chips">
+            <div className="vw-lines">
               {m.features.map((f) => {
                 const off = m.off?.[f];
-                const why = off ? `off, ${off}` : notFollowed(m.shader, f);
-                return <span key={f} className={"tag" + (off ? " bad" : "")} title={why}>{why ? `${f}: ${why}` : f}</span>;
+                const line = off ? switchedOff(f, off) : setting(m.shader, f, { on, slots: m.textures.map((t) => t.slot), values: m.by_game, lit });
+                return <Said key={f} line={line} bad={!!off} />;
               })}
             </div>
           )}
+          {left.length > 0 && <div className="vw-lines">{left.map((line) => <Said key={line.raw} line={line} />)}</div>}
           <div className="vw-texgrid">
             {m.textures.map((t) => (
               <div key={t.slot + t.path} className="vw-tex">
                 {t.found ? (
-                  <Thumb file={t.file} onClick={() => setBig({ title: `${t.slot} - ${fileName(t.path)}`, file: t.file })} />
+                  <Thumb file={t.file} onClick={() => setBig({ title: `${slotName(t.slot)} (${t.slot}) - ${fileName(t.path)}`, file: t.file })} />
                 ) : (
                   <div className="vw-thumb none small muted">missing</div>
                 )}
-                <div className="small vw-slot" title={t.path}>{t.slot}</div>
+                <div className="small vw-slot" title={`${slotName(t.slot)}\n${t.path}`}>{slotName(t.slot)}</div>
+                <code className="vw-raw" title={t.slot}>{t.slot}</code>
               </div>
             ))}
           </div>

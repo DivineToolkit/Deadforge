@@ -107,7 +107,7 @@ pub(crate) fn starts() -> Vec<Start> {
         first(
             List::Initializers,
             "C_INIT_RandomColor",
-            "A colour between two",
+            "A color between two",
             vec![("m_ColorMin", color([254, 207, 120])), ("m_ColorMax", color([255, 139, 36]))],
         ),
         first(List::Operators, "C_OP_Decay", "End at the end of life", vec![]),

@@ -2,13 +2,13 @@
 
 use std::sync::Arc;
 
-use s2_kv3::same_values;
+use s2_kv3::{same_values, Val};
 use s2_particle::validate::{validate, Report};
-use s2_particle::ParticleFile;
-use serde::{Deserialize, Serialize};
+use s2_particle::{Format, ParticleFile};
+use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::op::{without_leftovers, Change, On, Op, Original};
-use crate::refusal::{Refusal, Why};
+use crate::op::{is_end, is_in_path, without_leftovers, Change, On, Op, Original, END, PATH};
+use crate::refusal::{Refusal, Why, NEWER, TOO_OLD};
 use crate::{checks, Files};
 
 pub type Bytes = bytes::Bytes;
@@ -98,7 +98,15 @@ impl Planned {
 pub struct Saved {
     /// BLAKE3 of the file they start from.
     start: String,
+    #[serde(deserialize_with = "of_this_format")]
     changes: Vec<Arc<Change>>,
+}
+
+/// Changes that an older version of the app saved, at the names that settings have now.
+fn of_this_format<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Arc<Change>>, D::Error> {
+    let mut all = Vec::<Change>::deserialize(d)?;
+    all.iter_mut().for_each(Change::rename_settings);
+    Ok(all.into_iter().map(Arc::new).collect())
 }
 
 /// A saved change that does not fit the file any more.
@@ -111,9 +119,16 @@ pub struct Lost {
 const NOT_OPENED: &str = "This effect cannot be edited.";
 
 pub(crate) fn read(bytes: &[u8]) -> Result<ParticleFile, Why> {
-    let damaged = |e: s2_particle::Error| Why::detailed("Its file is damaged or too old for the game.", e);
-    let mut f = ParticleFile::read(bytes).map_err(damaged)?;
-    f.upgrade().map_err(damaged)?;
+    let why = |e: s2_particle::Error| {
+        let said = match e {
+            s2_particle::Error::Unconvertible(Format::Unknown(_)) => NEWER,
+            s2_particle::Error::Unconvertible(_) => TOO_OLD,
+            _ => "Its file is damaged.",
+        };
+        Why::detailed(said, e)
+    };
+    let mut f = ParticleFile::read(bytes).map_err(why)?;
+    f.upgrade().map_err(why)?;
     Ok(f)
 }
 
@@ -169,10 +184,47 @@ impl Session {
             _ => "Nothing was changed.".into(),
         };
         for op in ops {
+            let op = self.resetting(op);
             let was = op.apply(&mut file, self.starts).map_err(whole)?;
             made.push(Change::new(op, was));
         }
         self.finish(label, file, made, files).map_err(|w| w.refuse(&lead))
+    }
+
+    /// A reset in the path of a part leads back to what the file had: unset means another point there than without a path.
+    fn resetting(&self, op: Op) -> Op {
+        let Op::Reset { at } = &op else { return op };
+        let before = || self.changes().into_iter().find(|c| is_in_path(at) && c.op.value_at() == op.value_at())?.was;
+        match before() {
+            Some(Original::Stored { value }) => Op::Set { at: at.clone(), value: *value },
+            None if is_end(at) && self.began_without_path(&at.on) => Op::Set { at: at.clone(), value: END },
+            _ => op,
+        }
+    }
+
+    /// Whether a part had no path where it came from: the file at the start, or what was put in.
+    pub(crate) fn began_without_path(&self, on: &On) -> bool {
+        let On::Part { list, index, .. } = on else { return false };
+        let of = |f: &ParticleFile| f.system().functions(*list).iter().map(|e| e.function().is_some_and(|f| f.get(PATH).is_none())).collect::<Vec<_>>();
+        let Ok(start) = read(&self.start) else { return false };
+        let mut all = of(&start);
+        for c in &self.now.changes {
+            match &c.op {
+                Op::Insert { list: l, index, part } if l == list => {
+                    let has = matches!(&part.0.node().value, Val::Object(m) if m.iter().any(|(k, _)| k == PATH));
+                    all.insert((*index).min(all.len()), !has);
+                }
+                Op::Duplicate { target: On::Part { list: l, index, .. } } if l == list && *index < all.len() => all.insert(index + 1, all[*index]),
+                Op::Remove { target: On::Part { list: l, index, .. } } if l == list && *index < all.len() => drop(all.remove(*index)),
+                Op::Move { target: On::Part { list: l, index, .. }, to } if l == list && *index < all.len() => {
+                    let one = all.remove(*index);
+                    all.insert((*to).min(all.len()), one);
+                }
+                Op::Replace { file, .. } => all = read(&file.0).map(|f| of(&f)).unwrap_or_default(),
+                _ => {}
+            }
+        }
+        all.get(*index).copied().unwrap_or(false)
     }
 
     pub(crate) fn finish(&self, label: &str, file: ParticleFile, made: Vec<Change>, files: &dyn Files) -> Result<Planned, Why> {
@@ -378,7 +430,8 @@ impl Saved {
     pub fn by_hand(&self) -> usize {
         let all = listed(&self.changes);
         let put = usize::from(all.first().is_some_and(|c| matches!(c.op, Op::Replace { .. })));
-        let ends = all.get(put).is_some_and(|c| c.part_class.as_deref() == Some(crate::ending::ENDS));
+        // One added by hand has its place in the list.
+        let ends = all.get(put).is_some_and(|c| c.part_class.as_deref() == Some(crate::ending::ENDS) && matches!(c.op, Op::Insert { index: usize::MAX, .. }));
         all.len() - put - usize::from(ends)
     }
 

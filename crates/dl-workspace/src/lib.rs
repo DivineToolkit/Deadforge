@@ -1,8 +1,8 @@
 //! The edits of an opened mod. [`View`] is one view of a path's bytes, the edits over the opened
 //! mod over the game; edits apply in [`Kind`] order, the order a pack writes them, so on one path
 //! a later kind wins. [`Shared`] lets snapshots of the edits share their maps, [`History`] keeps
-//! undo and redo over them, [`BlobStore`] keeps saved bytes on disk under their hash, and
-//! [`write_pack`] writes a pack.
+//! undo and redo over them, [`BlobStore`] keeps saved bytes on disk under their hash,
+//! [`write_pack`] writes a pack, [`unpack`](fn@unpack) takes files out, and [`search`] and [`list_dir`] look through them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -11,13 +11,19 @@ use s2_vpk::{Layers, VpkError};
 
 mod blobs;
 mod history;
+mod listing;
 mod pack;
+mod scratch;
 mod shared;
+mod unpack;
 
 pub use blobs::BlobStore;
 pub use history::{History, LEVELS};
-pub use pack::{game_path, mod_files, write_pack, PackError, PackFile};
+pub use listing::{list_dir, overview, search, DirResult, EntryInfo, FolderRow, KindStat, LayerInfo, SearchResult, VpkOverview};
+pub use pack::{fits, game_path, mod_files, mod_fits, mod_size, write_pack, write_pack_watched, PackError, PackFile};
+pub use scratch::{left_behind, sweep, Scratch};
 pub use shared::Shared;
+pub use unpack::{unpack, UnpackError};
 
 /// File bytes, shared: a clone copies a pointer, not the bytes.
 pub type Blob = bytes::Bytes;
@@ -154,7 +160,7 @@ impl View {
 mod tests {
     use super::*;
 
-    struct Dir(std::path::PathBuf);
+    pub(crate) struct Dir(pub(crate) std::path::PathBuf);
 
     impl Drop for Dir {
         fn drop(&mut self) {
@@ -163,7 +169,7 @@ mod tests {
     }
 
     // A game with `a`, `b`, `m/c` and a mod with its own `b` and `m/d`.
-    fn layers(name: &str) -> (Dir, Arc<Layers>) {
+    pub(crate) fn layers(name: &str) -> (Dir, Arc<Layers>) {
         let d = Dir(std::env::temp_dir().join(format!("dl_workspace_{name}_{}", std::process::id())));
         std::fs::create_dir_all(&d.0).unwrap();
         let (game, top) = (d.0.join("pak01_dir.vpk"), d.0.join("mod_dir.vpk"));

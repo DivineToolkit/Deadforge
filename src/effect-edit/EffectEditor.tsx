@@ -1,5 +1,5 @@
 // Changing an effect: its emitters, the parts of each, and every setting. What is changed goes into the mod.
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronRight, Copy, Pencil, Power, Trash2, Undo2 } from "lucide-react";
 import { plainName, plainWhat } from "../effects/classes";
 import type { EffectInfo } from "../effects/info";
@@ -7,12 +7,13 @@ import type { Fit } from "../effects/fit";
 import { effectName, type EffectFile } from "../effects/list";
 import { measured, type Unit } from "../effects/settings";
 import { placeKey } from "../effects/shown";
+import { placeWithout } from "../effects/opening";
 import { rowsOf, wayTo, type Known, type Node } from "../effects/tree";
 import { toast } from "../lib/toast";
 import { AddEmitter, AddPart, FirstEmitter, type Others } from "./Adding";
 import { duplicateEmitter, makeOwn, openEdit, replayEdit, revertEdit } from "./api";
 import { basicParts, basicsOf, type Basic } from "./basics";
-import { emitterName, othersOf, partNames, sharedText, timesIn } from "./parts";
+import { emitterName, neededAs, neededFrom, othersOf, partNames, sharedText, timesIn } from "./parts";
 import { changeText, newerFile } from "./changes";
 import { Small } from "./Controls";
 import { marksOf, marksOn, type Mark } from "./marks";
@@ -38,6 +39,8 @@ type Props = {
   version: string;
   /** Plays another system; missing when all of them play already. */
   show?: (place: number[]) => void;
+  /** The emitter at `gone` was removed, maybe long after that was asked for. */
+  left: (gone: number[]) => void;
   /** Particles get fixed places with the next change; null when it is not made. */
   placed: (at: Fit | null) => void;
   /** Opens the library, to take an emitter that the one at `place` is to start. */
@@ -77,12 +80,14 @@ async function duplicate(above: string, child: Child, say: (r: Refusal | null) =
   }
 }
 
-function Editor({ root, place, infos, files, known, version, show, placed, library, sheet, tell }: Props) {
+function Editor({ root, place, infos, files, known, version, show, left, placed, library, sheet, tell }: Props) {
   const [chosen, setChosen] = useState(place);
   // What is edited is what plays.
   const choose = (to: number[]) => (setChosen(to), show?.(to));
+  const latest = useRef(root.path);
+  latest.current = root.path;
   const here = placeKey(place);
-  useEffect(() => setChosen(place), [here]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => void setChosen(place), [here]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = rowsOf(root).filter((r) => r.node.found);
   // After a change the way down may be shorter.
   const way = wayTo(root, chosen);
@@ -93,8 +98,14 @@ function Editor({ root, place, infos, files, known, version, show, placed, libra
   const others = useMemo(() => othersOf(root, chosen, known), [root, chosen, known]);
   const shared = sharedText(timesIn(root, chosen));
   const [stopped, setStopped] = useState<Refusal | null>(null);
-  useEffect(() => setStopped(null), [node.path, version]);
+  useEffect(() => void setStopped(null), [node.path, version]);
 
+  const removed = () => {
+    // Another effect, or another emitter of this one, may have been picked meanwhile.
+    if (latest.current !== root.path) return;
+    setChosen((now) => placeWithout(now, at));
+    left(at);
+  };
   // The emitter itself is a line in the file of the one that starts it.
   const above = way.length > 1 ? way[way.length - 2] : null;
   return (
@@ -111,7 +122,7 @@ function Editor({ root, place, infos, files, known, version, show, placed, libra
           ))}
         </select>
       </label>
-      {above && <Itself key={placeKey(at)} above={above.path} version={version} index={at[at.length - 1]} name={effectName(node.path)} say={setStopped} tell={tell} gone={() => choose(at.slice(0, -1))} />}
+      {above && <Itself key={placeKey(at)} above={above.path} version={version} index={at[at.length - 1]} name={effectName(node.path)} say={setStopped} tell={tell} gone={removed} />}
       {stopped && <Refused why={stopped} close={() => setStopped(null)} />}
       {others.length > 0 && (
         <p className="fxe-note">
@@ -156,7 +167,7 @@ function Itself({ above, version, index, name, say, tell, gone }: { above: strin
   const [child, setChild] = useState<Child | null>(null);
   const [n, setN] = useState(0);
   const edit = useEdit(above, `${version}/${n}`);
-  useEffect(() => setChild(edit.doc?.children.find((c) => c.index === index) ?? null), [edit.doc, index]);
+  useEffect(() => void setChild(edit.doc?.children.find((c) => c.index === index) ?? null), [edit.doc, index]);
   const act = async (run: (now: Child) => Promise<Refusal | null | void>, after?: () => void) => {
     try {
       // Something else may have changed the file above.
@@ -231,7 +242,7 @@ function Body({ doc, edit, info, others, say, tell, choose, placed, add }: { doc
         </p>
       ))}
       {doc.hidden && <p className="fxe-note">This emitter is hidden on the Recolor page, so nothing of it is drawn. Your changes are kept.</p>}
-      {doc.recolored && <p className="fxe-note">The Recolor page changed its colours. That lies on top of what you change here: the stage shows both.</p>}
+      {doc.recolored && <p className="fxe-note">The Recolor page changed its colors. That lies on top of what you change here: the stage shows both.</p>}
       <Newer doc={doc} />
       <Problems problems={doc.problems} doc={doc} />
       <Changes doc={doc} />
@@ -529,8 +540,8 @@ function PointNeed({ need: n }: { need: Need }) {
     <li className="efx-point">
       <b>Control point {n.point}</b> {n.is_open && <span className="tag warn">not set in the effect</span>}
       <p className="muted small">
-        {n.is_value ? "Numbers or a colour" : "A place"}
-        {by.length > 0 && `, read by ${list(by)}`}. {n.code ? `The game's code usually sets it to ${n.code}.` : n.is_open ? "It stays at 0 unless the game's code or an effect above sets it." : ""}
+        {neededAs(n)}
+        {by.length > 0 && `, read by ${list(by)}`}. {neededFrom(n)}
       </p>
     </li>
   );

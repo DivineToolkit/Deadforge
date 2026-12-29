@@ -6,7 +6,9 @@ import { readFrames, readModel, readMotion, readTexture } from "./packet";
 import type { Ability, EffectIndex, Node } from "./tree";
 import type { Use } from "./uses";
 
-export const listEffects = () => call<{ mod_files: string[]; game_files: string[] }>("effect_list");
+/** `heroes`: the game's own names for them, by code name. */
+export type EffectList = { mod_files: string[]; changed: string[]; game_files: string[]; heroes: Record<string, string> };
+export const listEffects = () => call<EffectList>("effect_list");
 /** What every effect is made of. The first call reads the whole game: some seconds. */
 export const indexEffects = () => call<EffectIndex>("effect_index");
 /** Calls `tell` with how many files it has read, and of how many. Answers how to stop that. */
@@ -25,6 +27,9 @@ export const openTogether = (path: string, inexact: boolean, by: Use | null, her
 export const fetchModel = (path: string) => call<ArrayBuffer>("model_thumb_glb", { path });
 /** Beside the effect that plays, for a small picture; it lasts until the next one. */
 export const openStill = (path: string) => call<EffectInfo>("effect_open_still", { path });
+/** What differs from the game in each, played with everything it starts inside the first of `homes` that starts it. Null: it does not open.
+ *  Another call stops the one before, which then fails; for none, it only stops. */
+export const lookAt = (all: { path: string; homes: string[] }[]) => call<(JointInfo | null)[]>("effect_look_at", { all });
 export const closeEffect = (session: number) => call<void>("effect_close", { session });
 /** Where an effect is looked at from, in the game's space; `wide`: how far it sees to a side and up, one unit ahead. */
 export type Camera = { eye: Vec3; forward: Vec3; up: Vec3; wide: [number, number] };

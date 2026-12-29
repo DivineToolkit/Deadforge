@@ -87,16 +87,29 @@ pub fn texture() -> Vec<u8> {
 
 /// One texel with a sheet whose sequences, without frames, take these times.
 pub fn sheet(times: &[f32]) -> Vec<u8> {
-    let words = |v: &[u32]| v.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
     let sequences = times.iter().flat_map(|t| [0, 0, 0, 0, t.to_bits(), 0, 0, 0]);
     let sheet: Vec<u32> = [1, times.len() as u32].into_iter().chain(sequences).collect();
+    texel(2, &words(&sheet))
+}
+
+/// One texel that moves another texture by so many pixels.
+pub fn moving(pixels: i16) -> Vec<u8> {
+    texel(3, &[&[0, 0, 1, 0, 1, 0][..], &pixels.to_le_bytes()].concat())
+}
+
+fn words(v: &[u32]) -> Vec<u8> {
+    v.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+/// One texel with a piece of extra data of this kind.
+fn texel(kind: u32, extra: &[u8]) -> Vec<u8> {
     // The version, the flags and the reflectivity; then the size, the format and the number of mips.
     let mut data = [&1u16.to_le_bytes()[..], &[0; 18]].concat();
     data.extend([1u16; 3].iter().flat_map(|v| v.to_le_bytes()));
     data.extend([4, 1, 0, 0, 0, 0]);
-    // One piece of extra data right after its entry.
-    data.extend(words(&[8, 1, 2, 8, sheet.len() as u32 * 4]));
-    data.extend(words(&sheet));
+    // The extra data comes right after its entry.
+    data.extend(words(&[8, 1, kind, 8, extra.len() as u32]));
+    data.extend(extra);
     let mut buf = ResourceBuf::new(1);
     buf.push(FourCC::DATA, data).unwrap();
     buf.set_tail(vec![255; 4]);
@@ -105,15 +118,51 @@ pub fn sheet(times: &[f32]) -> Vec<u8> {
 
 /// A material with these switches and textures.
 pub fn material(shader: &str, ints: &[(&str, i64)], textures: &[(&str, &str)]) -> Vec<u8> {
+    material_with(shader, ints, textures, Vec::new())
+}
+
+/// A material for the floor whose picture repeats.
+pub fn sized(ints: &[(&str, i64)], [x, y]: [f64; 2]) -> Vec<u8> {
+    let tile = obj(vec![("m_name", s("g_vTileSize")), ("m_value", arr([x, y, 0.0, 0.0].map(num).into()))]);
+    material_with("projected_decals.vfx", ints, &[], vec![tile])
+}
+
+fn material_with(shader: &str, ints: &[(&str, i64)], textures: &[(&str, &str)], vectors: Vec<Node>) -> Vec<u8> {
     let ints = ints.iter().map(|(n, v)| obj(vec![("m_name", s(n)), ("m_nValue", int(*v))])).collect();
     let textures = textures.iter().map(|(n, t)| obj(vec![("m_name", s(n)), ("m_pValue", res(t))])).collect();
-    let mut all = vec![("m_materialName", s("test.vmat")), ("m_shaderName", s(shader)), ("m_intParams", arr(ints)), ("m_textureParams", arr(textures))];
-    let empty = ["m_floatParams", "m_vectorParams", "m_dynamicParams", "m_dynamicTextureParams", "m_intAttributes", "m_floatAttributes"];
+    let mut all = vec![
+        ("m_materialName", s("test.vmat")),
+        ("m_shaderName", s(shader)),
+        ("m_intParams", arr(ints)),
+        ("m_textureParams", arr(textures)),
+        ("m_vectorParams", arr(vectors)),
+    ];
+    let empty = ["m_floatParams", "m_dynamicParams", "m_dynamicTextureParams", "m_intAttributes", "m_floatAttributes"];
     let rest = ["m_vectorAttributes", "m_textureAttributes", "m_stringAttributes", "m_renderAttributesUsed"];
     all.extend(empty.into_iter().chain(rest).map(|n| (n, arr(Vec::new()))));
     let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
     let mut buf = ResourceBuf::new(1);
     buf.push(FourCC::DATA, Document::new(header, obj(all)).encode().unwrap()).unwrap();
+    buf.encode()
+}
+
+/// A model without meshes; `cloth` is what its physics hold for that.
+pub fn model(cloth: Node) -> Vec<u8> {
+    let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
+    let physics = obj(vec![("m_pFeModel", cloth)]);
+    let control = obj(vec![("embedded_meshes", arr(Vec::new())), ("embedded_physics", obj(vec![("phys_data_block", int(0))]))]);
+    let mut buf = ResourceBuf::new(1);
+    for (kind, root) in [(FourCC::PHYS, physics), (FourCC::CTRL, control), (FourCC::DATA, obj(vec![("m_name", s("m.vmdl"))]))] {
+        buf.push(kind, Document::new(header, root).encode().unwrap()).unwrap();
+    }
+    buf.encode()
+}
+
+/// A file of the game's data.
+pub fn vdata(members: Vec<(&str, Node)>) -> Vec<u8> {
+    let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
+    let mut buf = ResourceBuf::new(1);
+    buf.push(FourCC::DATA, Document::new(header, obj(members)).encode().unwrap()).unwrap();
     buf.encode()
 }
 
@@ -149,7 +198,7 @@ pub fn read(b: &[u8]) -> (u32, Vec<Frame>) {
         u32::from_le_bytes(b[at - 4..at].try_into().unwrap())
     };
     assert_eq!(next(), crate::packet::FRAMES);
-    let (generation, count) = (next(), next());
+    let (generation, count) = (next(), next() & !crate::packet::STALE);
     let mut frames = Vec::new();
     for _ in 0..count {
         let (tick, seconds, all, ended, broken) = (next(), f32::from_bits(next()), next(), next() == 1, next());

@@ -92,7 +92,8 @@ impl Ask {
     /// Changes when the bytes at `path` do.
     fn stamp(&self, v: &View, path: &str) -> Result<u64, AppError> {
         match v.layers().get(path) {
-            Some((_, e)) if !v.is_edited(path) => Ok(u64::from(e.crc()) << 32 | (e.size() & 0xffff_ffff)),
+            // Some packers leave the checksum at 0: then the bytes tell pictures apart.
+            Some((_, e)) if !v.is_edited(path) && e.crc() != 0 => Ok(u64::from(e.crc()) << 32 | (e.size() & 0xffff_ffff)),
             _ => Ok(cache::fnv(&self.file(v, path)?)),
         }
     }
@@ -224,10 +225,21 @@ pub fn answer(state: &AppState, url: &str) -> Response<Vec<u8>> {
     }
 }
 
+/// Draws what `url` names on the pool; a large picture goes ahead of waiting thumbnails.
+async fn in_turn<T: Send + 'static>(pool: &jobs::Pool, url: String, draw: impl FnOnce(&str) -> T + Send + 'static) -> Result<T, AppError> {
+    let large = Ask::read(&url).is_some_and(|(ask, _)| ask.max > 256);
+    let work = move || Ok::<_, AppError>(draw(&url));
+    if large {
+        pool.run_first(work).await
+    } else {
+        pool.run(work).await
+    }
+}
+
 /// Answers one request of the page, away from the window's thread.
 pub fn serve<R: Runtime>(app: AppHandle<R>, url: String, out: UriSchemeResponder) {
     tauri::async_runtime::spawn(async move {
-        let drawn = jobs::thumbnails().run(move || Ok::<_, AppError>(answer(&app.state::<AppState>(), &url))).await;
+        let drawn = in_turn(jobs::thumbnails(), url, move |url| answer(&app.state::<AppState>(), url)).await;
         out.respond(drawn.unwrap_or_else(|e| failed(StatusCode::INTERNAL_SERVER_ERROR, e)));
     });
 }
@@ -244,7 +256,10 @@ mod tests {
     use super::*;
     use crate::{view, TexEdit};
     use s2_vpk::{Layers, VpkArchive};
-    use std::sync::Arc;
+    use std::future::{poll_fn, Future as _};
+    use std::pin::pin;
+    use std::sync::{mpsc, Arc};
+    use std::task::Poll;
 
     const TEX: &str = "panorama/images/a b&c_psd.vtex_c";
 
@@ -301,6 +316,39 @@ mod tests {
             assert_eq!(Ask::read(bad), None, "{bad}");
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_large_picture_is_sent_ahead_of_waiting_thumbnails() {
+        let pool = jobs::Pool::new(1);
+        let (started, running) = mpsc::channel();
+        let (go, held_up) = mpsc::channel::<()>();
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let fetch = |max: u32| {
+            let sent = sent.clone();
+            in_turn(&pool, format!("{BASE}/mod?path=a&max={max}&opaque=0"), move |_| held(&sent).push(max))
+        };
+        let mut busy = pin!(pool.run(move || {
+            started.send(()).unwrap();
+            held_up.recv().map_err(|e| e.to_string())
+        }));
+        let mut all = [192, 256, 257, 96, 4096].map(|max| Box::pin(fetch(max)));
+        tauri::async_runtime::block_on(async {
+            // The one thread is busy until all wait.
+            poll_fn(|cx| {
+                assert!(busy.as_mut().poll(cx).is_pending());
+                running.recv().unwrap();
+                assert!(all.iter_mut().all(|f| f.as_mut().poll(cx).is_pending()));
+                Poll::Ready(())
+            })
+            .await;
+            go.send(()).unwrap();
+            busy.await.unwrap();
+            for f in all {
+                f.await.unwrap();
+            }
+        });
+        assert_eq!(*held(&sent), [257, 4096, 192, 256, 96]);
     }
 
     #[test]

@@ -1,9 +1,10 @@
 //! Colour over a particle's life, through the game's `C_OP_SetVec` tint gradient over normalized age.
 
-use s2_particle::typed::{Color, FloatInput, FloatMap, FloatSource, Gradient, GradientStop, Value, ValueError, VecInput, TINT_RGB};
+use s2_particle::typed::{Color, FloatInput, FloatMap, FloatSource, Gradient, GradientStop, Value, VecInput, TINT_RGB};
 use s2_particle::{Function, List};
 
 use crate::particle::{open, write_checked};
+use crate::VfxError;
 
 /// One color of the gradient: `pos` 0..=1 over the particle's life, `rgb` 0..=255.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
@@ -28,9 +29,9 @@ fn age_gradient(f: Function<'_>) -> Option<(FloatInput, [f64; 2])> {
 }
 
 /// Colour over life from `stops`; returns the file and whether an operator was added.
-pub fn heat_vpcf(bytes: &[u8], stops: &[Stop]) -> Result<(Vec<u8>, bool), String> {
+pub fn heat_vpcf(bytes: &[u8], stops: &[Stop]) -> Result<(Vec<u8>, bool), VfxError> {
     if stops.len() < 2 {
-        return Err("pick at least two colors".into());
+        return Err(VfxError::Choice("pick at least two colors"));
     }
     let mut stops = stops.to_vec();
     stops.sort_by(|a, b| a.pos.total_cmp(&b.pos));
@@ -38,7 +39,7 @@ pub fn heat_vpcf(bytes: &[u8], stops: &[Stop]) -> Result<(Vec<u8>, bool), String
         Gradient { stops: stops.iter().map(|s| GradientStop { position: s.pos.clamp(0.0, 1.0), color: Color::rgb(s.rgb[0], s.rgb[1], s.rgb[2]) }).collect() };
     let before = open(bytes)?;
     if before.system().get(List::Operators.key()).is_none() {
-        return Err("this part of the effect has no operators to add colors to".into());
+        return Err(VfxError::Choice("this part of the effect has no operators to add colors to"));
     }
     let found: Vec<(usize, FloatInput, [f64; 2])> = before
         .system()
@@ -47,17 +48,16 @@ pub fn heat_vpcf(bytes: &[u8], stops: &[Stop]) -> Result<(Vec<u8>, bool), String
         .filter_map(|e| e.function())
         .filter_map(|f| age_gradient(f).map(|(input, range)| (f.index, input, range)))
         .collect();
-    let err = |e: ValueError| e.to_string();
     let mut file = before.clone();
     for (i, input, range) in &found {
         let v = Value::VecInput(VecInput::Gradient { input: Box::new(input.clone()), range: *range, gradient: gradient.clone() });
-        file.function_mut(List::Operators, *i).map_err(err)?.set("m_InputValue", &v).map_err(err)?;
+        file.function_mut(List::Operators, *i).map_err(VfxError::refused)?.set("m_InputValue", &v).map_err(VfxError::refused)?;
     }
     let added = found.is_empty();
     if added {
         let input = Box::new(FloatInput { source: FloatSource::ParticleAgeNormalized, map: FloatMap::Direct });
         let v = Value::VecInput(VecInput::Gradient { input, range: [0.0, 1.0], gradient });
-        file.insert_function(List::Operators, usize::MAX, "C_OP_SetVec").map_err(err)?.set("m_InputValue", &v).map_err(err)?;
+        file.insert_function(List::Operators, usize::MAX, "C_OP_SetVec").map_err(VfxError::refused)?.set("m_InputValue", &v).map_err(VfxError::refused)?;
     }
     Ok((write_checked(&before, &file)?, added))
 }

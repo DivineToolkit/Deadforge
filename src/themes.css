@@ -389,7 +389,12 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 .library { padding: 24px 28px; display: flex; flex-direction: column; gap: 14px; }
 .library h1 { margin: 0; }
 .lib-told { position: sticky; top: 8px; z-index: 20; display: flex; flex-direction: column; background: var(--bg); border-radius: 10px; overflow: hidden; box-shadow: 0 10px 30px -12px rgba(0, 0, 0, .8); }
-.lib-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.lib-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 16px; }
+/* Beside the buttons only where the text still has room; else they go below it. */
+.lib-head > div:first-child { flex: 1 1 420px; min-width: 0; }
+.library .mono { overflow-wrap: anywhere; }
+.library .banner button { margin-left: 10px; }
+.mod-busy { color: var(--muted); }
 .lib-head p { max-width: 640px; margin: 4px 0 0; }
 .lib-head button { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
@@ -438,7 +443,11 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 .ask-card h3 { margin: 0 0 8px; font-size: 17px; }
 .ask-card p { margin: 0 0 16px; color: var(--text-2); font-size: 13px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; overflow-y: auto; min-height: 0; }
 .ask-row { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.lib-head-actions { display: flex; gap: 8px; flex: none; }
+.lib-head-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-height: 700px) {
+  .library { padding: 12px 18px; gap: 8px; }
+  .lib-grid .mod-thumb { aspect-ratio: 16 / 6; }
+}
 .lib-head-actions button { display: inline-flex; align-items: center; gap: 6px; }
 .anim-loop.on { background: var(--sel) !important; color: var(--lilac); }
 .cam-row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 6px; }

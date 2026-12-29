@@ -5,7 +5,7 @@ import { afterLine, here, HIDDEN, lineOf, noteOf, PAUSED, Watch } from "../src/v
 const list = (name, cls) => ({ key: name, name, parts: [{ index: 0, class: cls, state: "exact", reasons: [], runs: "always", settings: [] }] });
 const member = (more = {}) => ({ path: "a", place: [], delay: 0, at_end: false, lists: [list("Emitters", "C_OP_InstantaneousEmitter"), list("Renderers", "C_OP_RenderSprites")], ...more });
 const probe = { most_drawn: 0, broken: false, reach: 50, fits: 100, distance: 100 };
-const info = (more = {}) => ({ session: 1, probe, points: [], part: [], members: [member()], on_hero: false, hero: null, ...more });
+const info = (more = {}) => ({ session: 1, probe, points: [], part: [], missing: [], members: [member()], on_hero: false, hero: null, ...more });
 const none = (more) => noteOf(info(more)).none;
 
 test("an effect that shows nothing always says why, and names no control the page lacks", () => {

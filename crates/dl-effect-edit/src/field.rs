@@ -157,6 +157,7 @@ pub enum Source {
     ParticleSpeed,
     ParticleNumber { reverse: bool },
     ParticleNumberShare,
+    RopePlace { reverse: bool },
     RopeShare,
     Other { choice: Choice },
 }
@@ -284,6 +285,7 @@ impl FloatIn {
             S::ParticleSpeed => Source::ParticleSpeed,
             S::ParticleNumber { reverse } => Source::ParticleNumber { reverse: *reverse },
             S::ParticleNumberNormalized => Source::ParticleNumberShare,
+            S::RopeSegment { reverse } => Source::RopePlace { reverse: *reverse },
             S::RopeSegmentNormalized => Source::RopeShare,
             S::Other(e) => Source::Other { choice: choice(e) },
             _ => return None,
@@ -341,6 +343,7 @@ impl FloatIn {
             Source::ParticleSpeed => S::ParticleSpeed,
             Source::ParticleNumber { reverse } => S::ParticleNumber { reverse: *reverse },
             Source::ParticleNumberShare => S::ParticleNumberNormalized,
+            Source::RopePlace { reverse } => S::RopeSegment { reverse: *reverse },
             Source::RopeShare => S::RopeSegmentNormalized,
             Source::Other { choice } => S::Other(pick(choice, "m_nType")?),
         };
@@ -476,7 +479,7 @@ fn typed_color(c: &[u8]) -> Result<t::Color, ValueError> {
     match *c {
         [r, g, b] => Ok(t::Color::rgb(r, g, b)),
         [r, g, b, a] => Ok(t::Color::rgba(r, g, b, a)),
-        _ => Err(ValueError::OutOfRange { what: "a colour", value: format!("of {} numbers", c.len()) }),
+        _ => Err(ValueError::OutOfRange { what: "a color", value: format!("of {} numbers", c.len()) }),
     }
 }
 

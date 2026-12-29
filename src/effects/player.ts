@@ -2,10 +2,13 @@
 import type { Changed } from "./api";
 import type { Frame, FramePacket } from "./packet";
 
-export type Fetch = (from: number, count: number) => Promise<FramePacket>;
+/** `again`: with the same camera as the last time, which the backend then takes. */
+export type Fetch = (from: number, count: number, again: boolean) => Promise<FramePacket>;
 
 /** Seconds an ended effect stays empty before it starts over. */
 const REST = 0.5;
+/** Replies without a frame until that is a fault. */
+const TRIES = 20;
 /** Requests open at the same time. */
 const OPEN = 2;
 /** Seconds the time slider reaches past what was played, when nobody knows the end. */
@@ -26,6 +29,8 @@ export class Player {
   /** The last second went by without enough frames. */
   slow = false;
   fault: string | null = null;
+  /** The camera moved, and playing up to this moment again costs too much: what is shown goes by where it was. */
+  stale = false;
   /** The latest second shown since the last change. */
   reached = 0;
   /** The second it was found to end at since the last change. */
@@ -40,6 +45,8 @@ export class Player {
   private ready = new Map<number, Frame>();
   private next = 0;
   private open = 0;
+  /** Replies without a frame since the last jump. */
+  private empty = 0;
   private end = Infinity;
   /** Raised by everything that makes frames on their way useless. */
   private turn = 0;
@@ -68,10 +75,12 @@ export class Player {
     this.turn++;
     this.at = this.next = Math.max(0, Math.round(tick));
     this.ready.clear();
-    this.open = this.rest = 0;
+    this.open = this.rest = this.empty = 0;
     this.end = Infinity;
     this.fresh = true;
     this.fault = null;
+    // From the start all goes by the camera of now.
+    if (!this.at) this.stale = false;
     this.fill();
   }
 
@@ -81,6 +90,7 @@ export class Player {
     this.generation = generation;
     this.reached = 0;
     this.over = Infinity;
+    this.stale = false;
     this.seek(tick);
   }
 
@@ -110,9 +120,34 @@ export class Player {
     } else this.seek(to);
   }
 
-  /** Asks for the frame shown once more. */
+  /** Asks for the frame shown once more, for another camera. What is there stays when the backend gives none. */
   refresh() {
-    if (!this.waits) this.seek(this.tick);
+    if (this.waits || this.open) return;
+    const [from, turn, count] = [this.tick, this.turn, this.ahead];
+    this.open++;
+    this.fetch(from, count, false).then(
+      (p) => {
+        if (turn !== this.turn) return;
+        if (!p.frames.length) {
+          this.open--;
+          this.stale = p.stale;
+        } else {
+          this.ready.clear();
+          this.end = Infinity;
+          this.next = from + count;
+          this.arrived(p, turn, from, from + count - 1);
+        }
+      },
+      (e) => this.failed(e, turn),
+    );
+  }
+
+  private failed(e: unknown, turn: number) {
+    if (turn === this.turn) this.fault = String(e instanceof Error ? e.message : e);
+  }
+
+  private get ahead() {
+    return Math.min(32, Math.max(6, Math.ceil(this.rate * this.speed * AHEAD)));
   }
 
   /** Moves the clock on; true when `frame` is another one than at the last call. */
@@ -131,8 +166,10 @@ export class Player {
       if (this.playing && !this.fresh) this.measure(want, 0);
       return;
     }
-    if (this.fresh) this.fresh = false;
-    else if (this.playing) {
+    if (this.fresh) {
+      this.fresh = false;
+      this.empty = 0;
+    } else if (this.playing) {
       if (this.frame?.finished) {
         this.rest += seconds;
         if (this.loop && this.rest >= REST) this.seek(0);
@@ -166,26 +203,27 @@ export class Player {
   }
 
   private fill() {
-    const ahead = Math.min(32, Math.max(6, Math.ceil(this.rate * this.speed * AHEAD)));
+    const ahead = this.ahead;
     while (this.open < OPEN && this.next <= this.end && this.next < this.tick + ahead) {
       const [from, turn, count] = [this.next, this.turn, Math.ceil(ahead / OPEN)];
       this.next += count;
       this.open++;
-      this.fetch(from, count).then(
-        (p) => this.arrived(p, turn, from + count - 1),
-        (e) => {
-          if (turn === this.turn) this.fault = String(e instanceof Error ? e.message : e);
-        },
+      this.fetch(from, count, this.empty > 0).then(
+        (p) => this.arrived(p, turn, from, from + count - 1),
+        (e) => this.failed(e, turn),
       );
     }
   }
 
-  private arrived(p: FramePacket, turn: number, to: number) {
+  private arrived(p: FramePacket, turn: number, from: number, to: number) {
     if (turn !== this.turn) return;
     this.open--;
     if (p.generation !== this.generation) return;
+    this.stale = p.stale;
     if (!p.frames.length) {
-      this.fault = "The simulation gave no frames.";
+      // Asked again, it goes by what was played before.
+      if (this.empty++ >= TRIES) this.fault = "The simulation gave no frames.";
+      this.next = Math.min(this.next, from);
       return;
     }
     for (const f of p.frames) {

@@ -13,19 +13,21 @@ import Extractor from "./pages/Extractor";
 import Settings from "./pages/Settings";
 import Library from "./pages/Library";
 import Tour from "./components/Tour";
+import Safe from "./components/Safe";
+import { OnPage } from "./lib/onPage";
 import Snow, { THEME_PARTICLES } from "./components/Snow";
 import Ritoshark from "./components/Ritoshark";
 import Welcome from "./components/Welcome";
 import EditBar from "./components/EditBar";
 import JobBar from "./components/JobBar";
-import AskBox from "./components/AskBox";
+import AskBox, { Unasked } from "./components/AskBox";
 import ContextMenu from "./components/ContextMenu";
 import SideTools from "./components/SideTools";
 import Backdrop from "./components/Backdrop";
 import BottomBar from "./components/BottomBar";
 import { CacheAsk, CacheStatus } from "./components/GameCache";
 import { beginCache, useCache } from "./lib/gameCache";
-import { askNow, leaveMod } from "./lib/edits";
+import { askNow, leaveMod, notifyMod } from "./lib/edits";
 import { editCall } from "./lib/editCall";
 import { toast } from "./lib/toast";
 import { fileCount } from "./components/fileTypes";
@@ -54,7 +56,7 @@ const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 export default function App() {
   if (VIEWER)
     return (
-      <Suspense fallback={<p className="muted">Loading viewer…</p>}>
+      <Suspense fallback={<p className="muted">Opening the model viewer: loading the 3D parts of the app…</p>}>
         <ViewerWindow />
       </Suspense>
     );
@@ -169,6 +171,8 @@ function MainApp() {
     window.addEventListener("resize", place);
     const ro = navRef.current ? new ResizeObserver(place) : null;
     if (navRef.current) ro?.observe(navRef.current);
+    const row = navRef.current?.querySelector(".nav");
+    if (row) ro?.observe(row, { box: "border-box" }); // rows get lower while the preload is shown
     return () => {
       window.removeEventListener("resize", place);
       ro?.disconnect();
@@ -183,7 +187,9 @@ function MainApp() {
   return (
     <div className="shell">
       {gmod ? (
-        <Backdrop menu={page === "home"} />
+        <Safe float line="The pictures behind the menu stopped working. Everything else still works.">
+          <Backdrop menu={page === "home"} />
+        </Safe>
       ) : (
         <nav className="sidebar" ref={navRef}>
           {pill && <div className="nav-pill" style={{ top: pill.top, height: pill.height }} />}
@@ -206,8 +212,12 @@ function MainApp() {
               <span className="nav-hint">{p.hint}</span>
             </button>
           ))}
-          <SideTools opened={opened} epoch={epoch} openVpk={openHere} />
-          <CacheStatus onClick={toCache} />
+          <Safe line="The tools in this bar stopped working. Ctrl+O still opens a mod.">
+            <SideTools opened={opened} epoch={epoch} openVpk={openHere} />
+          </Safe>
+          <Safe line="The loading status stopped working. Loading goes on; Settings shows it too.">
+            <CacheStatus onClick={toCache} />
+          </Safe>
           <div className="side-foot" data-tour="opened">
             <div className="side-foot-title">
               <span className={"dot" + (opened ? " on" : "")} />
@@ -230,69 +240,106 @@ function MainApp() {
         </nav>
       )}
       <main className={"content" + (gmod && page !== "home" ? " paged" : "")}>
-        <EditBar epoch={epoch} opened={opened != null} />
+        {/* Save, Ctrl+S and the short messages go with it. Closing still asks, from the window itself. */}
+        <Safe line="The Save and Undo bar stopped working. Press Reopen, or close Deadforge and choose Save when it asks: only saved changes come back.">
+          <EditBar epoch={epoch} opened={opened != null} />
+        </Safe>
         {/* Pages stay mounted so switching tabs keeps their state. */}
         <div className="page" hidden={page !== "home"}>
-          {gmod ? (
-            <MainMenu active={page === "home"} opened={opened} epoch={epoch} go={go} startTour={tour} quit={() => void quit()} openVpk={openHere} />
-          ) : (
-            <Home active={page === "home"} opened={opened} epoch={epoch} go={go} startTour={tour} openVpk={openHere} />
-          )}
+          <Safe>
+            {gmod ? (
+              <MainMenu active={page === "home"} opened={opened} epoch={epoch} go={go} startTour={tour} quit={() => void quit()} openVpk={openHere} />
+            ) : (
+              <Home active={page === "home"} opened={opened} epoch={epoch} go={go} startTour={tour} openVpk={openHere} />
+            )}
+          </Safe>
         </div>
         <div className="page" hidden={page !== "browser"}>
-          <Browser
-            request={openReq}
-            onChanged={(o) => {
-              setOpened(o);
-              remember({ lastVpk: o.path });
-              setEpoch((n) => n + 1);
-            }}
-            onMoved={(path) => {
-              setOpened((o) => movedTo(o, path));
-              remember({ lastVpk: path });
-            }}
-          />
+          <Safe onReopen={() => setOpenReq({ n: 0 })}>
+            <OnPage.Provider value={page === "browser"}>
+              <Browser
+                mod={opened?.path}
+                request={openReq}
+                onChanged={(o) => {
+                  notifyMod();
+                  setOpened(o);
+                  remember({ lastVpk: o.path });
+                  setEpoch((n) => n + 1);
+                }}
+                onMoved={(path) => {
+                  setOpened((o) => movedTo(o, path));
+                  remember({ lastVpk: path });
+                }}
+              />
+            </OnPage.Provider>
+          </Safe>
         </div>
         {show("voicelines") && (
           <div className="page" hidden={page !== "voicelines"}>
-            <Voicelines active={page === "voicelines"} epoch={epoch} />
+            <Safe>
+              <OnPage.Provider value={page === "voicelines"}>
+                <Voicelines active={page === "voicelines"} epoch={epoch} />
+              </OnPage.Provider>
+            </Safe>
           </div>
         )}
         {show("vfx") && (
           <div className="page" hidden={page !== "vfx"}>
-            <VfxRecolor active={page === "vfx"} epoch={epoch} />
+            <Safe>
+              <OnPage.Provider value={page === "vfx"}>
+                <VfxRecolor active={page === "vfx"} epoch={epoch} />
+              </OnPage.Provider>
+            </Safe>
           </div>
         )}
         {visited.has("effects") && (
           <div className="page" hidden={page !== "effects"}>
-            <Suspense fallback={<p className="muted">Loading…</p>}>
-              <Effects active={page === "effects"} epoch={epoch} />
-            </Suspense>
+            <Safe>
+              <Suspense fallback={<p className="muted">Opening the Effects page: loading the 3D preview. This takes a moment the first time…</p>}>
+                <Effects active={page === "effects"} epoch={epoch} />
+              </Suspense>
+            </Safe>
           </div>
         )}
         {show("anims") && (
           <div className="page" hidden={page !== "anims"}>
-            <Animations active={page === "anims"} epoch={epoch} />
+            <Safe>
+              <OnPage.Provider value={page === "anims"}>
+                <Animations active={page === "anims"} epoch={epoch} />
+              </OnPage.Provider>
+            </Safe>
           </div>
         )}
         {show("images") && (
           <div className="page" hidden={page !== "images"}>
-            <Images modName={opened ? fileName(opened.path) : ""} active={page === "images"} epoch={epoch} />
+            <Safe>
+              <OnPage.Provider value={page === "images"}>
+                <Images modName={opened ? fileName(opened.path) : ""} active={page === "images"} epoch={epoch} />
+              </OnPage.Provider>
+            </Safe>
           </div>
         )}
         {show("select") && (
           <div className="page" hidden={page !== "select"}>
-            <HeroSelect active={page === "select"} epoch={epoch} />
+            <Safe>
+              <OnPage.Provider value={page === "select"}>
+                <HeroSelect active={page === "select"} epoch={epoch} />
+              </OnPage.Provider>
+            </Safe>
           </div>
         )}
         {show("physics") && (
           <div className="page" hidden={page !== "physics"}>
-            <Physics active={page === "physics"} epoch={epoch} />
+            <Safe>
+              <Physics active={page === "physics"} epoch={epoch} />
+            </Safe>
           </div>
         )}
         {visited.has("extract") && (
           <div className="page" hidden={page !== "extract"}>
-            <Extractor active={page === "extract"} />
+            <Safe>
+              <Extractor active={page === "extract"} />
+            </Safe>
           </div>
         )}
         {current.needsVpk && !opened && (
@@ -308,30 +355,56 @@ function MainApp() {
         )}
         {visited.has("mods") && (
           <div className="page" hidden={page !== "mods"}>
-            <Library
-              active={page === "mods"}
-              openVpk={(path) => {
-                go("browser");
-                setOpenReq((r) => ({ n: r.n + 1, path }));
-              }}
-            />
+            <Safe>
+              <Library
+                active={page === "mods"}
+                openVpk={(path) => {
+                  go("browser");
+                  setOpenReq((r) => ({ n: r.n + 1, path }));
+                }}
+              />
+            </Safe>
           </div>
         )}
         {page === "settings" && (
           <div className="page scrolls">
-            <Settings startTour={tour} />
+            <Safe>
+              <Settings startTour={tour} />
+            </Safe>
           </div>
         )}
-        <JobBar />
+        <Safe line="The list of running work stopped working. The work goes on, but you can't see or cancel it here.">
+          <JobBar />
+        </Safe>
       </main>
-      {gmod && <BottomBar page={page} go={go} opened={opened} epoch={epoch} openVpk={openHere} toCache={toCache} />}
-      {asking && <CacheAsk />}
-      {touring && !asking && <Tour onDone={endTour} />}
-      {welcoming && <Welcome onContinue={() => closeWelcome(true)} onNew={() => closeWelcome(false)} />}
+      {gmod && (
+        <Safe float line="The bar at the bottom stopped working. Ctrl+O still opens a mod.">
+          <BottomBar page={page} go={go} opened={opened} epoch={epoch} openVpk={openHere} toCache={toCache} />
+        </Safe>
+      )}
+      {asking && (
+        <Safe float line="The question about loading game files stopped working. You can answer it in Settings.">
+          <CacheAsk />
+        </Safe>
+      )}
+      {touring && !asking && (
+        <Safe float line="The tour stopped working. You can use Deadforge as usual.">
+          <Tour onDone={endTour} />
+        </Safe>
+      )}
+      {welcoming && (
+        <Safe float line="The start screen stopped working. You can use Deadforge as usual: Ctrl+O opens a mod.">
+          <Welcome onContinue={() => closeWelcome(true)} onNew={() => closeWelcome(false)} />
+        </Safe>
+      )}
       {THEME_PARTICLES[settings.theme] && settings.effects && !settings.reduceMotion && <Snow kind={THEME_PARTICLES[settings.theme]} />}
       <Ritoshark />
-      <ContextMenu />
-      <AskBox />
+      <Safe float line="The right-click menu stopped working. The buttons on the pages still work.">
+        <ContextMenu />
+      </Safe>
+      <Safe float line="A question could not be shown, so it was closed and nothing was done. Press Reopen and try again." instead={<Unasked />}>
+        <AskBox />
+      </Safe>
     </div>
   );
 }

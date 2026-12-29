@@ -4,6 +4,7 @@ use s2_material::ComboIds;
 use s2_particle::typed::{FloatSource, ObjectValue, Value};
 use s2_particle::ParticleFile;
 
+use crate::info::Blend;
 use crate::open::stored;
 
 /// How many shader files the game had loaded before that of the sprites, one number for all effects. No file holds it:
@@ -31,7 +32,7 @@ pub(crate) struct Features {
 
 impl Features {
     /// Of a renderer as particles.dll `2D1AE0` sets it up; `None` for one with a shader of its own.
-    pub fn of(file: &ParticleFile, index: usize, strip: bool, blend: &str) -> Option<Features> {
+    pub fn of(file: &ParticleFile, index: usize, strip: bool, blend: Blend) -> Option<Features> {
         let on = |field: &str| matches!(stored(file, index, field), Some(Value::Bool(true)));
         if matches!(stored(file, index, "m_nShaderType"), Some(Value::Enum(e)) if e.value != 0) {
             return None;
@@ -42,7 +43,7 @@ impl Features {
         };
         let has = |k: i64| kinds.contains(&k);
         let own = kinds.iter().filter(|k| **k < 5).count() as u64;
-        let sums = blend == "lighten";
+        let sums = blend == Blend::Lighten;
         let no_depth = !sums && on("m_bDisableZBuffering");
         let all = Features {
             trail: strip,
@@ -52,7 +53,7 @@ impl Features {
             harmonics: [7, 8, 9].into_iter().all(has),
             reverse_depth: !sums && !no_depth && on("m_bReverseZBuffering"),
             no_depth,
-            mod2x: blend == "mod2x",
+            mod2x: blend == Blend::Mod2x,
             lighten: sums,
             refract: on("m_bRefract"),
             hsv: matches!(stored(file, index, "m_nHSVShiftControlPoint"), Some(Value::Int(p)) if p >= 0),
@@ -228,34 +229,34 @@ mod tests {
             0.. => obj(vec![("m_nTextureType", int(*k))]),
             _ => obj(vec![("m_nTextureType", int(-k)), ("m_bEnabled", Node::new(WireType::False, Val::None))]),
         };
-        let of = |strip: bool, blend: &str, textures: &[i64], mut more: Vec<(&'static str, Node)>| {
+        let of = |strip: bool, blend: Blend, textures: &[i64], mut more: Vec<(&'static str, Node)>| {
             let entries = textures.iter().map(entry).collect();
             more.push(("m_vecTexturesInput", arr(entries)));
             let bytes = effect(vec![("m_Renderers", arr(vec![class("C_OP_RenderSprites", more)]))]);
             Features::of(&ParticleFile::read(&bytes).unwrap(), 0, strip, blend)
         };
-        assert_eq!(of(false, "alpha", &[], vec![]), Some(NONE));
-        assert_eq!(of(false, "alpha", &[0, 3], vec![]), Some(SMOKE));
-        assert_eq!(of(false, "alpha", &[0, 5, 1], vec![]), Some(SPLATTER));
-        assert_eq!(of(false, "alpha", &[-1, 0, -5, 3, -4, -6], vec![]), Some(SMOKE), "what is switched off does not count");
-        assert_eq!(of(true, "alpha", &[0, 5, 0, 1], vec![]), Some(Features { trail: true, ..BODY }), "a trail has no map of normals");
-        assert_eq!(of(false, "add", &[0; 9], vec![]), Some(Features { layers: 4, ..NONE }));
+        assert_eq!(of(false, Blend::Alpha, &[], vec![]), Some(NONE));
+        assert_eq!(of(false, Blend::Alpha, &[0, 3], vec![]), Some(SMOKE));
+        assert_eq!(of(false, Blend::Alpha, &[0, 5, 1], vec![]), Some(SPLATTER));
+        assert_eq!(of(false, Blend::Alpha, &[-1, 0, -5, 3, -4, -6], vec![]), Some(SMOKE), "what is switched off does not count");
+        assert_eq!(of(true, Blend::Alpha, &[0, 5, 0, 1], vec![]), Some(Features { trail: true, ..BODY }), "a trail has no map of normals");
+        assert_eq!(of(false, Blend::Add, &[0; 9], vec![]), Some(Features { layers: 4, ..NONE }));
         assert_eq!(
-            of(true, "alpha", &[0, 0, 6, 7, 8, 9], vec![]),
+            of(true, Blend::Alpha, &[0, 0, 6, 7, 8, 9], vec![]),
             Some(Features { motion: true, ..SMOKE }),
             "off by a later rule, and what it turned off stays so"
         );
-        assert_eq!(of(true, "alpha", &[0, 7, 8, 9], vec![]), Some(Features { harmonics: true, ..NONE }), "before a trail");
-        assert_eq!(of(false, "alpha", &[0, 7, 8], vec![]), Some(NONE), "all three or none");
+        assert_eq!(of(true, Blend::Alpha, &[0, 7, 8, 9], vec![]), Some(Features { harmonics: true, ..NONE }), "before a trail");
+        assert_eq!(of(false, Blend::Alpha, &[0, 7, 8], vec![]), Some(NONE), "all three or none");
         let depth = || vec![("m_bDisableZBuffering", yes()), ("m_bReverseZBuffering", yes())];
-        assert_eq!(of(false, "mod2x", &[0], depth()), Some(Features { mod2x: true, no_depth: true, ..NONE }));
-        assert_eq!(of(false, "lighten", &[0], depth()), Some(Features { lighten: true, ..NONE }));
+        assert_eq!(of(false, Blend::Mod2x, &[0], depth()), Some(Features { mod2x: true, no_depth: true, ..NONE }));
+        assert_eq!(of(false, Blend::Lighten, &[0], depth()), Some(Features { lighten: true, ..NONE }));
         assert_eq!(
-            of(false, "alpha", &[0], vec![("m_bRefract", yes()), ("m_nHSVShiftControlPoint", int(0))]),
+            of(false, Blend::Alpha, &[0], vec![("m_bRefract", yes()), ("m_nHSVShiftControlPoint", int(0))]),
             Some(Features { refract: true, hsv: true, ..NONE })
         );
-        assert_eq!(of(false, "alpha", &[0, 5], vec![("m_bRefract", yes())]), Some(Features { normal: true, ..NONE }));
-        assert_eq!(of(false, "alpha", &[0], vec![("m_nShaderType", int(1))]), None);
+        assert_eq!(of(false, Blend::Alpha, &[0, 5], vec![("m_bRefract", yes())]), Some(Features { normal: true, ..NONE }));
+        assert_eq!(of(false, Blend::Alpha, &[0], vec![("m_nShaderType", int(1))]), None);
     }
 
     #[test]
@@ -285,10 +286,10 @@ mod tests {
             ..PLAIN
         };
         let guessed = |a, b| order_of_systems(&[a, b], |_| 1, None).iter().any(|u| u.contains("a guess"));
-        assert!(!guessed(of(0, "add", false), of(1, "add", false)) && !guessed(of(0, "lighten", false), of(1, "lighten", false)));
-        assert!(!guessed(of(0, "add", true), of(1, "add", true)), "both bend the same picture");
-        assert!(guessed(of(0, "add", true), of(1, "add", false)) && guessed(of(0, "add", false), of(1, "lighten", false)));
-        assert!(!guessed(of(0, "add", true), of(0, "alpha", false)), "one system has its own order");
+        assert!(!guessed(of(0, Blend::Add, false), of(1, Blend::Add, false)) && !guessed(of(0, Blend::Lighten, false), of(1, Blend::Lighten, false)));
+        assert!(!guessed(of(0, Blend::Add, true), of(1, Blend::Add, true)), "both bend the same picture");
+        assert!(guessed(of(0, Blend::Add, true), of(1, Blend::Add, false)) && guessed(of(0, Blend::Add, false), of(1, Blend::Lighten, false)));
+        assert!(!guessed(of(0, Blend::Add, true), of(0, Blend::Alpha, false)), "one system has its own order");
     }
 
     const TRAIL: Features = Features { trail: true, ..NONE };
@@ -350,7 +351,7 @@ mod tests {
         let times = |system, features, bends: bool| Renderer {
             system,
             features,
-            blend: "mod2x",
+            blend: Blend::Mod2x,
             late: true,
             draws: Draws::Sprites,
             refract: bends.then_some(crate::info::Refract { solid: false }),
@@ -381,7 +382,7 @@ mod tests {
                 path.split("tier3_boss_death_").nth(1).unwrap().split('.').next().unwrap().to_owned()
             };
             // The page draws those that multiply before all others.
-            all.sort_by_key(|r| r.blend != "mod2x");
+            all.sort_by_key(|r| r.blend != Blend::Mod2x);
             let under = ["lateral_burst"].into_iter().filter(|_| pack == "c");
             assert_eq!(all.iter().map(name).collect::<Vec<_>>(), under.chain(NINE.map(|n| n.0)).collect::<Vec<_>>(), "{pack}");
             assert!(all.iter().all(|r| r.late), "{pack}");

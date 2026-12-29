@@ -6,7 +6,8 @@ body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-w
 .efx-list > :is(.find, .list-tabs, .efx-begin) { margin: 0 10px; }
 .efx-begin { display: flex; gap: 6px; }
 .efx-begin button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; white-space: nowrap; }
-.efx-count { display: flex; align-items: center; justify-content: space-between; padding: 0 12px; }
+.efx-count { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; padding: 0 12px; }
+.efx-count > span { white-space: nowrap; }
 .efx-reading { display: inline-flex; align-items: center; gap: 4px; }
 .efx-view:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .efx-none { padding: 12px; margin: 0; }
@@ -22,6 +23,7 @@ body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-w
 .efx-why { font-size: 12.5px; color: var(--muted); }
 .efx-look h3 { margin: 8px 0 2px; font-size: 12.5px; }
 .efx-todo { display: block; color: var(--muted); }
+.efx-badge.unused, .efx-badge.sound { color: var(--muted); background: color-mix(in srgb, var(--muted) 15%, transparent); }
 .efx-badge.not { color: var(--bad); background: color-mix(in srgb, var(--bad) 15%, transparent); }
 
 .efx-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -39,8 +41,8 @@ body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-w
 .efx-icon.on { color: var(--accent); border-color: var(--accent); }
 .efx-icon.main { width: 36px; height: 32px; }
 .efx-field { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
-.efx-field select, .efx-field input[type="number"] { padding: 3px 6px; font-size: 12px; color: var(--text); }
-.efx-field input[type="number"] { width: 64px; }
+.efx-field select, .efx-field input[inputmode="decimal"] { padding: 3px 6px; font-size: 12px; color: var(--text); }
+.efx-field input[inputmode="decimal"] { width: 64px; }
 .efx-field input[type="range"] { width: 90px; padding: 0; }
 .efx-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 14px 0; }
 .efx-more { padding-bottom: 10px; }
@@ -50,7 +52,7 @@ body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-w
 .efx-num { font-size: 12px; font-variant-numeric: tabular-nums; min-width: 52px; text-align: right; white-space: nowrap; }
 .efx-dice { display: inline-flex; align-items: center; gap: 6px; }
 
-.efx-report { width: 350px; flex: none; overflow: auto; padding: 12px 14px 20px; border-left: 1px solid var(--line); background: var(--panel); user-select: text; }
+.efx-report { width: 350px; flex: none; overflow: hidden auto; padding: 12px 14px 20px; border-left: 1px solid var(--line); background: var(--panel); user-select: text; }
 /* The open editor lists the same parts. */
 .efx-report:has(.fxe-start[aria-expanded="true"]) .efx-parts { display: none; }
 .efx-report section + section, .efx-report section + .efx-parts, .efx-parts + section { margin-top: 18px; }
@@ -60,6 +62,7 @@ body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-w
 .efx-verdict { margin-top: 14px; padding: 12px 14px; border-radius: 10px; font-size: 12.5px; overflow-wrap: anywhere; }
 .efx-verdict.exact, .efx-verdict.seeded { background: color-mix(in srgb, var(--ok) 11%, transparent); }
 .efx-verdict.close { background: color-mix(in srgb, var(--ok) 6%, transparent); }
+.efx-verdict.unused, .efx-verdict.sound { background: color-mix(in srgb, var(--muted) 9%, transparent); }
 .efx-verdict.not { background: color-mix(in srgb, var(--bad) 11%, transparent); }
 .efx-verdict h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 17px; }
 .efx-verdict.exact h2, .efx-verdict.seeded h2, .efx-verdict.close h2 { color: var(--ok); }
@@ -103,7 +106,7 @@ body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-w
 .efx-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 0 10px; }
 .efx-filters button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 4px; }
 .efx-more-filters.on { color: var(--lilac); }
-.efx-internal { grid-column: 1 / -1; }
+.efx-internal, .efx-filters .efx-grade { grid-column: 1 / -1; }
 .efx-filters select { min-width: 0; height: 30px; padding: 3px 6px; font-size: 12.5px; text-overflow: ellipsis; }
 .efx-way { display: flex; flex-wrap: wrap; align-items: center; flex-basis: 100%; }
 .efx-way > span { display: inline-flex; align-items: center; color: var(--muted); }
@@ -125,6 +128,7 @@ body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-w
 .efx-node.unseen .efx-still, .efx-node.unseen .efx-node-text { opacity: .4; }
 .efx-node-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; font-size: 12.5px; }
 .efx-node-text .efx-link { flex: none; min-width: 0; width: 100%; }
+.efx-node-more .tag { white-space: normal; }
 .efx-node-more { display: flex; flex-wrap: wrap; gap: 2px 6px; font-size: 11px; color: var(--muted); }
 .efx-node-acts { display: flex; align-items: center; gap: 2px; flex: none; }
 .efx-alive { min-width: 26px; text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; }

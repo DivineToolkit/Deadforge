@@ -13,8 +13,6 @@ export type Emitter = {
   heroes: string[];
   /** The effects that start it. */
   parents: string[];
-  /** Those that start `path` itself. */
-  starters: string[];
   look: Look;
   /** What a search looks in. */
   text: string;
@@ -35,7 +33,7 @@ export const ANY: Wanted = { search: "", hero: "", drawn: "", starts: "", glows:
 
 /** The mod's own first, then in the order of the files. */
 export function emitters(files: EffectFile[], known: Map<string, Known>): Emitter[] {
-  const heroOf = new Map(files.map((f) => [f.path, f.hero]));
+  const fileOf = new Map(files.map((f) => [f.path, f]));
   const same = new Map<string, EffectFile[]>();
   for (const f of files) {
     const k = known.get(f.path);
@@ -47,10 +45,12 @@ export function emitters(files: EffectFile[], known: Map<string, Known>): Emitte
   return [...same.values()].map((all) => {
     const [first] = all;
     const parents = [...new Set(all.flatMap((f) => known.get(f.path)!.parents))];
-    const heroes = [...new Set([...all.map((f) => f.hero), ...parents.map((p) => heroOf.get(p))].filter((h): h is string => !!h))];
+    const near = [...all, ...parents.map((p) => fileOf.get(p))];
+    const heroes = [...new Set(near.map((f) => f?.hero).filter((h): h is string => !!h))];
+    const also = new Set(near.map((f) => f?.also ?? ""));
     const look = known.get(first.path)!.look;
-    const text = [...all.map((f) => f.path), ...heroes, ...parents.map(effectName), ...look.uses.map(useName), ...look.kinds.map((k) => DRAWN_AS[k])].join(" ").toLowerCase();
-    return { path: first.path, files: all.map((f) => f.path), mod: first.mod, heroes, parents, starters: known.get(first.path)!.parents, look, text };
+    const text = [...all.map((f) => f.path), ...heroes, ...also, ...parents.map(effectName), ...look.uses.map(useName), ...look.kinds.map((k) => DRAWN_AS[k])].join(" ").toLowerCase();
+    return { path: first.path, files: all.map((f) => f.path), mod: first.mod, heroes, parents, look, text };
   });
 }
 

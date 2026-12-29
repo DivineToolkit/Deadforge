@@ -1,0 +1,274 @@
+//! The mods in the addons folder.
+
+use std::path::{Path, PathBuf};
+
+use dl_addons::{same_place, told_back, Addons, LibraryPak, Notes};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+
+use super::error::AppError;
+use super::install::{arrived, may_write, not_in_game};
+use super::jobs::{self, run_blocking, Passes, Progress};
+#[cfg(test)]
+use super::seams;
+use super::{addons_dir, backups, deadlock_running, extra, held, is_same_file, modzip, open_archive, read_opened_again, saves, AppState};
+
+#[derive(Serialize)]
+pub(crate) struct LibraryInfo {
+    pub(crate) dir: Option<String>,
+    pub(crate) paks: Vec<LibraryPak>,
+}
+
+/// The app's own notes on the packs it put in addons.
+struct OurNotes;
+
+impl Notes for OurNotes {
+    fn under(&self, pak: &Path) -> Vec<PathBuf> {
+        backups::near(&extra::save_dir_for(pak), pak)
+    }
+
+    #[cfg(test)]
+    fn step(&self) {
+        seams::step();
+    }
+}
+
+fn addons(dir: impl Into<PathBuf>) -> Addons<'static> {
+    Addons::new(dir, &OurNotes)
+}
+
+/// No test touches the folder of a real game.
+fn not_the_games(_dir: &str) {
+    #[cfg(test)]
+    seams::not_the_games(Path::new(_dir));
+}
+
+/// The mods in the game's addons folder, newest first. Works without an opened mod: the
+/// folder comes from the game VPK path the app remembers, or from where Steam installs it.
+#[tauri::command]
+pub(crate) async fn library_scan<R: Runtime>(app: AppHandle<R>, game_vpk: Option<String>) -> Result<LibraryInfo, AppError> {
+    run_blocking(move || Ok::<_, AppError>(scan(&app.state::<AppState>(), game_vpk))).await
+}
+
+fn scan(state: &State<AppState>, game_vpk: Option<String>) -> LibraryInfo {
+    let from_game = game_vpk.map(PathBuf::from).and_then(|p| p.parent().map(|d| d.join("addons"))).filter(|d| d.is_dir());
+    let from_open = || open_archive(state).ok().and_then(|l| addons_dir(&l));
+    let from_steam = || {
+        let here = std::env::current_dir().ok()?;
+        extra::game_for(&here).and_then(|p| p.parent().map(|d| d.join("addons"))).filter(|d| d.is_dir())
+    };
+    let Some(dir) = from_game.or_else(from_open).or_else(from_steam) else {
+        return LibraryInfo { dir: None, paks: vec![] };
+    };
+    let still = state.files.try_lock();
+    let paks = addons(&dir).scan(still.is_ok());
+    LibraryInfo { dir: Some(dir.display().to_string()), paks }
+}
+
+/// Zip an installed mod (and its `_000` parts), ready to share.
+#[tauri::command]
+pub(crate) async fn library_export<R: Runtime>(app: AppHandle<R>, dir: String, id: String, output: String) -> Result<u64, AppError> {
+    jobs::run(app, "export", move |_, job| zip_mod(job, &dir, &id, Path::new(&output))).await
+}
+
+fn zip_mod(job: &dyn Progress, dir: &str, id: &str, output: &Path) -> Result<u64, AppError> {
+    let files = addons(dir).files_of(id)?;
+    if files.iter().any(|f| is_same_file(f, output)) {
+        return Err(AppError::user("pick another file than the mod itself"));
+    }
+    may_write(output)?;
+    let count = files.len();
+    let bytes = files.iter().map(|f| std::fs::metadata(f).map_or(0, |m| m.len())).sum::<u64>();
+    let passes = Passes::new(job, 1, bytes);
+    passes.at(0, 0, bytes);
+    let files = files.into_iter().enumerate().map(|(i, p)| {
+        let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        // A stop here is seen at the first piece of the file.
+        let _ = job.step(i, count, &name);
+        std::fs::File::open(&p).map_err(|e| format!("{name}: {e}")).map(|f| (name, f))
+    });
+    let go_on = |read: u64| {
+        passes.at(0, read, bytes);
+        job.still()
+    };
+    let size = modzip::write_watched(output, files, go_on)?;
+    // The zip is there: too late to stop.
+    let _ = job.step(count, count, "");
+    Ok(size)
+}
+
+/// What a switch did: the mod's new library id, and which files went where.
+#[derive(Serialize)]
+pub(crate) struct Toggled {
+    pub(crate) id: String,
+    pub(crate) moved: String,
+}
+
+/// Turn a mod off (move it to addons/_disabled) or on (move it back, to its old number when
+/// that is free, else the first free one). The open mod stays open.
+#[tauri::command]
+pub(crate) async fn library_toggle<R: Runtime>(app: AppHandle<R>, dir: String, id: String, enable: bool) -> Result<Toggled, AppError> {
+    run_blocking(move || toggle(&app, dir, &id, enable)).await
+}
+
+fn toggle<R: Runtime>(app: &AppHandle<R>, dir: String, id: &str, enable: bool) -> Result<Toggled, AppError> {
+    let state = app.state::<AppState>();
+    not_the_games(&dir);
+    let addons = addons(dir);
+    let what = if enable { "on" } else { "off" };
+    let _one = held(&state.files);
+    let was = addons.before_switch(id, enable)?;
+    // Turned on, a mod only gets a name that is free.
+    if !enable {
+        not_in_game(&was, "turned off", "")?;
+    }
+    let name = was.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let open = open_archive(&state).ok().filter(|l| same_place(&backups::opened_path(&state, l), &was));
+    if open.is_some_and(|l| held(&state.replaced).is_some() && !backups::in_one_file(l.top())) {
+        return Err(AppError::refused(format!(
+            "{name} was not turned {what}: you have it open, it comes in several files, and your pack lies over it. Open it again, then turn it {what}."
+        )));
+    }
+    let moved = addons.switch(id, enable)?;
+    let now = &moved.now;
+    if enable {
+        arrived(now);
+    }
+    let save = saves::sum(&extra::save_dir_for(&was));
+    let open = follow(&state, &was, now).map_err(|e| {
+        let stay = moved.undo();
+        // Where its list is, there the mod is.
+        if stay.contains(now) {
+            // A save that is there already is weighed when the mod is opened: it can be read then.
+            if !extra::save_dir_for(now).exists() {
+                let _ = extra::save_goes_along(&was, now);
+            }
+            let there = backups::listing(&stay).unwrap_or_default();
+            return format!("{name} is turned {what}, but it could not be read there ({e}), and these files could not be moved back: {there}. Close the program that has them open.");
+        }
+        format!("{name} was not turned {what}: it could not be read after the move ({e}). {}.", told_back(&stay))
+    })?;
+    // Before the save is there, so no other window takes it in between.
+    if open {
+        extra::hold_moved(&state, now);
+    }
+    let along = extra::save_goes_along(&was, now);
+    if open {
+        extra::save_moved(&state, save, now);
+        let _ = app.emit("mod-moved", now.display().to_string());
+    }
+    along.map_err(|e| format!("{name} was moved to {}, but not {e}", now.file_name().unwrap_or_default().to_string_lossy()))?;
+    let later = if deadlock_running() { " Deadlock is running: it will see this after you restart it." } else { "" };
+    Ok(Toggled { moved: format!("Turned {what}. {}{later}", moved.moved()), id: moved.id })
+}
+
+/// Moves the files of a mod that lies in two places together, as `library_scan` told. Returns what was moved.
+#[tauri::command]
+pub(crate) async fn library_put_together<R: Runtime>(app: AppHandle<R>, dir: String, id: String) -> Result<String, AppError> {
+    run_blocking(move || {
+        not_the_games(&dir);
+        // Its files may lie on both sides, and parts have no record of when they came.
+        if deadlock_running() {
+            return Err(AppError::refused("Deadlock is running and may have files of this mod open, so they were not moved. Close Deadlock first."));
+        }
+        let addons = addons(dir);
+        let state = app.state::<AppState>();
+        let _one = held(&state.files);
+        Ok::<_, AppError>(addons.put_together(&addons.mod_at(&id)?)?)
+    })
+    .await
+}
+
+/// The file at `was` is at `now`: when it is the open mod, the edits go on there. False when it is not.
+pub(crate) fn follow(state: &AppState, was: &Path, now: &Path) -> Result<bool, String> {
+    let open = follow_open(state, was, now)?;
+    let mut packed = held(&state.packed);
+    let old = packed.keys().find(|p| same_place(p, was)).cloned();
+    if let Some(w) = old.and_then(|p| packed.remove(&p)) {
+        packed.insert(now.to_path_buf(), w);
+    }
+    Ok(open)
+}
+
+fn follow_open(state: &AppState, was: &Path, now: &Path) -> Result<bool, String> {
+    loop {
+        let Some(cur) = held(&state.vpk).clone() else { return Ok(false) };
+        if !same_place(&backups::opened_path(state, &cur), was) {
+            return Ok(false);
+        }
+        if let Some(r) = held(&state.replaced).as_mut() {
+            // What is shown is its backup, which stays where it is.
+            r.opened = now.to_path_buf();
+            return Ok(true);
+        }
+        if read_opened_again(state, &cur, now)? {
+            return Ok(true);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command_golden::harness::Harness;
+    use crate::creator_tests::{error, Files};
+    use crate::packing::tests::{ended, job_of, names, StopAt};
+    use serde_json::json;
+    use std::ops::ControlFlow;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Stops the work after it was asked this often.
+    struct StopAfter(AtomicUsize);
+
+    impl Progress for StopAfter {
+        fn step(&self, _: usize, _: usize, _: &str) -> ControlFlow<()> {
+            ControlFlow::Continue(())
+        }
+
+        fn stopped(&self) -> bool {
+            self.0.fetch_sub(1, Ordering::Relaxed) == 0
+        }
+    }
+
+    #[test]
+    fn a_mod_is_zipped_as_a_job() {
+        let f = Files::new();
+        let (on, out) = (f.addons(), f.0.join("out"));
+        std::fs::create_dir_all(&out).unwrap();
+        s2_vpk::write_vpk(on.join("pak07_dir.vpk"), &[("a.txt".into(), vec![1; 10])]).unwrap();
+        std::fs::write(on.join("pak07_000.vpk"), vec![2; 3 << 20]).unwrap();
+        let zip = out.join("mod.zip");
+        std::fs::write(&zip, "old").unwrap();
+        let h = Harness::new();
+        let args = json!({ "dir": on, "id": "pak07_dir.vpk", "output": zip });
+
+        let (r, events) = job_of(&h, "library_export", args.clone(), true);
+        assert_eq!((error(r).as_str(), ended(&events)), ("Cancelled.", (0, 2, "cancelled")));
+        // In each piece of both files: 3 MB and the list, and the look for more after each.
+        for n in 0..6 {
+            let e = zip_mod(&StopAfter(n.into()), on.to_str().unwrap(), "pak07_dir.vpk", &zip).unwrap_err();
+            assert_eq!(e, AppError::cancelled(), "after {n}");
+        }
+        assert_eq!((std::fs::read(&zip).unwrap(), names(&out)), (b"old".to_vec(), vec!["mod.zip".to_string()]));
+
+        let (r, events) = job_of(&h, "library_export", args, false);
+        assert_eq!((events[0]["kind"].as_str(), events[0]["item"].as_str()), (Some("export"), Some("pak07_000.vpk")));
+        assert_eq!((r.ok().as_u64().unwrap(), ended(&events)), (std::fs::metadata(&zip).unwrap().len(), (2, 2, "done")));
+        let bytes = events.last().unwrap()["bytes"].clone();
+        assert!(bytes[0].as_u64() > Some(0) && bytes[0] == bytes[1], "{bytes}");
+        // Once it is there, a stop comes too late.
+        assert!(zip_mod(&StopAt(2), on.to_str().unwrap(), "pak07_dir.vpk", &zip).is_ok());
+        assert_eq!(names(&out), ["mod.zip"]);
+    }
+
+    #[test]
+    fn a_zip_is_only_made_of_a_pak_the_game_mounts() {
+        let f = Files::new();
+        for n in ["mod_dir.vpk", "pak00_dir.vpk"] {
+            std::fs::write(f.addons().join(n), b"x").unwrap();
+            let r = Harness::new().call("library_export", json!({ "dir": f.addons(), "id": n, "output": f.0.join("out.zip") }));
+            assert_eq!(error(r), format!("{n}: not a pakNN_dir.vpk the game mounts"));
+        }
+        assert!(!f.0.join("out.zip").exists());
+    }
+}

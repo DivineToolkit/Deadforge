@@ -4,10 +4,11 @@
 //! Tuning only changes numbers that already exist (stiffness, gravity, collision size, weight,
 //! friction, collider size). New chains are built by `phys_add`, and tuned on top like the rest.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use s2_kv3::{Number, Path};
 use s2_model::{FeModel, Limits};
+use s2_vpk::Layers;
 use serde::{Deserialize, Serialize};
 
 use crate::phys_add::{self, AddChain, Output};
@@ -58,6 +59,15 @@ impl PhysSettings {
     /// Changes the physics model itself, not only its numbers.
     pub fn builds(&self) -> bool {
         !self.added.is_empty() || !self.added_body.is_empty() || self.loose > 0.0
+    }
+
+    /// The game models [`build`] takes parts from; none when nothing is built.
+    pub fn donors(&self, layers: &Layers) -> Vec<Vec<u8>> {
+        if self.builds() {
+            donor_models(layers.base().unwrap_or(layers.top()))
+        } else {
+            Vec::new()
+        }
     }
 }
 
@@ -350,6 +360,72 @@ pub fn bones_to_add_to(bytes: &[u8]) -> bool {
     s2_model::Model::parse_with(bytes, Limits::default().with_lenient(true)).and_then(|m| m.skeleton()).is_ok_and(|s| s.len() > 1)
 }
 
+/// A model to tune or add physics to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PhysModel {
+    pub path: String,
+    /// Simulated points (0 = no physics).
+    pub dynamic: usize,
+    /// "mod" (in the opened VPK or replaced) or "game".
+    pub origin: &'static str,
+    /// The game's hero data names it as no hero's model: older, or a form of a hero.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub not_main: bool,
+    /// Why the model is not read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// The model file of each hero, as the hero data names it. Empty when the data does not read.
+fn hero_models(layers: &Layers) -> BTreeSet<String> {
+    let data = layers.read(&dl_data::newest().paths.scripts.heroes).ok();
+    let data = data.and_then(|b| Some(s2_resource::kv3::data_document(&b, Default::default()).ok()?.to_value()));
+    let heroes = data.as_ref().and_then(|d| d.as_object()).unwrap_or_default().iter().filter(|(k, _)| k.starts_with("hero_"));
+    let named = heroes.filter_map(|(_, h)| h.get("m_strModelName")?.as_str()).filter(|m| !m.is_empty());
+    named.map(|m| format!("{}_c", m.to_ascii_lowercase().replace('\\', "/"))).collect()
+}
+
+/// `models/heroes_wip/geist/geist.vmdl_c`: a model that has the name of its hero folder.
+fn named_as_its_folder(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    parts.len() == 4 && path.starts_with("models/heroes") && parts[3].strip_suffix(".vmdl_c") == Some(parts[2])
+}
+
+/// The opened mod's own models and those of `edited`, plus with `game` the heroes' models from the game:
+/// path, origin, and whether it is no hero's main model.
+fn model_paths<'a>(layers: &Layers, edited: impl Iterator<Item = &'a String>, game: bool) -> Vec<(String, &'static str, bool)> {
+    let own = layers.top().entries().iter().map(|e| e.path().to_owned()).filter(|p| p.ends_with(".vmdl_c"));
+    let mut seen = BTreeSet::new();
+    let mut paths: Vec<_> = own.chain(edited.cloned()).filter(|p| seen.insert(p.clone())).map(|p| (p, "mod", false)).collect();
+    if let Some(base) = layers.base().filter(|_| game) {
+        let used = hero_models(layers);
+        for p in base.entries().iter().map(|e| e.path()).filter(|p| !seen.contains(*p)) {
+            if used.contains(p) {
+                paths.push((p.to_owned(), "game", false));
+            } else if named_as_its_folder(p) {
+                paths.push((p.to_owned(), "game", !used.is_empty()));
+            }
+        }
+    }
+    paths
+}
+
+/// Models to tune or add physics to, each as `read` gives it: the mod's, those of `edited`, and with `game` the
+/// heroes' models. One without physics is listed when it can be added to its bones.
+pub fn list_models<'a>(layers: &Layers, edited: impl Iterator<Item = &'a String>, game: bool, read: impl Fn(&str) -> Option<Vec<u8>>) -> Vec<PhysModel> {
+    let mut out = Vec::new();
+    for (path, origin, not_main) in model_paths(layers, edited, game) {
+        let Some(b) = read(&path) else { continue };
+        match phys_add::one_physics(&b).and_then(|()| phys_dynamic(&b)) {
+            Ok(dynamic) if dynamic > 0 || bones_to_add_to(&b) => out.push(PhysModel { path, dynamic, origin, not_main, error: None }),
+            Ok(_) => {}
+            Err(e) => out.push(PhysModel { path, dynamic: 0, origin, not_main, error: Some(e.into()) }),
+        }
+    }
+    out.sort_by(|a, b| (a.origin, a.not_main, &a.path).cmp(&(b.origin, b.not_main, &b.path)));
+    out
+}
+
 /// `m_pFeModel.<list>`, the start of every path tuning writes to.
 fn fe_list(list: &str) -> Path {
     Path::root().key("m_pFeModel").key(list)
@@ -537,6 +613,67 @@ mod tests {
         assert_eq!((d.get(&gravity).and_then(|n| n.as_f64()), d.header.compression), (Some(360.0), lz4));
     }
     #[test]
+    fn the_list_holds_the_mods_models_and_the_heroes_main_ones() {
+        use crate::phys_add::testdata::{cut_model, small_model};
+        let dir = std::env::temp_dir().join(format!("dl-model-list-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (own, pak) = (dir.join("own_dir.vpk"), dir.join("pak_dir.vpk"));
+        let file = |p: &str, b: Vec<u8>| (p.to_string(), b);
+        s2_vpk::write_vpk(&own, &[file("m/z.vmdl_c", small_model(1)), file("m/cut.vmdl_c", cut_model()), file("m/a.txt", vec![1])]).unwrap();
+        let heroes =
+            ["models/heroes_wip/hat/hat.vmdl_c", "models/heroes_wip/hat/hat_gun.vmdl_c", "models/heroes_wip/cap/cap.vmdl_c", "models/props/hat/hat.vmdl_c"];
+        s2_vpk::write_vpk(&pak, &heroes.map(|p| file(p, small_model(1)))).unwrap();
+        let open = |p| s2_vpk::VpkArchive::open(p).unwrap();
+        let layers = Layers::new(open(&own), Some(open(&pak)));
+        let edited = ["m/z.vmdl_c".to_string(), heroes[2].to_string(), "m/gone.vmdl_c".to_string()];
+        let list = |game| list_models(&layers, edited.iter(), game, |p| layers.read(p).ok());
+        let short = |l: &[PhysModel]| l.iter().map(|m| (m.path.clone(), m.origin, m.dynamic > 0, m.error.is_some())).collect::<Vec<_>>();
+        let of_mod = [("m/cut.vmdl_c".into(), "mod", false, true), ("m/z.vmdl_c".into(), "mod", true, false), (heroes[2].into(), "mod", true, false)];
+        assert_eq!(short(&list(false)), of_mod);
+        let all = short(&list(true));
+        drop(layers);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((&all[1..], &all[0]), (&of_mod[..], &(heroes[0].into(), "game", true, false)));
+    }
+    #[test]
+    fn a_heros_model_is_the_one_the_hero_data_names() {
+        use s2_kv3::{Compression, Document, Guid, Header, Node, Value, Version};
+        let object = |m: &[(&str, Value)]| Value::Object(m.iter().map(|(k, v)| (k.to_string(), v.clone())).collect());
+        let hero = |m: &str| object(&[("m_strModelName", Value::String(m.into()))]);
+        let data = object(&[
+            ("generic", Value::Int(1)),
+            ("hero_hat", hero("models/heroes_staging/Hat_v4/hat.vmdl")),
+            ("hero_cap", hero("models/heroes_wip/cap/cap.vmdl")),
+            ("hero_none", hero("")),
+        ]);
+        let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::None, dict_id: 0 };
+        let mut script = s2_resource::ResourceBuf::new(0);
+        script.push(FourCC::DATA, Document::new(header, Node::from_value(&data, Version::V5).unwrap()).encode().unwrap()).unwrap();
+        let model = || crate::phys_add::testdata::small_model(1);
+        let dir = std::env::temp_dir().join(format!("dl-model-named-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (own, pak) = (dir.join("own_dir.vpk"), dir.join("pak_dir.vpk"));
+        s2_vpk::write_vpk(&own, &[("m/a.txt".to_string(), vec![1])]).unwrap();
+        let (now, old, cap) = ("models/heroes_staging/hat_v4/hat.vmdl_c", "models/heroes_staging/hat/hat.vmdl_c", "models/heroes_wip/cap/cap.vmdl_c");
+        let other = "models/heroes_staging/hat_v3/hat.vmdl_c";
+        let mut files: Vec<_> = [now, old, cap, other].map(|p| (p.to_string(), model())).into();
+        files.push((dl_data::newest().paths.scripts.heroes.clone(), script.encode()));
+        s2_vpk::write_vpk(&pak, &files).unwrap();
+        let open = |p| s2_vpk::VpkArchive::open(p).unwrap();
+        let layers = Layers::new(open(&own), Some(open(&pak)));
+        let list = list_models(&layers, std::iter::empty(), true, |p| layers.read(p).ok());
+        drop(layers);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(list.iter().map(|m| (m.path.as_str(), m.not_main)).collect::<Vec<_>>(), [(now, false), (cap, false), (old, true)]);
+    }
+    #[test]
+    fn only_added_physics_takes_parts_from_the_game() {
+        assert!(!PhysSettings::default().builds());
+        assert!(PhysSettings { loose: 0.5, ..Default::default() }.builds());
+        let small = crate::phys_add::testdata::small_model(1);
+        assert_eq!(build(small.clone(), &PhysSettings::default(), &[], Output::Preview).unwrap(), small);
+    }
+    #[test]
     fn a_file_that_is_no_model_is_refused_with_why() {
         let e = tune(vec![0u8; 64], &PhysSettings::default(), &[]).map(|_| ()).unwrap_err();
         assert!(e.to_string().contains("does not read"), "{e}");
@@ -611,6 +748,30 @@ mod tests {
     }
 
     const GAME: &str = "C:/Program Files (x86)/Steam/steamapps/common/Deadlock/game/citadel/pak01_dir.vpk";
+
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn every_heros_named_model_is_in_the_list() {
+        let dir = std::env::temp_dir().join(format!("dl-model-heroes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let own = dir.join("own_dir.vpk");
+        s2_vpk::write_vpk(&own, &[("m/a.txt".to_string(), vec![1])]).unwrap();
+        let open = |p: &std::path::Path| s2_vpk::VpkArchive::open(p).unwrap();
+        let layers = Layers::new(open(&own), Some(open(GAME.as_ref())));
+        let named = hero_models(&layers);
+        let list = list_models(&layers, std::iter::empty(), true, |p| layers.read(p).ok());
+        let there: Vec<_> = named.iter().filter(|p| layers.contains(p)).collect();
+        for m in &list {
+            eprintln!("{} {} {:?}", if m.not_main { "other" } else { "main " }, m.path, m.error);
+        }
+        eprintln!("named {}, not in the game: {:?}", named.len(), named.iter().filter(|p| !layers.contains(p)).collect::<Vec<_>>());
+        drop(layers);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(there.len() > 30, "{}", there.len());
+        for p in there {
+            assert!(list.iter().any(|m| m.path == *p && !m.not_main), "{p}");
+        }
+    }
 
     /// Every game model's physics as the page shows it, every number tuning writes, and what the page shows of physics the app
     /// built. The checksums are of the game build of 2026-12.

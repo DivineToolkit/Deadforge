@@ -35,7 +35,7 @@ export function useSideTools(opened: Opened | null, epoch: number, openVpk: (pat
     setPacking(true);
     return toVpk(onlyEdits ? `${base}_changes` : omitBundledMedia ? `${base}_swap` : base,
       // As on the pages: the save check and the question about effects that never play.
-      (output) => editCall("pack_vpk", { output, onlyEdits, omitBundledMedia })).finally(() => setPacking(false));
+      (output) => editCall("pack_vpk", { output, onlyEdits, omitBundledMedia }), "pack").finally(() => setPacking(false));
   };
   const packSwap = async () => {
     const ok = await confirm(
@@ -77,7 +77,7 @@ export default function SideTools({ opened, epoch, openVpk }: { opened: Opened |
         </button>
       </div>
       <button disabled={!opened || packing} onClick={(e) => openMenu(e, outs())} title={opened ? "Save the mod, or only your changes, as a VPK" : "Open a VPK first"}>
-        <PackagePlus size={14} /> <span>{packing ? "Writing…" : "Extract to VPK…"}</span>
+        <PackagePlus size={14} /> <span>Extract to VPK…</span>
       </button>
       <div className="side-undo">
         <button disabled={!canUndo} onClick={() => ask("undo")} title="Undo (Ctrl+Z)">

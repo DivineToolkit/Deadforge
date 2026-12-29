@@ -19,7 +19,7 @@ export type Slot = {
   missing: boolean;
 };
 /** Shapes of `crates/dl-effect-edit/src/stand_in.rs`. */
-export type StandIn = { points: { point: number; is_value: boolean; given: "fits" | "other" | "nothing" }[]; lasts: "alike" | "longer" | "shorter"; /** The end it can be given where it lasts longer. */ end: End | null };
+export type StandIn = { points: { point: number; is_value: boolean; given: "fits" | "other" | "nothing" }[]; lasts: "alike" | "longer" | "shorter" | "unknown"; /** The end it can be given where it lasts longer. */ end: End | null; /** Why no end could even be tried. */ end_fault?: { said: string } };
 
 /** Effects a creator began from nothing. */
 export const isMade = (path: string) => /^particles\/deadforge\/[^/]+\/made\//.test(path);
@@ -60,7 +60,7 @@ export const isEnded = (use: Use | null) => use?.ends === "full" || use?.ends ==
 /** What the effect gets there. `use`: how the ability plays the old one, null when nobody knows; `end`: the end it is given. */
 export function standInText(c: StandIn, use: Use | null, end: End | null = null): { text: string; ok: boolean }[] {
   const out = c.points.map((p) => {
-    const what = p.is_value ? "a number or colour" : "a place";
+    const what = p.is_value ? "a number or color" : "a place";
     const set = use?.sets.find((s) => s.point === p.point);
     if (p.given === "fits") return { ok: true, text: `Control point ${p.point}: ${set ? `the game sets it to ${set.what}` : "the old effect gets it too"}.` };
     if (p.given === "other") return { ok: false, text: `Control point ${p.point}: yours reads ${what} there, and the old effect ${p.is_value ? "a place" : "numbers"}. That part may look wrong.` };
@@ -70,11 +70,20 @@ export function standInText(c: StandIn, use: Use | null, end: End | null = null)
   if (c.lasts === "longer") {
     if (end) out.push({ ok: true, text: "The old effect ends by itself, and all of yours then ends too, also what would have gone on a little longer." });
     else if (isEnded(use)) out.push({ ok: true, text: "Yours has no end of its own. By the game's code, the ability tells the effect here to end." });
-    else out.push({ ok: false, text: `The old effect ends by itself and yours goes on. In the game it may never go away.${c.end ? "" : " Nothing safe ends it, so better use another one."}` });
+    else out.push({ ok: false, text: `The old effect ends by itself and yours goes on. In the game it may never go away.${c.end ? "" : c.end_fault ? ` ${c.end_fault.said}` : " Nothing safe ends it, so better use another one."}` });
+  }
+  if (c.lasts === "unknown") {
+    if (isEnded(use)) out.push({ ok: true, text: "Yours has no end of its own. By the game's code, the ability tells the effect here to end." });
+    else out.push({ ok: false, text: "Yours never ends by itself. The old effect shows nothing here, so whether the ability ends it cannot be told." });
   }
   if (c.lasts === "shorter") out.push({ ok: false, text: "The old effect goes on until the ability is over. Yours ends by itself, maybe before that." });
   return out;
 }
+
+export type Start = { from: string; hero: string; ability: string };
+/** Where the choice begins: with the hero of the effect, or where it was left, for the same effect or one of no hero. */
+export const startAt = (from: string, own: string | undefined, offered: string[], last: Start): Start =>
+  own && offered.includes(own) && own !== last.hero && from !== last.from ? { from, hero: own, ability: "" } : { ...last, from };
 
 /** Effects of a hero that nothing we read plays. */
 export function unnamedOf(files: EffectFile[], hero: string, named: Set<string>, known: Map<string, Known>): EffectFile[] {

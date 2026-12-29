@@ -107,14 +107,16 @@ const WAVES: [[Number; 5]; 2] = [
 ];
 const SHAKES_ALIKE: &str = "its surface does not shake more or less over time";
 
+/// By [`Surface::textures`], what the switch of each for the second set of texture coordinates is called.
+const SECOND_UV: [Option<&str>; 8] =
+    [Some("Translucency"), Some("AltTranslucency"), None, Some("SelfIllum"), Some("NprOutlineMask"), Some("Detail"), None, Some("JitterMask")];
+
 /// What the page does not do for a feature that is on.
-const LEFT_OUT: [(&str, &str); 6] = [
+const LEFT_OUT: [(&str, &str); 4] = [
     ("F_GLASS", "it does not bend what is behind it"),
     ("F_CLOAK", "the game can cloak it, and then it bends what is behind it"),
     ("F_SHEEN", "its sheen is not drawn"),
-    ("F_FRESNEL_GLOW", "the glow at its edges is not drawn"),
-    ("F_SECONDARY_UV", "it lies as its first set of texture coordinates says"),
-    ("F_USE_STATUS_EFFECTS_PROXY", "the game can give it another colour while something works on the hero"),
+    ("F_USE_STATUS_EFFECTS_PROXY", "the game can give it another color while something works on the hero"),
 ];
 
 /// A parameter as the engine holds it.
@@ -225,9 +227,11 @@ impl Paint {
             (shakes.is_some(), "g_tJitterMask"),
         ]
         .map(|(used, name)| slot(used, name));
+        let by_second = |i: usize| on("F_SECONDARY_UV") && !cable && (i > 0 || two) && SECOND_UV[i].is_some_and(|n| on(&format!("g_bUseSecondaryUvFor{n}1")));
         let surface = Surface {
             name: name.to_owned(),
             textures,
+            second_uv: std::array::from_fn(|i| textures[i].is_some() && by_second(i)),
             mean: [0.0; 3],
             alpha,
             additive: on("F_ADDITIVE_BLEND"),
@@ -454,6 +458,24 @@ mod tests {
         let j = [1, 2].map(|mode| read(&[("F_JITTER_VERTICES", mode)]).jitter.unwrap());
         assert_eq!((j[0].in_world, j[1].in_world), (true, false));
         assert_eq!((j[0].waves[0].often, j[0].waves[0].speed, j[0].waves[1].far), ([0.02, 0.04, 0.08], 10.0, [[0.0; 3]; 3]));
+    }
+
+    #[test]
+    fn textures_say_which_lie_by_the_second_set() {
+        let names = ["Translucency", "AltTranslucency", "SelfIllum", "NprOutlineMask", "Detail", "JitterMask", "AmbientOcclusion"];
+        let switches: Vec<String> = names.iter().map(|n| format!("g_bUseSecondaryUvFor{n}1")).collect();
+        let slots = ["g_tColor", "g_tAltTranslucency", "g_tTintMask", "g_tSelfIllumMask", "g_tNprOutlineMask", "g_tDetail", "g_tMasks1", "g_tJitterMask"];
+        let read = |shader: &str, on: &[&str]| {
+            let ints: Vec<(&str, i64)> = on.iter().copied().chain(switches.iter().map(String::as_str)).map(|n| (n, 1)).collect();
+            let surface = Paint::read("m", &crate::testutil::material(shader, &ints, &slots.map(|s| (s, "t.vtex"))), |_| Some(0)).unwrap().1;
+            assert!(!surface.left_out.iter().any(|l| l.contains("texture coordinates")));
+            surface.second_uv.map(u8::from)
+        };
+        let all = ["F_ADVANCED_TRANSLUCENCY", "F_ALPHA_TEST", "F_SELF_ILLUM", "F_USE_NPR_LIGHTING", "F_DETAIL", "F_JITTER_VERTICES"];
+        let with = [&["F_SECONDARY_UV"], &all[..]].concat();
+        assert_eq!(read("pbr.vfx", &with), [1, 1, 0, 1, 1, 1, 0, 1]);
+        assert_eq!([read("pbr.vfx", &all), read("cables.vfx", &with)], [[0; 8]; 2], "the switches count with the feature only");
+        assert_eq!(read("pbr.vfx", &["F_SECONDARY_UV", "F_ALPHA_TEST"]), [0; 8], "and each where its texture is used");
     }
 
     #[test]

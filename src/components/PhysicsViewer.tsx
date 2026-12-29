@@ -4,7 +4,7 @@
 //
 // This replays a single clip. Runtime graph blending and world interactions can still differ.
 import { characterShader } from "./characterShader";
-import { gameLight } from "./gameLight";
+import { gameLight, GRID } from "./gameLight";
 import { reflectPlace } from "./place";
 import { useDeadlockShader } from "./ShaderToggle";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
@@ -138,7 +138,7 @@ type SimNode = Particle & Joint & {
 };
 
 function createSim(hostEl: HTMLElement, props: () => Props) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, stencil: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.setClearColor(0x000000, 0);
@@ -158,8 +158,7 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
   gameLight(renderer, scene, 0.95);
   const leavePlace = reflectPlace(renderer, scene, () => {});
   const grid = new THREE.GridHelper(6, 30, 0x4a2f6e, 0x221c2e);
-  (grid.material as THREE.Material).transparent = true;
-  (grid.material as THREE.Material).opacity = 0.6;
+  Object.assign(grid.material, GRID, { opacity: 0.6 });
   scene.add(grid);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.screenSpacePanning = true;

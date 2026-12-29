@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use s2_particle::snapshot::Snapshot;
 use s2_particle::typed::{FloatSource, Value};
-use s2_particle::{Entry, List, ParticleFile};
+use s2_particle::{Entry, Format, List, ParticleFile};
 use s2_particle_sim::draw::{CableSettings, Feathering, LightKind, ModelSettings};
 use s2_particle_sim::model::ModelSequence;
+use s2_particle_sim::SimError;
 
 use crate::body::Body;
 use crate::clips::Clips;
@@ -15,18 +16,21 @@ use crate::decal::{self, Marks};
 use crate::driving::Use;
 use crate::figure::{Dressed, Figure, Figures, Paints, Troupe};
 use crate::info::{
-    Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Origin, Outline, Part, PartList, PartState, PointUse, Probe, Refract, Relief,
-    Renderer, SoftEdges, Surface, Table, TableState, Texture, TextureUse,
+    Blend, Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Motion, Origin, Outline, Part, PartList, PartState, PointUse, Probe, Refract,
+    Relief, Renderer, SoftEdges, Surface, Table, TableState, Texture, TextureUse,
 };
 use crate::order::{Features, Flags, MEASURED_IN, SHADERS_BEFORE};
 use crate::paint::{is_translucent, named, Paint};
 use crate::session::{Session, Stand, System};
-use crate::sim::{factors, knows_falloff, seeds, unwatched, Cable, Drawer, Program, Props, Row, Size, Sizes, Source, Start, Tables, Whole};
+use crate::sim::{factors, fades_by_sight, knows_falloff, seeds, Cable, Drawer, Program, Props, Row, Size, Sizes, Source, Start, Tables, Whole, CONFIGURATION};
 use crate::{compiled, figure, motion, points, scene, settings, texture, Files};
 
 /// What the engine draws for an entry that names no texture.
 const PLAIN_SPRITE: &str = "materials/particle/base_sprite.vtex";
 const OUTLINE: &str = "its outline is read from the game's code and was not compared with the game";
+const FIRST_SKIN: &str = "it always wears its first skin";
+const KEPT_SKIN: &str = "what keeps its own material always wears its first skin; that the game changes that is likely, not proven";
+const SOLID_OUTLINE: &str = "its solid outline is read from the game's code and was not compared with the game, where it can be darker";
 const OUTLINE_IN_TURN: &str = "its outline is left out while it is put in order with sprites, and whether the game keeps it is not proven";
 const DETAILS: &str = "its texture of details is read from the game's shader and was not compared with the game";
 const SHAKES: &str = "how its surface shakes is read from the game's shader and was not compared with the game";
@@ -65,6 +69,10 @@ fn on_hero(stand: &Stand, begins: &[Start], points: &[PointUse], left: &[i64], a
     let moves = |p: i64| stand.points.iter().any(|s| *s as i64 == p) || begins.iter().any(|s| s.follows && s.point as i64 == p);
     match &stand.hero {
         Some(_) if on && left.iter().any(|p| moves(*p)) => asks.push(LEFT_BEHIND.into()),
+        Some(h) if on && h.shown().is_some() => asks.push(format!(
+            "It plays on a hero. Here the hero is in the pose the author of the effect looked at it in ({}); in the game the hero also runs, turns and casts.",
+            h.shown().unwrap_or_default()
+        )),
         Some(h) if on && h.idles() => asks.push("It plays on a hero. Here the hero stands idle; in the game the hero also runs, turns and casts.".into()),
         Some(_) if on => asks.push("It plays on a hero, who moves in the game. Here the hero stands still, as the model was built.".into()),
         None if looks => asks.push("It plays on a hero, and none is chosen.".into()),
@@ -95,23 +103,43 @@ fn read(path: &str, files: &dyn Files) -> Result<ParticleFile, String> {
     ParticleFile::read(&files.read(path)?).map_err(|e| format!("{path} cannot be read: {e}"))
 }
 
+/// Why the effect does not run.
+pub(crate) fn unrun(path: &str, e: SimError) -> String {
+    match e {
+        SimError::File(s2_particle::Error::Unconvertible(Format::Unknown(_))) => {
+            format!("{path} was made by a newer version of the game than this version of the app knows. Look for an update of the app.")
+        }
+        e => format!("{path} cannot be run: {e}"),
+    }
+}
+
 fn snapshot(path: &str, files: &dyn Files) -> Option<Snapshot> {
     Snapshot::read(&files.read(path).ok()?).ok()
+}
+
+/// What a skin that changes leaves out for a piece: when its renderer names a material, and when that one replaces the piece's own.
+fn skin_left(changes: bool, named: bool, replaced: bool) -> Option<&'static str> {
+    (changes && !replaced).then_some(if named { KEPT_SKIN } else { FIRST_SKIN })
 }
 
 /// What of these surfaces was never seen beside the game.
 fn uncompared<'a, S: Iterator<Item = &'a Surface>>(surfaces: impl Fn() -> S, in_turn: bool) -> impl Iterator<Item = &'static str> {
     let there = [
-        (surfaces().any(|s| s.outline.is_some()), if in_turn { OUTLINE_IN_TURN } else { OUTLINE }),
+        (surfaces().any(|s| s.outline.as_ref().is_some_and(|o| in_turn || !o.solid)), if in_turn { OUTLINE_IN_TURN } else { OUTLINE }),
+        (!in_turn && surfaces().any(|s| s.outline.as_ref().is_some_and(|o| o.solid)), SOLID_OUTLINE),
         (surfaces().any(|s| s.details.is_some()), DETAILS),
         (surfaces().any(|s| s.jitter.is_some()), SHAKES),
     ];
     there.into_iter().filter(|(there, _)| *there).map(|(_, why)| why)
 }
 
+/// Of a texture that is left out.
+pub(crate) const MOVES_NOT: &str = "a texture that moves its pictures or holds light worked out before is not used";
+
 /// `number` is the system's place among those that play together, `first` what its renderers' numbers begin with.
 fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: usize, first: usize) -> Opened {
-    let mut lists = program.lists(file);
+    let clothless: Vec<usize> = program.models().into_iter().filter(|(_, s)| s.cloth && !stock.may_have_cloth(s)).map(|(i, _)| i).collect();
+    let mut lists = program.lists(file, &clothless);
     let now = up_to_date(file);
     let mut renderers = Vec::new();
     let mut props = Props::default();
@@ -124,14 +152,23 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
         }
         props.clocks.extend(d.clock().map(|c| (d.index, c)));
         props.fading.extend(d.strip.filter(|s| s.limited).map(|_| d.index));
-        let relief =
-            d.settings.normal_map.as_ref().and_then(|m| Some(Relief { texture: stock.textures.usable(&m.texture, &mut faults)?, strength: m.strength }));
+        let relief = d.settings.normal_map.as_ref().and_then(|m| {
+            let texture = match &m.gradient {
+                Some(row) => stock.textures.gradient(row),
+                None => stock.textures.usable(&m.texture, &mut faults)?,
+            };
+            Some(Relief { texture, strength: m.strength })
+        });
+        // It moves the first two that have a sheet; here only plain ones.
+        let sheeted = |t: &TextureUse| t.texture.and_then(|i| stock.textures.list.get(i)).is_some_and(|t| t.sequences > 0);
+        let is_plain = !r.textures.iter().take(2).any(|t| t.kind != 0 && sheeted(t));
+        let motion = d.settings.motion.as_ref().filter(|_| rows > 0 && is_plain).and_then(|m| stock.textures.motion(&m.texture, &r, &mut faults));
         let features = Features::of(&now, d.index, d.strip.is_some(), d.blend());
         let flags = Flags::of(&now, d.index, d.settings.crops, d.settings.feathering != Feathering::Off);
         let refraction = d.settings.refraction;
         let refract = refraction.map(|r| Refract { solid: r.solid });
         let as_stored = matches!(stored(&now, d.index, "m_bRefract"), Some(Value::Bool(true)));
-        let lit = refract.is_none() && (r.blend != "mod2x" || relief.is_some()) && is_lit(&now, d.index);
+        let lit = refract.is_none() && (r.blend != Blend::Mod2x || relief.is_some()) && is_lit(&now, d.index);
         let whole = relief.and_then(|m| stock.textures.list.get(m.texture)).is_some_and(|t| t.sequences == 0);
         // The renderers are the last list.
         if let Some(p) = lists.last_mut().and_then(|l| l.parts.iter_mut().find(|p| p.index == d.index)) {
@@ -140,14 +177,26 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             if relief.is_some() && lit {
                 lower(p, PartState::About, "how the light falls on its relief is only about right".into());
             }
+            if d.settings.motion.is_some() && rows > 0 && !is_plain {
+                lower(p, PartState::About, MOVES_NOT.into());
+            }
+            if d.settings.motion.is_some() {
+                lower(p, PartState::Unsure, "how its texture of motion moves its pictures between two frames was not compared with the game".into());
+            }
+            if d.settings.reverse_depth_test {
+                lower(p, PartState::Unsure, "it shows only where something solid stands before it".into());
+            }
+            if d.strip.is_none() && fades_by_sight(&now, d.index) {
+                lower(p, PartState::About, "it goes by how much of a control point is seen, and here nothing hides that point".into());
+            }
             if refraction.is_some() {
-                judge_refract(p, r.blend == "add");
+                judge_refract(p, r.blend == Blend::Add);
             }
             if times_all(&r, refract.is_some()) {
                 lower(p, PartState::Unsure, UNDER_ALL.into());
                 lower(p, PartState::Unsure, UNDER_BENT.into());
             }
-            if r.blend == "lighten" {
+            if r.blend == Blend::Lighten {
                 lower(p, PartState::Unsure, HIDES_AS_USUAL.into());
             }
             if whole && lit {
@@ -155,13 +204,13 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             }
         }
         let glow = d.settings.only_in_glow;
-        let pull = if d.strip.is_none() { unwatched(&now, d.index).unwrap_or(0.0) } else { 0.0 };
+        let pull = d.settings.camera_bias;
         if pull != 0.0 {
             props.pulls.insert(d.index, pull);
         }
-        renderers.push(Renderer { index: first + r.index, system: number, features, flags, lit, glow, relief, refract, as_stored, pull, ..r });
+        renderers.push(Renderer { index: first + r.index, system: number, features, flags, lit, glow, relief, motion, refract, as_stored, pull, ..r });
     }
-    let waits = renderers.len() == 1 || renderers.iter().all(|r| r.blend == "add");
+    let waits = renderers.len() == 1 || renderers.iter().all(|r| r.blend == Blend::Add);
     renderers.iter_mut().for_each(|r| r.late = waits && !r.strip.is_some_and(|s| s.along));
     let mut solid = |index: usize, own: Renderer, surfaces: Vec<usize>, faults: Vec<(PartState, String)>, stock: &Stock<'_>| {
         let surfaces = || surfaces.iter().filter_map(|s| stock.surfaces.get(*s));
@@ -311,7 +360,7 @@ pub(crate) const PLAIN: Renderer = Renderer {
     features: None,
     flags: Flags { crops: false, feathers: false, lit: false },
     in_turn: false,
-    blend: "alpha",
+    blend: Blend::Alpha,
     orientation: 0,
     sorted: false,
     pull: 0.0,
@@ -320,6 +369,7 @@ pub(crate) const PLAIN: Renderer = Renderer {
     glow: false,
     draws: Draws::Models,
     depth_test: true,
+    behind: false,
     surface: None,
     sides: None,
     cut: None,
@@ -331,6 +381,7 @@ pub(crate) const PLAIN: Renderer = Renderer {
     fade_dot: [1.0, 2.0],
     textures: Vec::new(),
     relief: None,
+    motion: None,
     refract: None,
     as_stored: false,
     outline: None,
@@ -340,9 +391,11 @@ pub(crate) const PLAIN: Renderer = Renderer {
 impl Effect {
     /// Reads `path`. Without `tables` the effect is only described; `why` says why there are none.
     pub fn open(path: &str, files: Arc<dyn Files>, tables: Option<Tables>, why: Option<String>, role: Role<'_>) -> Result<Effect, String> {
-        let mut stock = Stock::new(&*files, role.on);
         let file = read(path, &*files)?;
-        let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?.with_snapshot(|path| snapshot(path, &*files));
+        let program = Program::build(&file).map_err(|e| unrun(path, e))?.with_snapshot(|path| snapshot(path, &*files));
+        let shown = role.on.and_then(|h| h.as_shown(program.configurations(), role.configuration().unwrap_or(CONFIGURATION)));
+        let role = Role { on: shown.as_ref().or(role.on), ..role };
+        let mut stock = Stock::new(&*files, role.on);
         let Opened { mut system, mut lists, mut renderers } = open(&file, &program, &mut stock, 0, 0);
         take_turns(&mut renderers, |_| 0, SHADERS_BEFORE);
         add_settings(&file, &mut lists);
@@ -371,6 +424,7 @@ impl Effect {
         let info = EffectInfo {
             path: path.to_owned(),
             watches: program.watches(&file),
+            unstarted: role.by.is_none() && crate::driving::unstarted(path),
             table: Table { state, why },
             exact,
             lists,
@@ -378,6 +432,7 @@ impl Effect {
             children,
             points,
             stand,
+            pose: shown.as_ref().filter(|_| on_hero).and_then(Body::shown).map(str::to_owned),
             on_hero,
             textures: list,
             models,
@@ -444,6 +499,9 @@ impl Joint {
         // Says why, when the effect itself cannot be read.
         read(path, &*files)?;
         let whole = Whole::load(path, |path| read(path, &*files).ok(), |path| snapshot(path, &*files))?;
+        let own = whole.systems().into_iter().next();
+        let shown = role.on.zip(own).and_then(|(h, s)| h.as_shown(s.program.configurations(), role.configuration().unwrap_or(CONFIGURATION)));
+        let role = Role { on: shown.as_ref().or(role.on), ..role };
         let mut stock = Stock::new(&*files, role.on);
         let mut points = points::Points::default();
         let (mut systems, mut members, mut renderers) = (Vec::new(), Vec::<Member>::new(), Vec::<Renderer>::new());
@@ -529,6 +587,7 @@ impl Joint {
         let missing = whole.missing();
         let info = JointInfo {
             watches,
+            unstarted: role.by.is_none() && crate::driving::part_unstarted(path, members.iter().find(|m| m.place == part).map(|m| m.path.as_str())),
             table: Table { state, why },
             part: part.to_vec(),
             exact: (whole.is_exact() || !part.is_empty() && missing.is_empty())
@@ -544,6 +603,7 @@ impl Joint {
             missing,
             system: asks,
             stand,
+            pose: shown.as_ref().filter(|_| on_hero).and_then(Body::shown).map(str::to_owned),
             on_hero,
             textures,
             models,
@@ -623,7 +683,7 @@ pub(crate) fn take_turns(renderers: &mut [Renderer], depth: impl Fn(usize) -> us
 /// The game draws particles into the scene and into a layer that it lays over the scene later. One that multiplies changes only
 /// the scene, so it is under all others; one that bends the picture has no such rule.
 fn times_all(r: &Renderer, bends: bool) -> bool {
-    r.blend == "mod2x" && !bends
+    r.blend == Blend::Mod2x && !bends
 }
 
 const UNDER_ALL: &str = "it changes only what is under all other particles: in the game that holds while refraction is on, and for models that are seen through it is likely, not proven";
@@ -720,6 +780,9 @@ fn add_settings(file: &ParticleFile, lists: &mut [PartList]) {
 /// Makes no light in this game: nothing of it is missing.
 pub(crate) const DARK: &str = "C_OP_RenderDeferredLight";
 
+/// These draw nothing in the game either, and say what they do.
+const UNSEEN: [&str; 2] = ["C_OP_RenderSound", "C_OP_ClientPhysics"];
+
 /// Says what of the renderers that do not draw themselves is left out.
 pub(crate) fn mark_unseen(parts: &mut [Part], program: &Program) {
     for (index, why) in program.unseen() {
@@ -732,7 +795,7 @@ pub(crate) fn mark_unseen(parts: &mut [Part], program: &Program) {
 
 /// A renderer that runs is still not seen when the page has no way to draw it.
 pub(crate) fn mark_undrawn(parts: &mut [Part], drawn: impl Fn(usize) -> bool) {
-    for p in parts.iter_mut().filter(|p| p.class != DARK && !drawn(p.index)) {
+    for p in parts.iter_mut().filter(|p| p.class != DARK && !UNSEEN.contains(&p.class.as_str()) && !drawn(p.index)) {
         if matches!(p.state, PartState::Exact | PartState::About | PartState::Unsure) {
             p.state = PartState::Missing;
             p.reasons = vec!["the preview does not draw this yet".into()];
@@ -776,7 +839,7 @@ fn judge_following(lists: &mut [PartList], animated: bool, lost: Option<Lost>) {
 }
 
 /// Blends whose result does not depend on what is drawn first, among their own kind.
-const ANY_ORDER: [&str; 2] = ["add", "lighten"];
+const ANY_ORDER: [Blend; 2] = [Blend::Add, Blend::Lighten];
 
 /// Drawn into the glow round bright things and nowhere else.
 fn judge_glow(p: &mut Part, glow: bool) {
@@ -962,7 +1025,7 @@ impl<'a> Stock<'a> {
         self.files.read(&compiled(material)).is_ok_and(has)
     }
 
-    fn dressed(&mut self, name: &str, s: &ModelSettings, skin: usize, faults: &mut Vec<(PartState, String)>) -> Option<Dressed> {
+    fn dressed(&mut self, name: &str, s: &ModelSettings, (skin, changes): (usize, bool), faults: &mut Vec<(PartState, String)>) -> Option<Dressed> {
         let hero = self.hero.filter(|_| name == HERO);
         let (files, models, statues) = (self.files, &mut self.models, &mut self.statues);
         let number = || {
@@ -990,25 +1053,28 @@ impl<'a> Stock<'a> {
                     figure::replaces(surface.and_then(|i| self.surfaces.get(i)), self.refuses(own))
                 }
             });
+            faults.extend(skin_left(changes, s.material.is_some(), other.is_some()).map(|why| (PartState::About, why.into())));
             let surface = self.surface(other.unwrap_or(own));
             paints.push(surface.map_err(|e| faults.push((PartState::About, e))).ok());
         }
         Some(Dressed { number, figure, paints, clips: None })
     }
 
+    /// Whether a model that it may draw has cloth, or cannot be read.
+    fn may_have_cloth(&self, s: &ModelSettings) -> bool {
+        let has = |m: &String| self.files.read(&compiled(m)).map_or(true, |b| figure::has_cloth(&b));
+        s.point.is_some() || s.models.iter().flatten().any(has)
+    }
+
     /// What a model renderer draws with; `skin` is what its file has for that.
     fn troupe(&mut self, s: &ModelSettings, skin: &Option<Value>, faults: &mut Vec<(PartState, String)>) -> Troupe {
         let skin = match skin {
-            None => 0,
-            Some(Value::Int(v)) => usize::try_from(*v).unwrap_or(0),
+            Some(Value::Int(v)) => (usize::try_from(*v).unwrap_or(0), false),
             Some(Value::FloatInput(i)) => match i.source {
-                FloatSource::Literal(v) => v as usize,
-                _ => {
-                    faults.push((PartState::About, "it always wears its first skin".into()));
-                    0
-                }
+                FloatSource::Literal(v) => (v as usize, false),
+                _ => (0, true),
             },
-            Some(_) => 0,
+            _ => (0, false),
         };
         let mut models: Vec<Option<Dressed>> = s.models.iter().map(|m| self.dressed(&compiled(m.as_deref()?), s, skin, faults)).collect();
         for (name, d) in s.models.iter().zip(&models).filter_map(|(name, d)| Some((name.as_ref()?, d.as_ref()?))) {
@@ -1092,6 +1158,13 @@ impl Textures<'_> {
         None
     }
 
+    fn motion(&mut self, name: &str, drawn: &Renderer, gone: &mut Vec<String>) -> Option<Motion> {
+        let texture = self.usable(name, gone)?;
+        let base = self.list.get(drawn.textures.first()?.texture?)?;
+        let far = self.files.read(&compiled(name)).and_then(|b| texture::reach(&b)).unwrap_or(0.0);
+        Some(Motion { texture, reach: [base.width, base.height].map(|v| far / v.max(1) as f32) })
+    }
+
     fn gradient(&mut self, row: &Row) -> usize {
         let picture = Picture::Gradient(row.clone());
         if let Some(i) = self.pictures.iter().position(|p| *p == picture) {
@@ -1154,6 +1227,7 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
         glow: false,
         draws: if d.strip.is_some() { Draws::Strips } else { Draws::Sprites },
         depth_test: !s.disable_depth_test,
+        behind: s.reverse_depth_test,
         surface: None,
         sides: None,
         cut: d.cut(),
@@ -1165,6 +1239,7 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
         fade_dot: [s.start_fade_dot, s.end_fade_dot],
         textures: uses,
         relief: None,
+        motion: None,
         refract: None,
         as_stored: false,
         outline: s.outline.map(|o| Outline { color: o.color, alpha: o.alpha, start0: o.start0, start1: o.start1, end0: o.end0, end1: o.end1 }),
@@ -1199,6 +1274,12 @@ mod tests {
     }
 
     #[test]
+    fn a_skin_counts_only_for_what_keeps_its_own_material() {
+        assert_eq!([skin_left(true, false, false), skin_left(true, true, false)], [Some(FIRST_SKIN), Some(KEPT_SKIN)]);
+        assert_eq!([skin_left(true, true, true), skin_left(false, false, false)], [None; 2]);
+    }
+
+    #[test]
     fn a_surface_says_what_was_not_compared() {
         let of = |ints: &[(&str, i64)], in_turn| {
             let m = material("pbr.vfx", ints, &[("g_tDetail", GLOW)]);
@@ -1208,6 +1289,8 @@ mod tests {
         let npr = ("F_USE_NPR_LIGHTING", 1);
         assert_eq!(of(&[], false), Vec::<&str>::new());
         assert_eq!([of(&[npr], false), of(&[npr], true)], [vec![OUTLINE], vec![OUTLINE_IN_TURN]]);
+        let solid = ("F_SOLID_COLOR_OUTLINE", 1);
+        assert_eq!([of(&[npr, solid], false), of(&[npr, solid], true)], [vec![SOLID_OUTLINE], vec![OUTLINE_IN_TURN]]);
         assert_eq!(of(&[("F_DETAIL", 1), ("F_JITTER_VERTICES", 1)], false), [DETAILS, SHAKES]);
     }
 

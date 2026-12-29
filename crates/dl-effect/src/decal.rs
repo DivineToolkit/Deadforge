@@ -36,13 +36,18 @@ pub(crate) fn read(name: &str, bytes: &[u8], mut texture: impl FnMut(&str) -> Op
     }
     let on = |n: &str| matches!(m.get(Kind::Int, n), Some(Value::Int(v)) if v > 0);
     let paint = Paint::plain(&m);
-    let tiled = matches!(m.get(Kind::Vector, "g_vTileSize"), Some(Value::Vector([x, y, ..])) if x > 0.0 || y > 0.0);
-    let left = [(on("g_bRipples"), "its ripples are not drawn"), (tiled, "its picture does not repeat")];
+    let upright = on("F_BIPLANAR_PROJECTION");
+    let tile = match m.get(Kind::Vector, "g_vTileSize") {
+        Some(Value::Vector([x, y, ..])) if !upright => [x, y].map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 }),
+        _ => [0.0; 2],
+    };
+    let left = [(on("g_bRipples"), "its ripples are not drawn")];
     let decal = Decal {
         name: name.to_owned(),
         textures: ["g_tColor", "g_tSelfIllum"].map(|t| paint.texture(t).and_then(|t| texture(&t))),
-        upright: on("F_BIPLANAR_PROJECTION"),
+        upright,
         multiplies: on("F_MULTIPLY_ALBEDO") || on("g_bMultiplyAlbedo"),
+        tile,
         left_out: left.into_iter().filter(|(on, _)| *on).map(|(_, why)| why.into()).collect(),
     };
     Ok((paint, decal))
@@ -120,6 +125,15 @@ fn values(r: &ProjectedRecord, paint: &Paint, attributes: &[(u32, [f32; 4])], ti
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil;
+
+    #[test]
+    fn a_picture_repeats_as_its_material_says() {
+        let tile = |ints: &[(&str, i64)]| read("m", &testutil::sized(ints, [400.0, -1.0]), |_| None).unwrap().1;
+        assert_eq!((tile(&[]).tile, tile(&[]).left_out), ([400.0, 0.0], vec![]));
+        assert_eq!(tile(&[("F_BIPLANAR_PROJECTION", 1)]).tile, [0.0; 2], "that way does not go by it");
+        assert_eq!(read("m", &testutil::material("projected_decals.vfx", &[], &[]), |_| None).unwrap().1.tile, [0.0; 2]);
+    }
 
     #[test]
     fn a_box_is_undone_by_its_rows() {

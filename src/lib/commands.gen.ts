@@ -57,7 +57,7 @@ export type AddChainArg = {
   bounce_max?: number;
 };
 export type AddInfo = { bones: AddBone[]; body: AddBody[] };
-export type AddonPak = { name: string; bytes: number; mine?: boolean };
+export type AddonPak = { name: string; bytes: number; mine?: boolean; held?: boolean };
 export type AddonsInfo = {
   dir: string | null;
   enabled: boolean;
@@ -73,6 +73,7 @@ export type AddonsInfo = {
   running: boolean;
 } & EditCounts;
 export type Alpha = "none" | "cut" | "blend";
+export type AlsoTouched = { speaker: string; label: string };
 export type AnimClip = {
   clip: string;
   name: string;
@@ -99,6 +100,7 @@ export type AnimHero = {
   in_mod: boolean;
   cameras?: CameraReport;
   physics_dropped?: string[];
+  unread?: UnreadGraph[];
 };
 export type Applied = { effect: Edited; changed: boolean; notes: string[] };
 export type Aside = { name: string; at: number; edits?: number };
@@ -106,6 +108,7 @@ export type At = { path: Step[] } & On;
 export type Backup = { name: string; bytes: number; ours: boolean; from?: string; at: number; base?: boolean };
 export type Before = { of_mod: boolean } & CopyPlan;
 export type Bias = { shape: Choice; parameter: number };
+export type Blend = "alpha" | "add" | "blend_add" | "half_blend_add" | "neg_half_blend_add" | "mod2x" | "lighten";
 export type BoneConstraint = {
   kind: string;
   slave: string;
@@ -122,6 +125,9 @@ export type CacheInfo = {
   running: boolean;
   done: number;
   total: number;
+  time: TimeLeft | null;
+  a_minute: Rate | null;
+  busy: boolean;
   error: string | null;
 };
 export type CacheMode = "off" | "pictures" | "all";
@@ -157,7 +163,7 @@ export type ClipInfo = {
   root_motion?: [number, number, number, number][];
 };
 export type ClipKind = "embedded" | "loose";
-export type Code = { what: string; sure: boolean; known: boolean; chosen: boolean };
+export type Code = { what: string; sure: boolean; known: boolean; enough: boolean; chosen: boolean };
 export type Colors = "now" | "before" | { with: Recolor };
 export type CopyNeed = {
   point: number;
@@ -173,6 +179,7 @@ export type CopyNeed = {
   fixed: [number, number, number] | null;
   filed: boolean;
   ends: number[];
+  flies: boolean;
   best: Fix;
 };
 export type CopyPlan = {
@@ -182,8 +189,11 @@ export type CopyPlan = {
   delay: number;
   end_cap: boolean;
   host_ends: number | null;
+  host_known: boolean;
   lasts: boolean;
+  ends: number | null;
   end: End | null;
+  end_fault?: Refusal;
   needs: CopyNeed[];
   reads_parent: boolean;
   on_model: boolean;
@@ -205,6 +215,7 @@ export type Decal = {
   textures: [number | null, number | null];
   upright: boolean;
   multiplies: boolean;
+  tile: [number, number];
   left_out: string[];
 };
 export type DirResult = { folders: FolderRow[]; files: EntryInfo[] };
@@ -227,6 +238,7 @@ export type Doc = {
   points: PointView[];
   places: PlacesView;
 };
+export type Drawn = "sprites" | "ropes" | "trails" | "models" | "decals" | "lights" | "look";
 export type Draws = "sprites" | "strips" | "models" | "cables" | "lights" | "decals";
 export type DrivingSet = {
   point: number;
@@ -237,6 +249,7 @@ export type DrivingSet = {
   over: boolean;
   written: boolean;
   chosen: boolean;
+  loose: boolean;
 };
 export type DrivingSetArg = {
   point: number;
@@ -247,6 +260,7 @@ export type DrivingSetArg = {
   over: boolean;
   written?: boolean;
   chosen?: boolean;
+  loose?: boolean;
 };
 export type Dropped = { kind: string; path: string };
 export type EditCounts = {
@@ -280,6 +294,7 @@ export type Edited = {
   hidden: boolean;
   problems: ProblemView[];
   needs: NeedView[];
+  snapshots: SnapshotView[];
 } & Doc;
 export type EffectBuildSlot = {
   path: string;
@@ -292,6 +307,8 @@ export type EffectBuildSlot = {
 };
 export type EffectInfo = {
   watches: boolean;
+  unstarted: boolean;
+  pose: string | null;
   path: string;
   table: Table;
   exact: boolean;
@@ -309,12 +326,12 @@ export type EffectInfo = {
   max_particles: number;
   probe: Probe | null;
 };
-export type EffectList = { mod_files: string[]; game_files: string[] };
+export type EffectList = { mod_files: string[]; changed: string[]; game_files: string[]; heroes: Record<string, string> };
 export type End = { seconds: number; way: Way };
 export type Ending = "full" | "plain" | "gone";
 export type Ends = "alone" | "full" | "gone" | "unknown";
 export type EntryInfo = { path: string; size: number; ext: string; origin: string };
-export type ExtractResult = { path: string; ok: boolean; files: string[]; error: string | null };
+export type ExtractResult = { path: string; ok: boolean; files: string[]; error: string | null; saved_as?: string };
 export type ExtractorInfo = { path: string; models: number };
 export type Facet = { id: string; count: number };
 export type Facets = {
@@ -366,8 +383,8 @@ export type FieldStop = { position: number; color: number[] };
 export type FieldView = {
   field: string;
   name: string;
-  takes: string;
-  items?: string;
+  takes: Takes;
+  items?: Takes;
   ending?: string;
   per_particle: boolean;
   state: ValueState;
@@ -407,6 +424,7 @@ export type GroupSettingArg = {
 export type Has = "set" | "given";
 export type HeatStop = { pos: number; rgb: [number, number, number] };
 export type Hero = { code: string; in_mod: boolean; titles: string[]; pictures: Picture[] };
+export type HeroNames = { game: Record<string, string>; shown: Record<string, string> };
 export type HeroText = { title: string | null; name: string | null; title_edited: boolean; name_edited: boolean };
 export type ImageEntry = { path: string; size: number; origin: string; edited: boolean };
 export type Imported = { added: number; refused?: string[] };
@@ -434,6 +452,8 @@ export type Jitter = {
 };
 export type JointInfo = {
   watches: boolean;
+  unstarted: boolean;
+  pose: string | null;
   table: Table;
   part: number[];
   exact: boolean;
@@ -473,16 +493,22 @@ export type Kind =
   | "beam"
   | "tether"
   | "preview"
+  | "clip"
+  | "model"
+  | "map"
+  | "panel"
+  | "code"
   | "other";
 export type KindStat = { ext: string; count: number; bytes: number };
-export type Lasts = "alike" | "longer" | "shorter";
+export type Lasts = "alike" | "longer" | "shorter" | "unknown";
 export type LayerInfo = { mod_path: string; mod_files: number; game_path: string | null; game_files: number };
 export type LibraryInfo = { dir: string | null; paks: LibraryPak[] };
 export type LibraryPak = { id: string; enabled: boolean; name: string; bytes: number; modified: number; torn?: Torn };
+export type LineTakes = { event: string; source: string; clips: string[] };
 export type ListView = { list: string; name: string; parts: PartView[] };
 export type Loaded = { notes?: string[] } & EditState;
 export type Look = {
-  kinds: string[];
+  kinds: Drawn[];
   glows: boolean;
   burst: boolean;
   stream: boolean;
@@ -495,6 +521,7 @@ export type Look = {
 export type Lost = { change: Change; why: Refusal };
 export type Lowered = { class: string; state: PartState; reason: string; parts: number };
 export type Made = { path: string; notes: string[] };
+export type Making = "pictures" | "models" | "drawings";
 export type Map =
   | { map: "direct" }
   | { map: "times"; factor: number }
@@ -512,6 +539,8 @@ export type MaterialInfo = {
   shader: string;
   features: string[];
   off?: Record<string, string>;
+  by_game?: Record<string, string[]>;
+  over_time?: Record<string, boolean>;
   textures: TextureRef[];
 };
 export type Member = { path: string; place: number[]; delay: number; at_end: boolean; lists: PartList[] };
@@ -520,7 +549,17 @@ export type ModelEntry = { path: string; size: number };
 export type ModelOutline = { solid: boolean; width: number; tint: [number, number, number]; painted: number };
 export type ModelReplaced = { dropped: Dropped[] } & ModelEditInfo;
 export type ModelStats = { vertices: number; triangles: number; bones: number; materials: number; clips: number };
-export type NeedView = { point: number; is_open: boolean; is_value: boolean; code: string | null; classes: string[] };
+export type Motion = { texture: number; reach: [number, number] };
+export type NeedView = {
+  point: number;
+  is_open: boolean;
+  is_value: boolean;
+  is_place: boolean;
+  is_snapshot: boolean;
+  no_snapshot: boolean;
+  code: string | null;
+  classes: string[];
+};
 export type NewPart = { class: string; name: string; is_common: boolean; part: string };
 export type Node = { counts: Counts; draws: string[]; look: Look; plays: Plays; children: Node[] } & Child;
 export type Noise = {
@@ -647,7 +686,7 @@ export type PhysInfo = {
   edited: boolean;
   skipped: number;
 };
-export type PhysModel = { path: string; dynamic: number; origin: string; error?: string };
+export type PhysModel = { path: string; dynamic: number; origin: string; not_main?: boolean; error?: string };
 export type PhysNode = {
   name: string;
   pinned: boolean;
@@ -740,6 +779,7 @@ export type Probe = {
 };
 export type ProblemView = { said: string; detail: string; part: [string, number] | null; is_error: boolean };
 export type Quick = "on" | "off" | "not_instant" | "not_confirm";
+export type Rate = { n: number; of: Making; left: number };
 export type Recolor =
   | { mode: "shift"; t: Shift }
   | { mode: "pick"; color: [number, number, number]; keepBrightness: boolean }
@@ -751,7 +791,7 @@ export type Renderer = {
   index: number;
   system: number;
   turn: number;
-  blend: string;
+  blend: Blend;
   orientation: number;
   sorted: boolean;
   pull: number;
@@ -761,6 +801,7 @@ export type Renderer = {
   cut: Cut | null;
   draws: Draws;
   depth_test: boolean;
+  behind: boolean;
   surface: number | null;
   sides: number | null;
   strip: Strip | null;
@@ -771,6 +812,7 @@ export type Renderer = {
   fade_dot: [number, number];
   textures: TextureUse[];
   relief: Relief | null;
+  motion: Motion | null;
   refract: Refract | null;
   as_stored: boolean;
   outline: Outline | null;
@@ -778,7 +820,7 @@ export type Renderer = {
 };
 export type ReplaceInfo = { duration: number; rate: number; channels: number; reencoded?: boolean };
 export type Replayed = { effect: Edited; lost: Lost[] };
-export type Restored = { kept: string | null; moved?: boolean; ours?: boolean };
+export type Restored = { kept: string | null; left?: string; moved?: boolean; ours?: boolean };
 export type Row = {
   path: string;
   classes: number[];
@@ -787,6 +829,8 @@ export type Row = {
   look: Look;
   uses: number[];
   alike: number;
+  named: boolean;
+  homes: number[];
 };
 export type Runs = "always" | "before" | "after";
 export type SavedNow = { set_aside?: string } & EditState;
@@ -827,12 +871,13 @@ export type Shown =
   | { kind: "vector"; value: number[] }
   | { kind: "color"; color: [number, number, number, number] }
   | { kind: "random"; min: number[]; max: number[] }
-  | { kind: "input"; from: string; map: string | null; curve: [number, number, number, number][] | null }
+  | { kind: "input"; from: string; map: string | null; curve: [number, number, number, number][] | null; cut?: [number, number] }
   | { kind: "gradient"; from: string | null; stops: [number, [number, number, number, number]][] }
   | { kind: "point"; point: number; what: string }
   | { kind: "file"; name: string }
   | { kind: "group"; fields: Setting[] }
   | { kind: "list"; items: Shown[] };
+export type SnapshotView = { list: string; index: number; point: number; made_by: string | null; chosen_at: number | null };
 export type SoftEdges = { start: number; end: number };
 export type SoundEntry = { path: string; name: string; dir: boolean; size: number };
 export type SoundLibrary = { root: string; entries: SoundEntry[] };
@@ -856,16 +901,18 @@ export type Source =
   | { from: "particle_speed" }
   | { from: "particle_number"; reverse: boolean }
   | { from: "particle_number_share" }
+  | { from: "rope_place"; reverse: boolean }
   | { from: "rope_share" }
   | { from: "other"; choice: Choice };
 export type SpreadInfo = { clips: number; files: number; max_uses: number; reencoded?: number };
-export type StandIn = { points: StandInPoint[]; lasts: Lasts; end: End | null };
+export type StandIn = { points: StandInPoint[]; lasts: Lasts; end: End | null; end_fault?: Refusal };
 export type StandInPoint = { point: number; is_value: boolean; given: GivenAs };
 export type Step = number | string;
 export type Strip = { limited: boolean; clamp_v: boolean; along: boolean; steps: [number, number]; step_scale: number };
 export type Surface = {
   name: string;
   textures: [number | null, number | null, number | null, number | null, number | null, number | null, number | null, number | null];
+  second_uv: [boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean];
   mean: [number, number, number];
   alpha: Alpha;
   additive: boolean;
@@ -887,6 +934,25 @@ export type Surface = {
 };
 export type Table = { state: TableState; why: string | null };
 export type TableState = "verified" | "new_build" | "missing";
+export type Takes =
+  | "bool"
+  | "int"
+  | "attribute"
+  | "float"
+  | "vector"
+  | "color"
+  | "text"
+  | "file"
+  | "choice"
+  | "float_input"
+  | "vec_input"
+  | "transform"
+  | "model"
+  | "curve"
+  | "gradient"
+  | "list"
+  | "object"
+  | "unknown";
 export type TestResult = {
   path: string;
   files: number;
@@ -897,10 +963,12 @@ export type TestResult = {
   other_data?: boolean;
   backup: string | null;
   late?: string;
+  left?: string;
   put_back?: string[];
   dropped?: string[];
   unrecorded?: string;
   launched: boolean;
+  running?: boolean;
 };
 export type TexAlpha = {
   texture: string;
@@ -961,8 +1029,11 @@ export type TextureUse = {
   by: [number, number, number, number, number, number, number];
   seeds: [number, number, number, number, number, number, number, number, number, number];
 };
+export type TimeLeft = { least: number; most: number | null };
+export type ToLook = { path: string; homes: string[] };
 export type Toggled = { id: string; moved: string };
 export type Torn = { text: string; ready: boolean };
+export type Touched = { lines: number; clips: number; speakers: string[]; also: AlsoTouched[] };
 export type Tree = { uses: Use[]; uses_fault: string | null } & Node;
 export type TreeGroup = { id: string; count: number; subs: TreeSub[] };
 export type TreeSub = { id: string; count: number; topics: Facet[] };
@@ -982,6 +1053,7 @@ export type Unit =
   | "times"
   | "spin";
 export type Unplayed = { paths: string[]; said: string };
+export type UnreadGraph = { path: string; why: string };
 export type Use = {
   by: string;
   field: string;
@@ -990,6 +1062,7 @@ export type Use = {
   configuration: string | null;
   sets: DrivingSet[];
   whole: boolean;
+  like: string | null;
 };
 export type UseArg = {
   by: string;
@@ -999,6 +1072,7 @@ export type UseArg = {
   configuration?: string | null;
   sets: DrivingSetArg[];
   whole?: boolean;
+  like?: string | null;
 };
 export type ValueState = "stored" | "default" | "unknown" | "unreadable";
 export type VecIn =
@@ -1095,7 +1169,7 @@ export type VoiceLine = {
   source: string;
   origin: string;
 };
-export type VoicePage = { matches: number; rows: VoiceLine[] };
+export type VoicePage = { matches: number; rows: VoiceLine[]; touched?: Touched };
 export type VpkOut = { path: string; files: number; bytes: number };
 export type VpkOverview = {
   files: number;
@@ -1131,7 +1205,7 @@ export interface Commands {
   cache_info: { args: Record<string, never>; reply: CacheInfo };
   cache_model_next: { args: Record<string, never>; reply: ArrayBuffer };
   cache_model_put: { args: { path: string; picture: string }; reply: null };
-  cache_start: { args: { mode?: CacheMode | null }; reply: CacheInfo };
+  cache_start: { args: { mode?: CacheMode | null; launch?: boolean | null }; reply: CacheInfo };
   cache_stop: { args: Record<string, never>; reply: CacheInfo };
   cancel_job: { args: { id: number }; reply: boolean };
   dir_samples: { args: { dir: string; game?: boolean | null }; reply: Record<string, string[]> };
@@ -1146,7 +1220,7 @@ export interface Commands {
   effect_delete: { args: { path: string; drop?: boolean | null }; reply: null };
   effect_edit_apply: { args: { path: string; label: string; ops: OpArg[]; drop?: boolean | null }; reply: Applied };
   effect_edit_borrow: { args: { path: string; from: string; above?: string | null; points?: PointFix[] | null; atEnd?: boolean | null; end?: End | null; piece?: string | null }; reply: Made };
-  effect_edit_borrow_plan: { args: { path: string; from: string; root?: string | null; above?: string | null; piece?: string | null }; reply: Before };
+  effect_edit_borrow_plan: { args: { path: string; from: string; root?: string | null; above?: string | null; ways?: string[][] | null; piece?: string | null }; reply: Before };
   effect_edit_duplicate: { args: { path: string; target: On }; reply: Made };
   effect_edit_fields: { args: { path: string; at: At }; reply: FieldView[] };
   effect_edit_first_ops: { args: { path: string }; reply: Op[] };
@@ -1165,6 +1239,7 @@ export interface Commands {
   effect_hero: { args: { session: number }; reply: ArrayBuffer };
   effect_index: { args: Record<string, never>; reply: Index };
   effect_list: { args: Record<string, never>; reply: EffectList };
+  effect_look_at: { args: { all: ToLook[] }; reply: (JointInfo | null)[] };
   effect_model: { args: { session: number; model: number }; reply: ArrayBuffer };
   effect_new: { args: { name: string }; reply: Made };
   effect_open: { args: { path: string; inexact: boolean; by?: UseArg | null; hero?: string | null }; reply: Opened<EffectInfo> };
@@ -1192,7 +1267,7 @@ export interface Commands {
   extractor_vpk: { args: { paths: string[]; output: string }; reply: VpkOut };
   game_addons: { args: Record<string, never>; reply: AddonsInfo };
   hero_name_set: { args: { code: string; name?: string | null }; reply: null };
-  hero_names: { args: Record<string, never>; reply: Record<string, string> };
+  hero_names: { args: Record<string, never>; reply: HeroNames };
   hero_title_set: { args: { code: string; svg: string }; reply: null };
   image_list: { args: { prefix: string }; reply: ImageEntry[] };
   image_png: { args: { path: string; original: boolean; max?: number | null }; reply: string };
@@ -1288,7 +1363,7 @@ export interface Commands {
   voice_revert: { args: { clip: string }; reply: null };
   voice_revert_matching: { args: { filter: VoiceFilter }; reply: number };
   voice_save_clip: { args: { clip: string; outPath: string }; reply: null };
-  voice_search: { args: { filter: VoiceFilter; offset: number; limit: number }; reply: VoicePage };
+  voice_search: { args: { filter: VoiceFilter; offset: number; limit: number; line?: LineTakes | null }; reply: VoicePage };
   voice_set_scope: { args: { heroes: string[] }; reply: VoiceInfo };
   voice_stage_file: { args: RawBody; reply: string };
   voice_tree: { args: { filter: VoiceFilter }; reply: TreeGroup[] };

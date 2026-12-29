@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
+use dl_workspace::Scratch;
 use miniz_oxide::inflate::stream::{inflate, InflateState};
 use miniz_oxide::{DataFormat, MZError, MZFlush, MZStatus};
 
@@ -339,32 +340,41 @@ fn clean(imports: &Path) {
 
 /// Writes `files` (name, content) into the zip `out` as they are, a piece at a time: VPK data barely compresses.
 /// Gives the size of the zip.
+#[cfg(test)]
 pub fn write<R: Read>(out: &Path, files: impl IntoIterator<Item = Result<(String, R), String>>) -> Result<u64, String> {
-    // An older zip of that name stays whole until the new one is.
-    let tmp = out.with_file_name(format!("{}.writing", out.file_name().unwrap_or_default().to_string_lossy()));
-    let said = |e: std::io::Error| format!("{}: {e}", out.display());
-    let made = (|| {
-        let mut z = std::io::BufWriter::new(File::create(&tmp).map_err(said)?);
-        let size = store(&mut z, files, MOST, said)?;
-        z.flush().map_err(said)?;
-        drop(z);
-        std::fs::rename(&tmp, out).map_err(said)?;
-        Ok(size)
-    })();
-    if made.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    made
+    write_watched(out, files, |_| Ok(()))
 }
 
-fn store<R: Read>(
+/// [`write`] that tells `go_on` before each piece how many bytes of the files it has read; an error from it ends the zip.
+pub fn write_watched<R: Read, E: From<String>>(
+    out: &Path,
+    files: impl IntoIterator<Item = Result<(String, R), String>>,
+    go_on: impl FnMut(u64) -> Result<(), E>,
+) -> Result<u64, E> {
+    let said = |e: std::io::Error| format!("{}: {e}", out.display());
+    // What an earlier version left of this zip when it was cut off.
+    let _ = std::fs::remove_file(out.with_file_name(format!("{}.writing", out.file_name().unwrap_or_default().to_string_lossy())));
+    // An older zip of that name stays whole until the new one is, and two at once never write to one file.
+    let scratch = Scratch::new(out.parent().unwrap_or(Path::new(""))).map_err(said)?;
+    let tmp = scratch.path().join("new.zip");
+    let mut z = std::io::BufWriter::new(File::create(&tmp).map_err(said)?);
+    let size = store(&mut z, files, MOST, said, go_on)?;
+    z.flush().map_err(said)?;
+    drop(z);
+    std::fs::rename(&tmp, out).map_err(said)?;
+    Ok(size)
+}
+
+fn store<R: Read, E: From<String>>(
     z: &mut (impl Write + Seek),
     files: impl IntoIterator<Item = Result<(String, R), String>>,
     most: u64,
     said: impl Fn(std::io::Error) -> String,
-) -> Result<u64, String> {
+    mut go_on: impl FnMut(u64) -> Result<(), E>,
+) -> Result<u64, E> {
     let (mut list, mut count, mut at) = (Vec::new(), 0u16, 0u64);
     let mut piece = vec![0; 1 << 20];
+    let mut read = 0;
     for file in files {
         let (name, mut from) = file?;
         let head = at;
@@ -378,15 +388,17 @@ fn store<R: Read>(
         at += 30 + name.len() as u64;
         let (mut size, mut crc) = (0u64, crc32fast::Hasher::new());
         loop {
+            go_on(read)?;
             let n = match from.read(&mut piece) {
                 Ok(0) => break,
                 Ok(n) => n,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) => return Err(format!("{name}: {e}")),
+                Err(e) => return Err(format!("{name}: {e}").into()),
             };
             size += n as u64;
+            read += n as u64;
             if at + size >= most {
-                return Err("the mod is too big for a zip (over 4 GB)".into());
+                return Err("the mod is too big for a zip (over 4 GB)".to_string().into());
             }
             crc.update(&piece[..n]);
             z.write_all(&piece[..n]).map_err(&said)?;
@@ -397,7 +409,7 @@ fn store<R: Read>(
         z.seek(SeekFrom::Start(head + 14)).and_then(|_| z.write_all(&sums)).and_then(|()| z.seek(SeekFrom::Start(at))).map_err(&said)?;
         let head = (head as u32).to_le_bytes();
         list.extend([&0x0201_4b50u32.to_le_bytes()[..], &20u16.to_le_bytes(), &same, &sums, &long, &[0; 12], &head, name.as_bytes()].concat());
-        count = count.checked_add(1).ok_or("the mod has too many files for a zip")?;
+        count = count.checked_add(1).ok_or_else(|| "the mod has too many files for a zip".to_string())?;
     }
     let (count, size, start) = (count.to_le_bytes(), (list.len() as u32).to_le_bytes(), (at as u32).to_le_bytes());
     let end = [&0x0605_4b50u32.to_le_bytes()[..], &[0; 4], &count, &count, &size, &start, &[0; 2]].concat();
@@ -443,14 +455,14 @@ mod tests {
     fn a_zip_is_written_byte_for_byte_as_before() {
         let files: [(&str, &[u8]); 2] = [("pak01_dir.vpk", b"hello vpk"), ("p\u{e4}k02_dir.vpk", b"")];
         let mut z = Cursor::new(Vec::new());
-        let n = store(&mut z, files.map(|(n, b)| Ok((n.to_string(), b))), MOST, |e| e.to_string()).unwrap();
+        let n = store(&mut z, files.map(|(n, b)| Ok((n.to_string(), b))), MOST, |e| e.to_string(), |_| Ok::<_, String>(())).unwrap();
         let z = z.into_inner();
         assert_eq!((n, z.len(), crc32fast::hash(&z)), (z.len() as u64, 237, 0x1ee0_ae34));
     }
 
     #[test]
     fn a_zip_over_its_limit_or_with_an_unreadable_file_is_refused() {
-        let put = |files: Vec<Result<(String, &[u8]), String>>| store(&mut Cursor::new(Vec::new()), files, 100, |e| e.to_string());
+        let put = |files: Vec<Result<(String, &[u8]), String>>| store(&mut Cursor::new(Vec::new()), files, 100, |e| e.to_string(), |_| Ok::<_, String>(()));
         assert!(put(vec![Ok(("a".into(), &[1; 50]))]).is_ok());
         assert_eq!(put(vec![Ok(("a".into(), &[1; 50])), Ok(("b".into(), &[1; 50]))]).unwrap_err(), "the mod is too big for a zip (over 4 GB)");
         assert_eq!(put(vec![Ok(("a".into(), &[1; 5])), Err("gone".into())]).unwrap_err(), "gone");
@@ -459,16 +471,58 @@ mod tests {
     #[test]
     fn a_zip_that_cannot_be_written_leaves_the_old_one() {
         let d = std::env::temp_dir().join(format!("df-zip-{}", std::process::id()));
-        // The new file cannot be made: a folder holds its name.
-        std::fs::create_dir_all(d.join("mod.zip.writing")).unwrap();
+        std::fs::create_dir_all(d.join("folder.zip/full")).unwrap();
         let p = d.join("mod.zip");
         std::fs::write(&p, b"the old zip").unwrap();
-        let put = || write(&p, [Ok(("pak01_dir.vpk".to_string(), &b"hello vpk"[..]))]);
-        assert!(put().is_err());
+        // An earlier version was cut off here.
+        std::fs::write(d.join("mod.zip.writing"), b"half").unwrap();
+        let big = vec![7; 3 << 20];
+        let files = || [Ok(("pak01_dir.vpk".to_string(), &big[..]))];
+        assert!(write(&d.join("folder.zip"), files()).is_err(), "a folder has its name");
+        assert_eq!(write(&p, [Ok(("a".to_string(), &b"x"[..])), Err("gone".to_string())]).unwrap_err(), "gone");
+        // Three pieces and the end of the file.
+        for stop in 0..4 {
+            let mut asked = 0;
+            let go_on = |read: u64| {
+                assert_eq!(read, asked << 20);
+                asked += 1;
+                if asked > stop {
+                    Err("stopped".to_string())
+                } else {
+                    Ok(())
+                }
+            };
+            assert_eq!(write_watched(&p, files(), go_on).unwrap_err(), "stopped");
+        }
         assert_eq!(std::fs::read(&p).unwrap(), b"the old zip");
-        std::fs::remove_dir(d.join("mod.zip.writing")).unwrap();
-        assert_eq!(put().unwrap(), std::fs::metadata(&p).unwrap().len());
-        assert!(write(&p, [Ok(("a".to_string(), &b"x"[..])), Err("gone".to_string())]).is_err());
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
+        assert_eq!(write(&p, files()).unwrap(), std::fs::metadata(&p).unwrap().len());
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn two_writes_of_one_zip_at_once_leave_a_whole_one() {
+        let d = std::env::temp_dir().join(format!("df-zip-two-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("mod.zip");
+        // The second begins and ends while the first is at its second file.
+        let first = [1u8, 2].map(|n| (format!("{n}.txt"), n)).into_iter().map(|(name, n)| {
+            if n == 2 {
+                write(&p, [Ok(("other.txt".to_string(), &b"other"[..]))])?;
+            }
+            Ok((name, Cursor::new(vec![n; 9])))
+        });
+        write(&p, first).unwrap();
+        let mut z = File::open(&p).unwrap();
+        let all = entries(&mut z).unwrap();
+        assert_eq!(all.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["1.txt", "2.txt"]);
+        for (e, n) in all.iter().zip([1u8, 2]) {
+            let mut b = Vec::new();
+            unpack(&mut z, e, &mut b).unwrap();
+            assert_eq!(b, [n; 9]);
+        }
+        drop(z);
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
         std::fs::remove_dir_all(&d).unwrap();
     }

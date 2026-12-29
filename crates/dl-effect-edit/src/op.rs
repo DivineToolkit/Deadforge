@@ -1,9 +1,9 @@
 //! The changes a step is made of.
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use s2_kv3::{NodeRef, Val};
+use s2_kv3::{same_values, NodeRef, Val};
 use s2_particle::schema::{schema, Type};
-use s2_particle::typed::{FloatMap, FloatSource, ObjectMut, ObjectRef, Part, Value, ValueError};
+use s2_particle::typed::{default_node, FloatMap, FloatSource, ObjectMut, ObjectRef, Part, Value, ValueError};
 use s2_particle::{List, ParticleFile};
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
@@ -239,6 +239,49 @@ fn within<R>(o: &mut ObjectMut<'_>, path: &[Step], f: impl FnOnce(&mut ObjectMut
     }
 }
 
+/// Whether every object on the way `path` is stored.
+pub(crate) fn leads(o: &ObjectRef<'_>, path: &[Step]) -> bool {
+    match path {
+        [] => true,
+        [Step::Field(k), Step::Item(i), rest @ ..] => o.objects(k).is_ok_and(|l| l.get(*i).is_some_and(|o| leads(o, rest))),
+        [Step::Field(k), rest @ ..] => o.field(k).is_ok_and(|f| f.node.is_some()) && o.object(k).is_ok_and(|o| leads(&o, rest)),
+        [Step::Item(_), ..] => false,
+    }
+}
+
+const BOLT: &str = "C_OP_LightningSnapshotGenerator";
+pub(crate) const PATH: &str = "m_PathParams";
+const PATH_END: &str = "m_nEndControlPointNumber";
+/// Where lightning without a path ends.
+pub(crate) const END: Field = Field::Int { value: 1 };
+
+/// Whether a setting lies in the path of a part. Unset there is not what holds without a path.
+pub(crate) fn is_in_path(at: &At) -> bool {
+    matches!(at.path.as_slice(), [Step::Field(k), _, ..] if k == PATH)
+}
+
+/// Whether it is the end of a bolt.
+pub(crate) fn is_end(at: &At) -> bool {
+    matches!((&at.on, at.path.as_slice()), (On::Part { class, .. }, [Step::Field(k), Step::Field(e)]) if class == BOLT && k == PATH && e == PATH_END)
+}
+
+/// Takes away the path of lightning that says only what holds without one.
+fn without_said(o: &mut ObjectMut<'_>) -> Result<(), ValueError> {
+    let Some((owner, field)) = schema().field(o.class().name, PATH).filter(|(c, _)| c.name == BOLT) else { return Ok(()) };
+    let same = o.as_ref().field(PATH)?.node.zip(default_node(owner, field)).is_some_and(|(n, (d, _))| same_values(n, &d));
+    if same {
+        o.reset(PATH)?;
+    }
+    Ok(())
+}
+
+fn drop_said(file: &mut ParticleFile, on: &On, above: &[Step]) -> Result<(), Why> {
+    if !matches!((on, above), (On::Part { .. }, [Step::Field(k), ..]) if k == PATH) {
+        return Ok(());
+    }
+    on_object(file, on, &[], |o| Ok(without_said(o)?))
+}
+
 /// The parts and children have changes of their own.
 fn is_own_list(on: &On, path: &[Step]) -> bool {
     matches!((on, path), (On::System, [Step::Field(k), ..]) if k == CHILDREN || List::from_key(k).is_some())
@@ -324,6 +367,11 @@ impl On {
 }
 
 impl At {
+    /// The setting `name` of what this leads to.
+    pub(crate) fn then(&self, name: &str) -> At {
+        At { on: self.on.clone(), path: self.path.iter().cloned().chain([Step::Field(name.to_owned())]).collect() }
+    }
+
     fn split(&self) -> Result<(&[Step], &str), Why> {
         if is_own_list(&self.on, &self.path) {
             return Err(Why::stale(NO_SETTING));
@@ -405,7 +453,9 @@ impl Op {
                 if name == "m_nMaxParticles" && matches!(value, Field::Int { value } if *value < 0) {
                     return Err(Why::plain("There cannot be fewer than 0 particles."));
                 }
-                return on_object(file, &at.on, above, |o| set(o, name, value)).map(Some);
+                let was = on_object(file, &at.on, above, |o| set(o, name, value))?;
+                drop_said(file, &at.on, above)?;
+                return Ok(Some(was));
             }
             Op::Reset { at } => {
                 let (above, name) = at.split()?;
@@ -414,12 +464,15 @@ impl Op {
                     o.reset(name)?;
                     Ok(was)
                 };
-                let before = file.clone();
+                let mut before = file.clone();
                 let was = on_object(file, &at.on, above, reset)?;
-                if was == Original::Unset {
+                let is_there = on_object(&mut before, &at.on, &[], |o| Ok(leads(&o.as_ref(), above)))?;
+                if was == Original::Unset || !is_there {
                     // The objects on the way may have been stored to get there.
                     *file = before;
+                    return Ok(Some(Original::Unset));
                 }
+                drop_said(file, &at.on, above)?;
                 return Ok(Some(was));
             }
             Op::Turn { target, enabled } => {
@@ -557,6 +610,7 @@ pub(crate) fn without_leftovers(mut file: ParticleFile) -> Result<ParticleFile, 
             if o.as_ref().get(OFF)? == Some(Value::Bool(false)) {
                 o.reset(OFF)?;
             }
+            without_said(&mut o)?;
             let Some((_, count)) = COUNTS.iter().find(|(c, _)| *c == o.class().name) else { continue };
             let Some(Value::FloatInput(v)) = o.as_ref().get(count)? else { continue };
             // Of a kind without a typed form only the name would be left.
@@ -573,6 +627,28 @@ pub(crate) fn without_leftovers(mut file: ParticleFile) -> Result<ParticleFile, 
         }
     }
     Ok(file)
+}
+
+/// Settings that the newer format of a class has inside another: the class, the old name, both new ones, and what the
+/// converted file holds for one that was not stored.
+const RENAMED: [(&str, &str, [&str; 2], i64); 2] =
+    [(BOLT, "m_nCPStartPnt", [PATH, "m_nStartControlPointNumber"], 0), (BOLT, "m_nCPEndPnt", [PATH, PATH_END], 1)];
+
+impl Change {
+    /// Points a change of an older format at where the setting is now, as the file itself is converted.
+    pub(crate) fn rename_settings(&mut self) {
+        let (Op::Set { at, .. } | Op::Reset { at }) = &mut self.op else { return };
+        let (On::Part { class, .. }, [Step::Field(name)]) = (&at.on, at.path.as_slice()) else { return };
+        let Some((.., to, unset)) = RENAMED.iter().find(|(c, old, ..)| c == class && old == name) else { return };
+        at.path = to.iter().map(|k| Step::Field((*k).into())).collect();
+        let value = Field::Int { value: *unset };
+        if let Op::Reset { at } = &self.op {
+            self.op = Op::Set { at: at.clone(), value: value.clone() };
+        }
+        if self.was == Some(Original::Unset) {
+            self.was = Some(Original::Stored { value: value.into() });
+        }
+    }
 }
 
 impl Op {

@@ -20,7 +20,7 @@ export const firstHero = (s: { whole_game?: boolean; heroes: string[]; all_heroe
 export const madeText = (changed: Iterable<{ path: string; own?: number }>) => [...changed].flatMap((x) => (x.own == null ? [] : `${x.path} ${x.own}`)).join();
 
 /** What the preview of an effect found; `key`: the effect and the state of the mod it was asked for. */
-export type Found = { key: string; paths: string[]; drawn: string[]; unread: number };
+export type Found = { key: string; paths: string[]; drawn: string[]; ends: number; unread: number };
 /** The files that "this effect" means. Null until they are known for the effect that is open: those of another must not be changed. */
 export const filesHere = (file: string | null, key: string, found: Found | null): string[] | null =>
   !file ? [] : found?.key !== key ? null : found.paths.length ? found.paths : [file];
@@ -29,6 +29,18 @@ export const filesHere = (file: string | null, key: string, found: Found | null)
 export function hiddenOf(drawn: string[], edits: ReadonlyMap<string, { hidden?: boolean }>): "all" | "some" | null {
   const n = drawn.filter((p) => edits.get(p)?.hidden).length;
   return !n ? null : n === drawn.length ? "all" : "some";
+}
+
+/** What is said where colours are applied about files that play only when the effect ends. */
+export const endsLine = (n: number): string | null =>
+  n ? `${n === 1 ? "1 file of it plays" : `${n} files of it play`} only when the effect ends. Apply, Hide and Undo change ${n === 1 ? "it" : "them"} too, but the preview may not show it. To see the ending, press "End it now" on the Effects page.` : null;
+
+/** What is said when no effect of the mod has a color; `bad`: some could not be read. */
+export function noColors(mine: Pick<Row, "colors" | "error">[]): { bad: boolean; text: string } | null {
+  if (!mine.length || mine.some((f) => (f.colors ?? 0) > 0)) return null;
+  const unread = mine.filter((f) => f.error);
+  if (unread.length) return { bad: true, text: `${unread.length} of ${mine.length} could not be read: ${unread[0].error}` };
+  return { bad: false, text: `${mine.length === 1 ? "The effect of your mod stores no color of its own, so there is nothing in it" : "The effects of your mod store no colors of their own, so there is nothing in them"} to recolor. The Effects page can give a part a color: open the effect there and press "Edit this effect".` };
 }
 
 /** What to do next while no effect is open. */

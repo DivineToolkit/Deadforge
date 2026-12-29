@@ -1,20 +1,34 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { setStartsGame, startsGame, watchStartsGame } from "../lib/startChoice";
 import { bringBack, saveEdits, useEditState } from "../lib/edits";
 import { editCall } from "../lib/editCall";
+import { LINGER, noted, wasCancelled } from "../lib/jobs";
+import { useSaidHere } from "../lib/saidHere";
+import { OnPage } from "../lib/onPage";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { modTitle, setModTitle } from "../pages/Library";
 import { ask } from "../lib/ask";
 import { fileCount } from "./fileTypes";
-import { packNotes, asideLine, backupChoices, backupsSize, editTotal, forSavesLine, freedText, freeQuestion, installedText, mb, movedText, packChoice, packLine, putBackMoves, type AddonsInfo, type Aside, type Choice } from "../lib/pack";
+import Safe from "./Safe";
+import { packNotes, asideLine, backupChoices, backupsSize, editTotal, forSavesLine, freedText, freeQuestion, installedText, mb, leftText, movedText, packChoice, packLine, putBackMoves, runningText, startText, type AddonsInfo, type Aside, type Choice } from "../lib/pack";
 
 type Kept = ReturnType<typeof backupChoices>[number];
+type Props = { refresh?: number; bare?: boolean };
+
+/** The panel fails alone: the page around it goes on. */
+export default function GameTest(props: Props) {
+  return (
+    <Safe panel>
+      <Panel {...props} />
+    </Safe>
+  );
+}
 
 /**
  * Pack the opened mod with every edit (voicelines and recolors) straight into the game's
  * addons folder, then start Deadlock. `refresh` changes when edits change.
  */
-export default function GameTest({ refresh = 0, bare = false }: { refresh?: number; bare?: boolean }) {
+function Panel({ refresh = 0, bare = false }: Props) {
   const [info, setInfo] = useState<AddonsInfo | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [choice, setChoice] = useState<Choice | null>(null);
@@ -34,11 +48,22 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
   const [busy, setBusy] = useState(false);
   // A model swap that leaves voice and UI to the game or to other mods. Off every time: it drops files.
   const [omitMedia, setOmitMedia] = useState(false);
-  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const [zipping, setZipping] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string; brief?: boolean } | null>(null);
+  // The panel is on several pages, and only the one that is shown can say what failed.
+  const failed = useSaidHere(useContext(OnPage));
+  useEffect(() => {
+    failed.showing("export", note?.text);
+    failed.showing("test", note?.text);
+  }, [note]);
   // What a pack did can land below the fold of a side column.
   const said = useRef<HTMLParagraphElement>(null);
-  useEffect(() => said.current?.scrollIntoView({ block: "nearest" }), [note]);
+  useEffect(() => void said.current?.scrollIntoView({ block: "nearest" }), [note]);
+  // A cancel is old news once other work runs.
+  useEffect(() => {
+    if (!note?.brief) return;
+    const t = setTimeout(() => setNote(null), LINGER.cancelled);
+    return () => clearTimeout(t);
+  }, [note]);
   // Nothing goes into the game until the changes are saved.
   const es = useEditState(refresh);
   const unsaved = !!es?.dirty;
@@ -59,13 +84,18 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     return () => window.removeEventListener("df-edits", load);
   }, [refresh]);
 
+  // Closed or started since the last look.
+  useEffect(() => {
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
+  }, []);
+
   /** A .zip for Deadlock Mod Manager ("Add Local Mod"). */
   async function exportDmm() {
     const base = (modName.trim() || "my_mod").replace(/[\\/:*?"<>|]+/g, "_");
     const out = await saveDialog({ title: "Export for Deadlock Mod Manager", defaultPath: `${base}.zip`, filters: [{ name: "Zip", extensions: ["zip"] }] });
     if (!out) return;
     setBusy(true);
-    setZipping(true);
     setNote(null);
     try {
       const r = await editCall("export_dmm", { output: out, pakName: name || null, omitBundledMedia: omitMedia });
@@ -75,10 +105,11 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
         text: `Exported ${r.path} (${fileCount(r.files)}, ${r.edited} edited, ${mb(r.bytes)}).${packNotes(r)} In Deadlock Mod Manager: Add Local Mod, drop this zip in, give it a name.`,
       });
     } catch (e) {
-      setNote({ ok: false, text: String(e) });
+      if (wasCancelled(e)) noted("export", "cancelled", e);
+      else failed.ended("export", e);
+      setNote(wasCancelled(e) ? { ok: true, text: "Export cancelled.", brief: true } : { ok: false, text: String(e) });
     } finally {
       setBusy(false);
-      setZipping(false);
     }
   }
 
@@ -88,10 +119,13 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     try {
       const r = await editCall("test_in_game", { name, launch, omitBundledMedia: omitMedia });
       setModTitle(name, modName.trim());
-      setNote({ ok: true, text: installedText(r, name) + (launch ? (r.launched ? " Starting Deadlock through Steam…" : " Could not start Steam: start Deadlock yourself.") : "") });
+      setNote({ ok: true, text: installedText(r, name) + startText(r, launch) });
       void load();
     } catch (e) {
-      setNote({ ok: false, text: String(e) });
+      if (wasCancelled(e)) noted("test", "cancelled", e);
+      else failed.ended("test", e);
+      setNote(wasCancelled(e) ? { ok: true, text: "Test in game cancelled.", brief: true } : { ok: false, text: String(e) });
+      void load();
     } finally {
       setBusy(false);
     }
@@ -112,7 +146,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     setNote(null);
     try {
       const r = await editCall("backup_restore", { pak, backup });
-      setNote({ ok: true, text: `${pak} is ${backup} again.` + (r.kept ? ` The file that was there is kept as ${r.kept}.` : "") + (r.moved ? movedText(r.ours) : "") });
+      setNote({ ok: true, text: `${pak} is ${backup} again.` + (r.kept ? ` The file that was there is kept as ${r.kept}.` : "") + leftText(r) + (r.moved ? movedText(r.ours) : "") });
       void load();
     } catch (e) {
       setNote({ ok: false, text: String(e) });
@@ -185,7 +219,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
           {!info.game && <p className="small muted">Files identical to the linked game are left out.</p>}
           <label className="small gt-save">
             Mod name{" "}
-            <input value={modName} placeholder="What is this mod called?" onChange={(e) => setModName(e.target.value)} />
+            <input value={modName} placeholder="Name your mod" onChange={(e) => setModName(e.target.value)} />
           </label>
           <label className="small gt-save">
             Save as{" "}
@@ -202,14 +236,14 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
           {existing && existing.name !== info.opened && !existing.mine && (
             <p className="small status">That file is another mod in your game. A copy of it is kept (see Backups below), but the mod stops loading until you put it back.</p>
           )}
-          {!info.opened && name === info.free && info.paks.length > 0 && (
+          {name === info.free && info.paks.length > 0 && (
             <p className="small muted">If another pak in addons changes the same files, the lower number wins.</p>
           )}
           <label className="small" title="For a model swap: leaves out the mod's own voicelines and UI images wherever the game has a file of the same name. Your edits and files with new names stay in.">
             <input type="checkbox" checked={omitMedia} onChange={(e) => setOmitMedia(e.target.checked)} /> leave out the mod's own voice and UI files
           </label>
           {strips && <p className="small status">This would remove them from the mod you have open. Pick another pak name to test it. The zip export is fine.</p>}
-          {info.running && <p className="small status">Deadlock is running. Close it first: it only reads addons when it starts, and it may hold the file.</p>}
+          {info.running && <p className="small status">{runningText(info, name)}</p>}
           {!info.enabled && <p className="small status">The game's gameinfo.gi does not load citadel/addons, so the game will not see the pack.</p>}
           {unsaved && (
             <div className="save-gate">
@@ -221,14 +255,15 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
           )}
           <div className="gt-row">
             <button className="primary" disabled={busy || unsaved || nothing || strips || !name || !modName.trim()} onClick={go} title={unsaved ? "Save your changes first (Ctrl+S)" : !modName.trim() ? "Name the mod first" : edits ? "" : "Install the existing mod files"}>
-            {busy && !zipping ? "Packing…" : launch ? "Pack and start Deadlock" : "Pack into addons"}
+            {launch && !info.running ? "Pack and start Deadlock" : "Pack into addons"}
           </button>
+            {!modName.trim() && !unsaved && !nothing && !strips && <span className="small muted">Name the mod first.</span>}
   <label className="small">
-            <input type="checkbox" checked={launch} onChange={(e) => setStartsGame(e.target.checked)} /> start Deadlock after
+            <input type="checkbox" checked={launch} disabled={info.running} onChange={(e) => setStartsGame(e.target.checked)} /> start Deadlock after
           </label>
           </div>
           <button className="ghost" disabled={busy || unsaved || nothing} onClick={exportDmm} title={unsaved ? "Save your changes first (Ctrl+S)" : "A .zip with your mod's VPK inside, for Deadlock Mod Manager's Add Local Mod (or to share)"}>
-            {zipping ? "Exporting…" : "Export for Mod Manager (.zip)…"}
+            Export for Mod Manager (.zip)…
           </button>
         </>
       )}

@@ -5,8 +5,9 @@ import { effectName } from "./list";
 import { lookText, usesText } from "./look";
 import { isShown, placeKey, toggled, type Shown } from "./shown";
 import Still from "./Still";
-import { leftOut, rowsOf, wayTo, type Node } from "./tree";
+import { leftOut, rowsOf, takenAt, type Node } from "./tree";
 import type { Taken } from "../effect-edit/taken";
+import { grouped } from "../lib/numbers";
 
 const PLAYS = {
   alike: { text: "plays as in the game", tag: "ok", hint: "Every part of it and of what it starts runs here by the game's rules" },
@@ -17,7 +18,7 @@ const PLAYS = {
 
 /** "5 exact, 1 missing" */
 function parts({ counts: n }: Node): string {
-  const all = [n.exact && `${n.exact} exact`, n.about && `${n.about} about right`, n.unsure && `${n.unsure} cannot say`, n.missing && `${n.missing} missing`].filter(Boolean);
+  const all = [n.exact && `${n.exact} exact`, n.about && `${n.about} about right`, n.unsure && `${n.unsure} not compared`, n.missing && `${n.missing} missing`].filter(Boolean);
   return all.join(", ") || "no parts that run";
 }
 
@@ -25,13 +26,15 @@ function Alive({ live, system }: { live: Live<number[]>; system: number }) {
   const n = useLive(live, (all) => all[system] ?? 0);
   return (
     <span className={"efx-alive" + (n ? "" : " none")} title="Particles alive now">
-      {n.toLocaleString("en")}
+      {grouped(n)}
     </span>
   );
 }
 
 type Props = {
   root: Node;
+  /** How the tags go with the verdict. */
+  note: string | null;
   /** Who the effect belongs to. */
   hero?: string;
   /** The system that is open on its own. */
@@ -46,7 +49,7 @@ type Props = {
   take: (t: Taken) => void;
 };
 
-export default function EffectTree({ root, hero, place, busy, open, together, parents, openPath, take }: Props) {
+export default function EffectTree({ root, note, hero, place, busy, open, together, parents, openPath, take }: Props) {
   const rows = rowsOf(root);
   const here = placeKey(place);
   return (
@@ -56,6 +59,7 @@ export default function EffectTree({ root, hero, place, busy, open, together, pa
         {hero && <span className="efx-hero">{hero}</span>}
       </h3>
       {rows.length > 1 && <p className="muted small">{together?.only.length ? "All play, and only this part is seen. Click another to see that alone." : together ? "All play together. The eye hides a system, the headphones leave only it." : "The game starts these with the effect. Click one to see it alone."}</p>}
+      {note && <p className="muted small">{note}</p>}
       <ul className="efx-tree" aria-label="Systems of this effect">
         {rows.map(({ node, place: at }) => {
           const key = placeKey(at);
@@ -107,6 +111,11 @@ export default function EffectTree({ root, hero, place, busy, open, together, pa
                     </span>
                   )}
                   {node.delay > 0 && <span className="tag">after {Number(node.delay.toFixed(2))} s</span>}
+                  {together && own != null && system == null && (
+                    <span className="tag" title={why ?? undefined}>
+                      not played
+                    </span>
+                  )}
                   {node.found && <span>{parts(node)}</span>}
                 </span>
               </div>
@@ -118,16 +127,11 @@ export default function EffectTree({ root, hero, place, busy, open, together, pa
                   </span>
                 )}
                 {node.found && at.length > 0 && (
-                  <button className="efx-mini" aria-label={`Take ${effectName(node.path)} for another effect`} title="Take it for another effect" onClick={() => take({ path: node.path, above: wayTo(root, at.slice(0, -1)).pop()?.path })}>
+                  <button className="efx-mini" aria-label={`Take ${effectName(node.path)} for another effect`} title="Take it for another effect" onClick={() => take(takenAt(root, at))}>
                     <Copy size={13} />
                   </button>
                 )}
               </span>
-              {together && own != null && system == null && (
-                <span className="tag" title={why ?? undefined}>
-                  not played
-                </span>
-              )}
             </li>
           );
         })}

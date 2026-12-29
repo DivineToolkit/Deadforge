@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::info::{Child, Counts, PartState, Plays};
 use crate::look::{self, Look};
-use crate::open::{child, judge_drawing, lower, mark_undrawn, mark_unseen, DARK};
+use crate::open::{child, judge_drawing, lower, mark_undrawn, mark_unseen, unrun, DARK};
 use crate::sim::Program;
 use crate::Files;
 
@@ -48,8 +48,8 @@ struct Glance {
 
 fn glance(path: &str, files: &dyn Files) -> Result<Glance, String> {
     let file = ParticleFile::read(&files.read(path)?).map_err(|e| format!("{path} cannot be read: {e}"))?;
-    let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?;
-    let mut lists = program.lists(&file);
+    let program = Program::build(&file).map_err(|e| unrun(path, e))?;
+    let mut lists = program.lists(&file, &[]);
     let drawers = program.drawers();
     let solids: Vec<usize> = program.solids().collect();
     if let Some(l) = lists.last_mut() {
@@ -143,6 +143,10 @@ pub struct Row {
     pub uses: Vec<u32>,
     /// The first file that holds the same as this one; itself when there is none before it.
     pub alike: u32,
+    /// A script of the game names it: see [`crate::driving::named`].
+    pub named: bool,
+    /// Those from which the game starts it when no script does, the likeliest first.
+    pub homes: Vec<u32>,
 }
 
 /// What effects are made of, to search in.
@@ -205,7 +209,8 @@ pub fn read_entries(paths: &[String], files: &dyn Files, told: &(dyn Fn(usize) +
 }
 
 impl Index {
-    pub fn new(all: Vec<(String, Entry)>) -> Index {
+    /// `named`: the effects that the scripts of the game name.
+    pub fn new(all: Vec<(String, Entry)>, named: &BTreeSet<String>) -> Index {
         let numbers: HashMap<&str, u32> = all.iter().enumerate().map(|(i, (p, _))| (p.as_str(), i as u32)).collect();
         let read = || all.iter().filter_map(|(_, e)| e.0.as_ref());
         let classes: Vec<&str> = read().flat_map(|r| &r.classes).map(String::as_str).collect::<BTreeSet<_>>().into_iter().collect();
@@ -222,6 +227,8 @@ impl Index {
                 look: Look::default(),
                 uses: Vec::new(),
                 alike: i as u32,
+                named: named.contains(path),
+                homes: Vec::new(),
             };
             own.push(e.as_ref().map_or(Some(Plays::Nothing), |r| r.plays));
             if let Some(r) = e {
@@ -242,6 +249,7 @@ impl Index {
             r.plays = p.unwrap_or(Plays::Nothing);
             r.look.points = n;
         }
+        crate::homes::fill(&mut rows);
         let owned = |all: Vec<&str>| all.into_iter().map(str::to_owned).collect();
         Index { classes: owned(classes), uses: owned(uses), files: rows }
     }

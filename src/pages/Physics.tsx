@@ -8,7 +8,9 @@ import { editCall } from "../lib/editCall";
 import { notPut } from "../lib/pending";
 import { toast } from "../lib/toast";
 import { ask } from "../lib/ask";
+import type { HeroNames } from "../lib/commands.gen";
 import { heroCode, useHeroNames } from "../lib/heroes";
+import { listRank, tellApart } from "../lib/modelHeroes";
 import { decideLeave } from "../lib/leave";
 import { useUndoable } from "../lib/undo";
 import { AddedPhysics, AddPhysicsEditor, AddPhysicsList, chainsOf, hasOwnCloth, looseBody, type AddInfo } from "../components/AddPhysics";
@@ -26,7 +28,7 @@ import { DEFAULT_GROUP, type PhysicsClip, type AddChain, type GroupSetting, type
 // three.js is big: only load it when this page shows a model.
 const PhysicsViewer = lazy(() => import("../components/PhysicsViewer"));
 
-type PhysModel = { path: string; dynamic: number; origin: "mod" | "game"; error?: string };
+type PhysModel = { path: string; dynamic: number; origin: "mod" | "game"; not_main?: boolean; error?: string };
 
 type Summary = { clips: ClipInfo[]; constraints?: BoneConstraint[] };
 
@@ -61,10 +63,10 @@ const addedKey = (s: PhysSettings) => JSON.stringify([s.added, s.added_body, s.l
 
 const modelName = (p: string) => p.split("/").pop()!.replace(".vmdl_c", "");
 /** "Geist (geist)" for a hero's main model, "Geist: hat" for another file of the hero, else the file's name. */
-function modelLabel(path: string, names: Record<string, string>): string {
+function modelLabel(path: string, names: HeroNames): string {
   const file = modelName(path);
   const folder = path.match(/^models\/heroes[^/]*\/([^/]+)\//)?.[1];
-  const hero = folder && names[heroCode(folder, names)];
+  const hero = folder && names.shown[heroCode(folder, names)];
   if (!hero) return file;
   return file === folder || heroCode(file, names) === heroCode(folder, names) ? `${hero} (${file})` : `${hero}: ${file}`;
 }
@@ -154,6 +156,15 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
     const list = clips;
     return q ? list.filter((c) => c.name.toLowerCase().includes(q) || c.index === clipIdx) : list;
   }, [clips, clipFilter, clipIdx]);
+
+  // Heroes first: the props outnumber them.
+  const listed = useMemo(
+    () =>
+      models &&
+      [...models].sort((a, b) => listRank(a, names, heroCode) - listRank(b, names, heroCode) || modelLabel(a.path, names).localeCompare(modelLabel(b.path, names))),
+    [models, names],
+  );
+  const labels = useMemo(() => tellApart((models ?? []).map((m) => m.path), (p) => modelLabel(p, names)), [models, names]);
 
   const dirty = JSON.stringify(clean(settings)) !== JSON.stringify(clean(whole(JSON.parse(saved || "{}"))));
 
@@ -374,11 +385,25 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   };
   const modelItems = useMemo(
     () =>
-      (models ?? [])
-        .map((m) => ({ m, name: modelLabel(m.path, names) }))
+      (listed ?? [])
+        .map((m) => ({ m, name: labels.get(m.path) ?? modelLabel(m.path, names) }))
         .filter(({ m, name }) => namesMatch(modelFind.trim(), [name, m.path]))
-        .map(({ m, name }): ListItem => ({ id: m.path, name, title: m.path, group: m.origin === "mod" ? "In my mod" : "Heroes of the game", sub: m.dynamic ? count(m.dynamic, "moving point") : "no physics yet", tags: m.error ? <span className="tag bad" title={m.error}>!</span> : undefined })),
-    [models, modelFind, names],
+        .map(
+          ({ m, name }): ListItem => ({
+            id: m.path,
+            name,
+            title: m.path,
+            group: m.origin === "mod" ? "In my mod" : "Models of the game",
+            sub: m.dynamic ? count(m.dynamic, "moving point") : "no physics yet",
+            tags: (
+              <>
+                {m.not_main && <span className="tag" title="The game's hero data names another file as this hero's model, or no hero has this one. It can be an older model, or a form a hero takes.">not a main model</span>}
+                {m.error && <span className="tag bad" title={m.error}>!</span>}
+              </>
+            ),
+          }),
+        ),
+    [listed, labels, modelFind, names],
   );
   // The picked part is brought into view in the list.
   useEffect(() => {
@@ -397,7 +422,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
           <div className="phys-chosen">
             <span>
               <small>Model</small>
-              <b title={path}>{modelLabel(path, names)}</b>
+              <b title={path}>{labels.get(path) ?? modelLabel(path, names)}</b>
             </span>
             <button className="small-btn" onClick={() => setChoosing(true)}>
               Change
@@ -551,7 +576,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
         {path && (
           <>
             <div className="phys-head">
-              <strong title={path}>{modelLabel(path, names)}</strong>
+              <strong title={path}>{labels.get(path) ?? modelLabel(path, names)}</strong>
               <ShaderToggle />
               {stats && (
                 <span className="muted small">

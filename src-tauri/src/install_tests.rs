@@ -2096,6 +2096,80 @@ fn the_watcher_looks_again_after_a_switch() {
     assert_eq!(super::backups::opened_path(s, &open), off);
 }
 
+/// The pack in addons has the changes in it already: read as the mod, it would get them twice.
+#[test]
+fn an_update_of_the_game_goes_under_the_open_mod() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    shift(&h);
+    install(&h, "pak05_dir.vpk");
+    let shifted = color(&h);
+    let mut watch = super::Watch::default();
+    let mut looks = || [(); 3].map(|()| watch.look(&h.state()));
+    assert_eq!(looks(), [None, None, None]);
+    let game = |text: &[u8]| f.game(vec![(EFFECT.into(), effect([1, 2, 3])), ("a/of_today.txt".into(), text.to_vec())]);
+    game(b"new");
+    assert_eq!(looks(), [None, Some(f.game_vpk()), None]);
+    let read = || super::view(&h.state()).unwrap().current("a/of_today.txt").unwrap().to_vec();
+    assert_eq!((read(), color(&h)), (b"new".to_vec(), shifted.clone()));
+    // The pack is still known as ours.
+    shift(&h);
+    install(&h, "pak05_dir.vpk");
+    assert_eq!((packed_color(&pak), backups(&pak, &[]).len()), (shifted, 1));
+    game(b"newer");
+    assert_eq!(looks(), [None, Some(f.game_vpk()), None]);
+    assert_eq!(read(), b"newer");
+}
+
+/// Before the watcher looked for the first time.
+#[test]
+fn a_file_changed_right_after_it_was_opened_is_read_again() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let h = Harness::new();
+    let mut watch = super::Watch::default();
+    let mut looks = || [(); 3].map(|()| watch.look(&h.state()));
+    let game = |text: &[u8]| f.game(vec![(EFFECT.into(), effect([1, 2, 3])), ("a/of_today.txt".into(), text.to_vec())]);
+    let read = || super::view(&h.state()).unwrap().current("a/of_today.txt").unwrap().to_vec();
+    open(&h, &f, &pak);
+    game(b"new");
+    assert_eq!(looks(), [None, Some(f.game_vpk()), None]);
+    assert_eq!(read(), b"new");
+    // Opened again after an update nobody looked at: what is shown is new already.
+    game(b"newer");
+    open(&h, &f, &pak);
+    assert_eq!((looks(), read()), ([None, None, None], b"newer".to_vec()));
+    // The mod itself.
+    open(&h, &f, &pak);
+    let other = [10, 200, 90];
+    s2_vpk::write_vpk(&pak, &[(EFFECT.into(), effect(other))]).unwrap();
+    assert_eq!(looks(), [None, Some(pak.clone()), None]);
+    assert_eq!(color(&h), other.map(|c| c as f64));
+}
+
+#[test]
+fn a_file_of_the_same_size_and_time_as_our_pack_is_kept() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let h = Harness::new();
+    open(&h, &f, &f.a_mod("one_dir.vpk"));
+    mute(&h, LINE);
+    install(&h, "pak05_dir.vpk");
+    let pak = f.addons().join("pak05_dir.vpk");
+    let ours = std::fs::metadata(&pak).unwrap();
+    let theirs = vec![7; ours.len() as usize];
+    let next = f.addons().join("next");
+    std::fs::write(&next, &theirs).unwrap();
+    std::fs::File::options().write(true).open(&next).unwrap().set_modified(ours.modified().unwrap()).unwrap();
+    std::fs::rename(&next, &pak).unwrap();
+    install(&h, "pak05_dir.vpk");
+    assert_eq!(backups(&pak, &theirs), [("pak05_dir.vpk.bak".to_string(), true)]);
+}
+
 /// Writes `bytes` to `p` at step `at` of what comes next.
 fn lands_at(at: usize, p: &Path, bytes: &'static [u8]) -> Steps {
     let (p, mut n) = (p.to_path_buf(), 0);
@@ -3045,4 +3119,488 @@ fn a_window_that_has_a_mods_saves_has_them_where_the_mod_moves_to() {
     assert!(free(&pak));
     toggle(&h, &f, "_disabled/pak05_dir.vpk", true);
     assert!(!free(&pak) && free(&off));
+}
+
+#[test]
+fn saves_another_window_has_where_a_mod_moves_to_are_left_alone() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let off = f.addons().join("_disabled").join("pak05_dir.vpk");
+    std::fs::create_dir_all(off.parent().unwrap()).unwrap();
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    mute(&h, LINE);
+    h.call("edits_save", json!({})).ok();
+    let (old, new) = (crate::extra::save_dir_for(&pak), crate::extra::save_dir_for(&off));
+    // Another Deadforge has the saves of the new place.
+    let locks = new.parent().unwrap().parent().unwrap().join("locks");
+    std::fs::create_dir_all(&locks).unwrap();
+    let other = std::fs::File::create(locks.join(format!("{}.lock", new.file_name().unwrap().to_str().unwrap()))).unwrap();
+    other.lock().unwrap();
+    let e = error(h.call("library_toggle", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "enable": false })));
+    assert!(e.contains("but not its saved changes") && e.contains("another Deadforge"), "{e}");
+    assert_eq!((crate::saves::count(&old), new.join("manifest.json").exists()), (Some(1), false));
+    // One that was set aside is told of too.
+    toggle(&h, &f, "_disabled/pak05_dir.vpk", true);
+    crate::saves::set_aside(&old).unwrap();
+    let e = error(h.call("library_toggle", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "enable": false })));
+    assert!(e.contains("but not its saved changes"), "{e}");
+}
+
+#[test]
+fn a_mod_without_saved_changes_tells_only_of_notes_left_behind() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let off = f.addons().join("_disabled").join("pak05_dir.vpk");
+    std::fs::create_dir_all(off.parent().unwrap()).unwrap();
+    let (old, new) = (crate::extra::save_dir_for(&pak), crate::extra::save_dir_for(&off));
+    let locks = new.parent().unwrap().parent().unwrap().join("locks");
+    std::fs::create_dir_all(&locks).unwrap();
+    let other = std::fs::File::create(locks.join(format!("{}.lock", new.file_name().unwrap().to_str().unwrap()))).unwrap();
+    other.lock().unwrap();
+    let h = Harness::new();
+    toggle(&h, &f, "pak05_dir.vpk", false);
+    toggle(&h, &f, "_disabled/pak05_dir.vpk", true);
+    // Notes of our packs are no saved changes, but they stay behind.
+    open(&h, &f, &pak);
+    mute(&h, LINE);
+    install(&h, "pak05_dir.vpk");
+    let notes = old.join("installed.json");
+    let noted = std::fs::read(&notes).unwrap();
+    std::fs::remove_file(old.join("manifest.json")).unwrap();
+    let e = error(h.call("library_toggle", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "enable": false })));
+    assert!(e.starts_with("pak05_dir.vpk was moved to pak05_dir.vpk, but not the notes about its packs: another Deadforge"), "{e}");
+    assert!(e.ends_with(&format!("The notes are still in {}.", notes.display())) && !e.contains("saved changes"), "{e}");
+    assert!(off.exists() && std::fs::read(&notes).unwrap() == noted && !new.exists());
+    // Once the other window is gone they go along again.
+    drop(other);
+    toggle(&h, &f, "_disabled/pak05_dir.vpk", true);
+    toggle(&h, &f, "pak05_dir.vpk", false);
+    assert!(std::fs::read(new.join("installed.json")).unwrap() == noted && !notes.exists());
+}
+
+#[test]
+fn a_switch_takes_the_first_number_with_no_file_at_all() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (_, bytes) = downloaded(&f, "pak05_dir.vpk");
+    let off = f.addons().join("_disabled");
+    std::fs::create_dir_all(&off).unwrap();
+    let there = ["PAK02_dir.vpk", "pak01_000.vpk", "pak05_000.vpk"];
+    for n in there {
+        std::fs::write(off.join(n), n).unwrap();
+    }
+    assert_eq!(toggle(&Harness::new(), &f, "pak05_dir.vpk", false), "_disabled/pak03_dir.vpk");
+    assert!(std::fs::read(off.join("pak03_dir.vpk")).unwrap() == bytes);
+    assert!(there.iter().all(|n| std::fs::read(off.join(n)).unwrap() == n.as_bytes()));
+}
+
+#[test]
+fn a_switch_without_a_free_number_moves_nothing() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    downloaded(&f, "pak05_dir.vpk");
+    let off = f.addons().join("_disabled");
+    std::fs::create_dir_all(&off).unwrap();
+    for n in 1..=99 {
+        std::fs::write(off.join(format!("pak{n:02}_dir.vpk")), b"another mod").unwrap();
+    }
+    let before = all_files(&f);
+    let e = error(Harness::new().call("library_toggle", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "enable": false })));
+    assert_eq!((e.as_str(), all_files(&f)), ("no free pak number left", before));
+}
+
+#[test]
+fn a_zip_that_fails_leaves_the_older_one() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    in_parts(&f, "pak05_dir.vpk");
+    let out = f.0.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let zip = out.join("mod.zip");
+    std::fs::write(&zip, b"old").unwrap();
+    use std::os::windows::fs::OpenOptionsExt;
+    let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(f.addons().join("pak05_000.vpk")).unwrap();
+    let export = || Harness::new().call("library_export", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "output": zip }));
+    let e = error(export());
+    assert!(e.starts_with("pak05_000.vpk: "), "{e}");
+    assert_eq!((std::fs::read(&zip).unwrap(), std::fs::read_dir(&out).unwrap().count()), (b"old".to_vec(), 1));
+    drop(lock);
+    let size = export().ok().as_u64().unwrap();
+    assert_eq!((std::fs::metadata(&zip).unwrap().len(), std::fs::read_dir(&out).unwrap().count()), (size, 1));
+}
+
+#[test]
+fn the_library_calls_no_mod_torn_while_files_are_moved() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    in_parts(&f, "pak05_dir.vpk");
+    let off = f.addons().join("_disabled");
+    std::fs::create_dir_all(&off).unwrap();
+    std::fs::rename(f.addons().join("pak05_000.vpk"), off.join("pak05_000.vpk")).unwrap();
+    let h = Harness::new();
+    let scan = || h.call("library_scan", json!({ "gameVpk": f.game_vpk() })).ok()["paks"][0].clone();
+    let state = h.state();
+    let moving = held(&state.files);
+    let seen = scan();
+    assert_eq!((&seen["id"], seen.get("torn")), (&json!("pak05_dir.vpk"), None));
+    drop(moving);
+    assert_eq!(scan()["torn"]["ready"], true);
+}
+
+#[test]
+fn a_switch_of_a_mod_that_is_gone_moves_nothing() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let pak = in_parts(&f, "pak05_dir.vpk");
+    session(&f, &pak, |h| {
+        shift(h);
+        save(h);
+    });
+    std::fs::rename(&pak, f.0.join("taken_dir.vpk")).unwrap();
+    let e = error(Harness::new().call("library_toggle", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "enable": false })));
+    assert_eq!(e, "pak05_dir.vpk: not found in the addons folder");
+    assert_eq!(all_files(&f), [vec!["pak05_000.vpk".to_string()], vec![]]);
+    std::fs::rename(f.0.join("taken_dir.vpk"), &pak).unwrap();
+    assert_eq!(session(&f, &pak, state)["saved"], true);
+}
+
+#[test]
+fn a_zip_never_goes_over_the_mod_nor_takes_a_file_from_elsewhere() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let on = f.addons();
+    let paks = [in_parts(&f, "pak05_dir.vpk"), on.join("pak05_000.vpk")];
+    let bytes = paks.clone().map(|p| std::fs::read(p).unwrap());
+    let export = |id: &Path, out: &Path| error(Harness::new().call("library_export", json!({ "dir": on, "id": id, "output": out })));
+    for p in &paks {
+        assert_eq!(export(Path::new("pak05_dir.vpk"), p), "pick another file than the mod itself");
+    }
+    assert!(paks.clone().map(|p| std::fs::read(p).unwrap()) == bytes);
+    let other = f.0.join("pak07_dir.vpk");
+    std::fs::copy(&paks[0], &other).unwrap();
+    let zip = f.0.join("mod.zip");
+    assert!(export(&other, &zip).ends_with("not found in the addons folder"));
+    assert!(!zip.exists());
+}
+
+#[test]
+fn a_torn_mod_is_not_zipped_without_its_data() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    in_parts(&f, "pak05_dir.vpk");
+    let off = f.addons().join("_disabled");
+    std::fs::create_dir_all(&off).unwrap();
+    std::fs::rename(f.addons().join("pak05_000.vpk"), off.join("pak05_000.vpk")).unwrap();
+    let zip = f.0.join("mod.zip");
+    let e = error(Harness::new().call("library_export", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "output": zip })));
+    assert!(e.starts_with("pak05_dir.vpk was not zipped. ") && e.contains(&torn_mods(&f)[0].1) && e.contains("Put it together"), "{e}");
+    assert!(!zip.exists());
+}
+
+/// Whether a file beside `pak`, but not `pak` itself, has these bytes.
+fn is_kept(pak: &Path, bytes: &[u8]) -> bool {
+    files_in(pak.parent().unwrap()).iter().map(|n| pak.with_file_name(n)).any(|p| p != pak && std::fs::read(p).unwrap() == bytes)
+}
+
+/// Window A made the only backup, B counts on it, and then A is stopped.
+#[test]
+fn a_stopped_test_pack_leaves_the_backup_another_window_counts_on() {
+    use std::sync::{mpsc::channel, Mutex};
+    use tauri::{Listener, Manager};
+    let _alone = held(&seams::ALONE);
+    let soon = std::time::Duration::from_secs(60);
+    // With another mod open in B, and with this one.
+    for over in [false, true] {
+        let f = Files::new();
+        let (pak, theirs) = downloaded(&f, "pak05_dir.vpk");
+        let test = json!({ "name": "pak05_dir.vpk", "launch": false });
+        let (f, pak, test) = (&f, &pak, &test);
+        let ((copied, a_copied), (packed, b_packed), (stopped, a_stopped)) = (channel(), channel(), channel::<()>());
+        let r = std::thread::scope(|s| {
+            let b = s.spawn(move || {
+                let h = Harness::new();
+                open(&h, f, &if over { pak.clone() } else { with_effect(f, "two_dir.vpk") });
+                shift(&h);
+                a_copied.recv_timeout(soon).unwrap();
+                let wait = move || {
+                    packed.send(()).unwrap();
+                    a_stopped.recv_timeout(soon).unwrap();
+                };
+                *held(&seams::BEFORE_RENAME) = Some((pak.clone(), Box::new(wait)));
+                h.call("test_in_game", test.clone()).ok().clone()
+            });
+            let a = Harness::new();
+            open(&a, f, &with_effect(f, "one_dir.vpk"));
+            let (app, first) = (a.window(), Mutex::new(Some((copied, b_packed))));
+            a.window().listen_any("job", move |e| {
+                let Some((copied, b_packed)) = held(&first).take() else { return };
+                copied.send(()).unwrap();
+                b_packed.recv_timeout(soon).unwrap();
+                let e: Value = serde_json::from_str(e.payload()).unwrap();
+                app.state::<crate::jobs::Jobs>().cancel(e["id"].as_u64().unwrap());
+            });
+            assert_eq!(error(a.call("test_in_game", test.clone())), "Cancelled.");
+            stopped.send(()).unwrap();
+            b.join().unwrap()
+        });
+        assert!(is_kept(pak, &theirs), "the mod is gone (over the open one: {over}): {:?}", files_in(&f.addons()));
+        assert!(std::fs::read(r["backup"].as_str().unwrap()).unwrap() == theirs, "{r}");
+    }
+}
+
+/// The backup is deleted, or something else is in it, while the pack is written.
+#[test]
+fn a_mod_whose_backup_is_lost_meanwhile_is_kept_and_told() {
+    let _alone = held(&seams::ALONE);
+    for over in [false, true] {
+        for gone in [false, true] {
+            let f = Files::new();
+            let (pak, theirs) = downloaded(&f, "pak05_dir.vpk");
+            let lose = |pak: &Path, copy: &str| {
+                let copy = pak.with_file_name(copy);
+                let lost = move || if gone { std::fs::remove_file(copy).unwrap() } else { std::fs::write(copy, b"another").unwrap() };
+                *held(&seams::BEFORE_RENAME) = Some((pak.to_path_buf(), Box::new(lost)));
+            };
+            let h = Harness::new();
+            open(&h, &f, &if over { pak.clone() } else { with_effect(&f, "one_dir.vpk") });
+            shift(&h);
+            lose(&pak, "pak05_dir.vpk.bak");
+            let r = pack_now(&h);
+            let at = PathBuf::from(r["backup"].as_str().unwrap());
+            assert!(at != pak && std::fs::read(&at).is_ok_and(|b| b == theirs), "over {over}, gone {gone}: {r}");
+            assert_eq!(packed_color(&pak), color(&h));
+            if over {
+                // The edits lie on the mod, not on what came to its first backup.
+                assert_eq!(held(&h.state().replaced).as_ref().unwrap().original, at);
+                edit(&h, "vfx_revert", json!({ "paths": null })).ok();
+                assert_eq!(color(&h), own());
+            }
+            // The same while a backup is put back.
+            let (pak, theirs) = downloaded(&f, "pak06_dir.vpk");
+            s2_vpk::write_vpk(f.addons().join("pak06_dir.vpk.bak"), &[(EFFECT.into(), effect([1, 2, 3]))]).unwrap();
+            lose(&pak, "pak06_dir.vpk.bak2");
+            let r = h.call("backup_restore", json!({ "pak": "pak06_dir.vpk", "backup": "pak06_dir.vpk.bak" })).ok().clone();
+            assert!(std::fs::read(r["kept"].as_str().unwrap()).is_ok_and(|b| b == theirs), "gone {gone}: {r}");
+            assert_eq!(packed_color(&pak), [1.0, 2.0, 3.0]);
+        }
+    }
+}
+
+/// A virus scanner opens the replaced file and does not let go of it.
+#[test]
+#[cfg(windows)]
+fn a_replaced_file_that_can_not_be_deleted_is_told() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let _alone = held(&seams::ALONE);
+    let scan = || {
+        let mut open = Vec::new();
+        *held(&seams::BEFORE_DELETE) = Some(Box::new(move |p| {
+            if open.is_empty() {
+                open.push(std::fs::OpenOptions::new().read(true).share_mode(1).open(p).unwrap());
+            }
+        }));
+    };
+    let is_told = |r: &Value, pak: &Path, copy: &str, theirs: &[u8]| {
+        *held(&seams::BEFORE_DELETE) = None;
+        let left = r["left"].as_str().map(PathBuf::from).unwrap_or_else(|| panic!("not told: {r}, {:?}", files_in(pak.parent().unwrap())));
+        let copy = Path::new(r[copy].as_str().unwrap());
+        assert!(left != copy && left != pak, "{r}");
+        assert!([&left, copy].iter().all(|p| std::fs::read(p).unwrap() == theirs), "{r}");
+    };
+    for over in [false, true] {
+        let f = Files::new();
+        let (pak, theirs) = downloaded(&f, "pak05_dir.vpk");
+        let h = Harness::new();
+        open(&h, &f, &if over { pak.clone() } else { with_effect(&f, "one_dir.vpk") });
+        shift(&h);
+        scan();
+        is_told(&pack_now(&h), &pak, "backup", &theirs);
+        assert_eq!(packed_color(&pak), color(&h));
+        // The same while a backup is put back.
+        let (pak, theirs) = downloaded(&f, "pak06_dir.vpk");
+        s2_vpk::write_vpk(f.addons().join("pak06_dir.vpk.bak"), &[(EFFECT.into(), effect([1, 2, 3]))]).unwrap();
+        scan();
+        let r = h.call("backup_restore", json!({ "pak": "pak06_dir.vpk", "backup": "pak06_dir.vpk.bak" })).ok().clone();
+        is_told(&r, &pak, "kept", &theirs);
+        assert_eq!(packed_color(&pak), [1.0, 2.0, 3.0]);
+        assert_eq!(pack_now(&h).get("left"), None);
+    }
+}
+
+/// A Deadlock that was started this many minutes ago; none runs any more when it is dropped.
+struct Game;
+
+impl Game {
+    fn started(minutes_ago: u64) -> Game {
+        Game.again(minutes_ago)
+    }
+
+    fn again(self, minutes_ago: u64) -> Game {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        *held(&seams::DEADLOCK) = Some(now - minutes_ago * 60_000);
+        self
+    }
+}
+
+impl Drop for Game {
+    fn drop(&mut self) {
+        *held(&seams::DEADLOCK) = None;
+    }
+}
+
+#[test]
+fn a_running_game_keeps_the_paks_it_loaded_and_leaves_new_names_free() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, theirs) = downloaded(&f, "pak05_dir.vpk");
+    std::fs::copy(&pak, f.addons().join("pak05_dir.vpk.bak")).unwrap();
+    let h = Harness::new();
+    open(&h, &f, &with_effect(&f, "one_dir.vpk"));
+    shift(&h);
+    save(&h);
+    let pack = |name: &str| h.call("test_in_game", json!({ "name": name, "launch": false }));
+    let is_held = |name: &str| {
+        let i = h.call("game_addons", json!({})).ok().clone();
+        let p = i["paks"].as_array().unwrap().iter().find(|p| p["name"] == name).unwrap().clone();
+        (i["running"] == true, p["held"] == true)
+    };
+    let refused = |r| {
+        let e = error(r);
+        assert!(e.contains("Deadlock is running and may have pak0") && e.contains("not replaced"), "{e}");
+    };
+    assert_eq!(is_held("pak05_dir.vpk"), (false, false));
+    let there = files_in(&f.addons());
+    let game = Game::started(0);
+    assert_eq!(is_held("pak05_dir.vpk"), (true, true));
+    refused(pack("pak05_dir.vpk"));
+    refused(h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": "pak05_dir.vpk.bak" })));
+    assert_eq!(files_in(&f.addons()), there, "refused before anything is written");
+    assert!(std::fs::read(&pak).unwrap() == theirs);
+
+    // A new name, which a game that is still loading may have taken.
+    assert_eq!(pack("pak06_dir.vpk").ok()["running"], true);
+    assert_eq!(packed_color(&f.addons().join("pak06_dir.vpk")), color(&h));
+    refused(pack("pak06_dir.vpk"));
+    // It came long after this game was started; the other mod may have been swapped by anybody.
+    let game = game.again(10);
+    assert_eq!((is_held("pak06_dir.vpk"), is_held("pak05_dir.vpk")), ((true, false), (true, true)));
+    pack("pak06_dir.vpk").ok();
+    refused(pack("pak05_dir.vpk"));
+    drop(game);
+    assert_eq!(pack("pak05_dir.vpk").ok().get("running"), None);
+}
+
+#[test]
+fn a_game_started_while_packing_keeps_its_pak_whole() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, theirs) = downloaded(&f, "pak05_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &with_effect(&f, "one_dir.vpk"));
+    shift(&h);
+    save(&h);
+    let game = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let starts = game.clone();
+    *held(&seams::BEFORE_RENAME) = Some((pak.clone(), Box::new(move || *held(&starts) = Some(Game::started(0)))));
+    let e = error(h.call("test_in_game", json!({ "name": "pak05_dir.vpk", "launch": false })));
+    assert!(e.contains("Deadlock is running"), "{e}");
+    assert!(held(&game).take().is_some());
+    assert!(std::fs::read(&pak).unwrap() == theirs);
+    assert_eq!(files_in(&f.addons()), ["pak05_dir.vpk", "pak05_dir.vpk.bak"], "no half-written pack is left");
+}
+
+/// Every way to write a pack to a file the creator picks.
+#[test]
+fn no_route_writes_over_a_pak_the_running_game_may_hold() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let on = f.addons();
+    let model = ("models/a.vmdl_c".to_string(), crate::packing::tests::compiled(&[]));
+    f.game(vec![model, (EFFECT.into(), effect([1, 2, 3]))]);
+    let (pak, theirs) = downloaded(&f, "pak05_dir.vpk");
+    downloaded(&f, "pak07_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &with_effect(&f, "one_dir.vpk"));
+    h.call("extractor_open", json!({ "path": f.game_vpk() })).ok();
+    shift(&h);
+    save(&h);
+    let there = files_in(&on);
+    let mut game = Game::started(0);
+    let routes = [
+        ("pack_vpk", json!({ "onlyEdits": true })),
+        ("extract_vpk", json!({ "paths": [EFFECT], "folders": [] })),
+        ("library_vpk", json!({ "dir": on, "id": "pak07_dir.vpk" })),
+        ("extractor_vpk", json!({ "paths": ["models/a.vmdl_c"] })),
+        ("export_dmm", json!({})),
+        ("library_export", json!({ "dir": on, "id": "pak07_dir.vpk" })),
+    ];
+    let to = |args: &Value, out: &Path| {
+        let mut args = args.clone();
+        args["output"] = json!(out);
+        args
+    };
+    for (cmd, args) in &routes {
+        // However the path is written.
+        for out in [pak.clone(), f.0.join("mods").join("..").join(pak.strip_prefix(&f.0).unwrap()), on.join("PAK05_dir.vpk")] {
+            let e = error(h.call(cmd, to(args, &out)));
+            assert!(e.contains("Deadlock is running and may have") && e.contains("not replaced"), "{cmd}: {e}");
+        }
+        assert!(std::fs::read(&pak).unwrap() == theirs && files_in(&on) == there, "{cmd}: {:?}", files_in(&on));
+    }
+    for (n, (cmd, args)) in routes.iter().take(4).enumerate() {
+        // A new name; again when the game has been running for long; and a file elsewhere at any time.
+        let new = on.join(format!("pak{}_dir.vpk", 11 + n));
+        game = game.again(0);
+        h.call(cmd, to(args, &new)).ok();
+        error(h.call(cmd, to(args, &new)));
+        game = game.again(10);
+        h.call(cmd, to(args, &new)).ok();
+        game = game.again(0);
+        let other = f.0.join("mods").join("pak05_dir.vpk");
+        for _ in 0..2 {
+            h.call(cmd, to(args, &other)).ok();
+        }
+    }
+    drop(game);
+    for (cmd, args) in routes.iter().take(4) {
+        h.call(cmd, to(args, &pak)).ok();
+    }
+}
+
+#[test]
+fn a_running_game_lets_a_mod_be_turned_on_but_not_off() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (on, off) = (f.addons(), f.addons().join("_disabled"));
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    downloaded(&f, "pak07_dir.vpk");
+    let h = Harness::new();
+    let turn = |id: &str, enable: bool| h.call("library_toggle", json!({ "dir": on, "id": id, "enable": enable }));
+    let r = turn("pak07_dir.vpk", false).ok().clone();
+    assert!(!r["moved"].as_str().unwrap().contains("Deadlock"), "{r}");
+    let refused = |r| {
+        let e = error(r);
+        assert!(e.contains("Deadlock is running and may have pak0") && e.contains("not turned off. Close Deadlock first."), "{e}");
+    };
+
+    let game = Game::started(10);
+    refused(turn("pak05_dir.vpk", false));
+    assert!(pak.is_file() && files_in(&off) == ["pak07_dir.vpk"]);
+    let r = turn("_disabled/pak07_dir.vpk", true).ok().clone();
+    assert_eq!(r["id"], "pak07_dir.vpk");
+    assert!(r["moved"].as_str().unwrap().ends_with("Deadlock is running: it will see this after you restart it."), "{r}");
+    // Its file is old, but this game was running when it came.
+    turn("pak07_dir.vpk", false).ok();
+    turn("_disabled/pak07_dir.vpk", true).ok();
+    // The game was restarted: now it has it.
+    let game = game.again(0);
+    refused(turn("pak07_dir.vpk", false));
+    let e = error(h.call("library_put_together", json!({ "dir": on, "id": "pak05_dir.vpk" })));
+    assert!(e.contains("Deadlock is running") && e.contains("not moved"), "{e}");
+    drop(game);
+    turn("pak05_dir.vpk", false).ok();
+    assert_eq!(files_in(&on), ["pak07_dir.vpk"]);
 }

@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BackSide, BoxGeometry, Color, CustomBlending, CustomToneMapping, DirectionalLight, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, OneFactor, PerspectiveCamera, Scene, ShaderChunk, ShaderLib, SRGBColorSpace, Texture } from "three";
+import { BackSide, BoxGeometry, Color, CustomBlending, CustomToneMapping, DirectionalLight, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, NotEqualStencilFunc, OneFactor, PerspectiveCamera, Scene, ShaderChunk, ShaderLib, SrcColorFactor, SRGBColorSpace, Texture, ZeroFactor } from "three";
 import { characterShader } from "../src/components/characterShader.ts";
-import { cover, depth, DEPTH_LAYER, gameLight, GLASS_LAYER, LIGHT, screen } from "../src/components/gameLight.ts";
+import { cover, cuts, depth, DEPTH_LAYER, gameLight, GLASS_LAYER, LIGHT, screen } from "../src/components/gameLight.ts";
 
 function fixture(getDependency, ints = { F_USE_NPR_LIGHTING: 1 }, vectors = {}, more = {}, own = {}, Kind = MeshStandardMaterial) {
   const mat = new Kind({ map: new Texture(), ...own });
@@ -123,22 +123,117 @@ test("an outline is as thick as in the game: 0.1 or the material's own, by its m
 });
 
 test("an outline is a quarter of the material's colour and the game's ink", async () => {
-  const { shader } = await outlined({ F_SOLID_COLOR_OUTLINE: 1 }, { g_vSolidOutlineTint1: [0.5, 0.25, 1] });
+  const { shader, scene } = await outlined();
+  assert.ok(scene.children.every(o => o.children[0].renderOrder === 0));
   assert.deepEqual(shader.uniforms.dfInk.value, new Color().setRGB(10 / 255, 1 / 255, 1 / 255, SRGBColorSpace));
   assert.match(shader.fragmentShader, /mix\(diffuseColor\.rgb, dfInk, 191\.0 \/ 255\.0\)/);
+});
+
+test("a solid outline multiplies the picture by its tint, once and after all that is opaque", async () => {
+  const vectors = { g_vSolidOutlineTint1: [0.5, 0.25, 1], g_fSolidOutlineVertexColorTint1: [0.75] };
+  const { ink, scene, mat } = await outlined({ F_SOLID_COLOR_OUTLINE: 1 }, vectors, {}, new Texture());
+  const shader = { ...ShaderLib.basic, uniforms: {} };
+  ink.onBeforeCompile(shader);
+  assert.deepEqual(shader.uniforms.dfTint.value, new Color().setRGB(0.5, 0.25, 1, SRGBColorSpace));
+  assert.deepEqual([shader.uniforms.dfPaint.value, shader.uniforms.dfThick.value], [0.75, 0.1]);
+  assert.match(shader.fragmentShader, /gl_FragColor = vec4\(mix\(vec3\(1\.0\), dfShade\.rgb, dfShade\.a\), 1\.0\)/);
+  // The painted colour thins the line out as well.
+  assert.match(shader.fragmentShader, /vec4 dfShade = vec4\(dfTint, texture2D\(dfMask, dfUv\)\.r\);\s+dfShade \*= mix\(vec4\(1\.0\), dfPainted, dfPaint\);/);
+  assert.match(shader.vertexShader, /attribute vec4 color_1;[^]*dfPainted = color_1;/);
+  const plain = { ...ShaderLib.basic, uniforms: {} };
+  (await outlined({ F_SOLID_COLOR_OUTLINE: 1 })).ink.onBeforeCompile(plain);
+  assert.doesNotMatch(plain.vertexShader + plain.fragmentShader, /dfPainted|color_1/);
+  assert.match(shader.vertexShader, /normalize\(dfWay\) \* dfThick \* texture2D\(dfMask, dfUv\)\.r/);
+  assert.deepEqual([ink.side, ink.transparent, ink.depthWrite, ink.toneMapped], [BackSide, false, false, false]);
+  assert.deepEqual([ink.blending, ink.blendSrc, ink.blendDst], [CustomBlending, ZeroFactor, SrcColorFactor]);
+  assert.deepEqual([ink.stencilWrite, ink.stencilFunc, ink.stencilRef], [true, NotEqualStencilFunc, 16]);
+  assert.ok(scene.children.every(o => o.children[0].renderOrder === 1));
+  mat.alphaTest = 0.25;
+  ink.onBeforeRender();
+  assert.equal(ink.alphaTest, 0.25);
+});
+
+test("what the game can cloak has no outline", async () => {
+  assert.equal((await outlined({ F_CLOAK: 1 })).ink, undefined);
+});
+
+test("glass reflects as much as its material says", async () => {
+  const of = async vectors => (await compiled({ F_USE_NPR_LIGHTING: 1 }, vectors, {}, { transmission: 0.9 }, MeshPhysicalMaterial)).shader;
+  assert.equal((await of({ g_flGlassReflectance1: [0.5] })).uniforms.dfReflects.value, 0.5);
+  const plain = await of({});
+  assert.equal(plain.uniforms.dfReflects.value, 0.04);
+  assert.match(plain.fragmentShader, /material\.specularColor = mix\(vec3\(dfReflects\), dfBase, metalnessFactor\)/);
 });
 
 test("glass colours what lies behind it and gets its own way back", async () => {
   const { shader, mat, effect } = await compiled({ F_USE_NPR_LIGHTING: 1 }, {}, {}, { transmission: 0.9 }, MeshPhysicalMaterial);
   assert.doesNotMatch(shader.fragmentShader, /#include <transmission_fragment>/);
   // What is brighter than white lets no more through than white.
-  assert.match(shader.fragmentShader, /dfBehind \* \(1\.0 - metalnessFactor\) \* min\(pow\(max\(dfBase, vec3\(0\.01\)\), .*\), vec3\(1\.0\)\)/);
+  assert.match(shader.fragmentShader, /dfThrough = \(1\.0 - metalnessFactor\) \* min\(pow\(max\(dfBase, vec3\(0\.01\)\), .*\), vec3\(1\.0\)\);/);
+  assert.match(shader.fragmentShader, /mix\(totalDiffuse, dfBehind \* dfThrough, dfGlass\)/);
   assert.equal(mat.transmission, 0.9);
   assert.equal(mat.transmission, 0.9);
   await effect.set(false);
   const plain = { ...ShaderLib.standard, uniforms: {} };
   mat.onBeforeCompile(plain);
-  assert.match(plain.fragmentShader, /#include <transmission_fragment>/);
+  assert.match(plain.fragmentShader, /transmissionAlpha = 1\.0 - dfOpenTo/);
+  assert.doesNotMatch(shader.fragmentShader, /dfOpenTo/);
+});
+
+test("glass that is no character's lets the page through where it is empty", async () => {
+  const mask = new Texture();
+  const { mat, effect, scene } = fixture(async () => mask, {}, { "seen through": [0, 0.001, 0.001, 0.5] }, {}, { transmission: 0.9 }, MeshPhysicalMaterial);
+  mat.userData.source2.textures.g_tGlass = 3;
+  const text = () => {
+    const shader = { ...ShaderLib.standard, uniforms: {} };
+    mat.onBeforeCompile(shader);
+    return shader;
+  };
+  const off = text(), key = mat.customProgramCacheKey();
+  assert.match(off.fragmentShader, /transmissionAlpha = 1\.0 - dfOpenTo/);
+  assert.doesNotMatch(off.fragmentShader, /#include <transmission_fragment>|dfAll|texture2D\(dfGlassMap/);
+  assert.deepEqual(off.uniforms.dfSeen.value.toArray(), [0, 0.001, 0.001, 0.5]);
+  await effect.set(true);
+  assert.match(text().fragmentShader, /float dfGlass = texture2D\(dfGlassMap, dfUv\)\.r/);
+  assert.equal(text().uniforms.dfGlassMap.value, mask);
+  assert.notEqual(mat.customProgramCacheKey(), key);
+  assert.ok(scene.children.some(o => o.layers.isEnabled(GLASS_LAYER)));
+});
+
+test("what is not glass stays solid with the switch off too", async () => {
+  for (const ints of [{}, { F_USE_NPR_LIGHTING: 1 }]) {
+    const mask = new Texture(), asked = [];
+    const { mat, effect, draws } = fixture(async (_, index) => (asked.push(index), mask), ints, {}, {}, { transmission: 0.9 }, MeshPhysicalMaterial);
+    mat.userData.source2.textures.g_tGlass = 3;
+    const masked = () => {
+      const shader = { ...ShaderLib.standard, uniforms: {} };
+      mat.onBeforeCompile(shader);
+      return /float dfGlass = texture2D\(dfGlassMap/.test(shader.fragmentShader) && shader.uniforms.dfGlassMap.value === mask;
+    };
+    const { version } = mat;
+    // The page draws a small picture as soon as this is done.
+    await effect.set(false);
+    assert.ok(masked());
+    assert.ok(mat.version > version);
+    assert.deepEqual([asked, draws()], [[3], 1]);
+    await effect.set(true);
+    assert.ok(masked());
+    await effect.set(false);
+    assert.ok(masked());
+    let gone = 0;
+    mask.addEventListener("dispose", () => gone++);
+    effect.dispose();
+    assert.equal(gone, 1);
+  }
+});
+
+test("a mask that comes while the switch changes is kept", async () => {
+  const mask = new Texture();
+  const { mat, effect } = fixture(async () => mask, {}, {}, {}, { transmission: 0.9 }, MeshPhysicalMaterial);
+  mat.userData.source2.textures.g_tGlass = 3;
+  await Promise.all([effect.set(true), effect.set(false)]);
+  assert.equal(mat.customProgramCacheKey(), "deadlock-glass-1");
+  effect.dispose();
 });
 
 test("reflections are as bright as the light around a character", async () => {
@@ -385,6 +480,93 @@ test("textures move on copies, and the shown colour comes back", async () => {
   await effect.set(false);
   assert.deepEqual(freed.sort(), ["map", "metalnessMap", "normalMap", "roughnessMap"]);
   assert.ok(mat.map === map && mat.normalMap === normalMap && mat.roughnessMap === rough && mat.metalnessMap === rough);
+});
+
+test("a glow, an outline and an opacity lie by the second set of coordinates where the material says so", async () => {
+  const of = async second => (await compiled({}, {}, { second, glow, veil: { mode: 0 } })).shader;
+  const both = await of(["glow", "opacity"]);
+  assert.match(both.vertexShader, /#if !defined\(USE_UV1\) && !defined\(DF_UV1\)\n#define DF_UV1\nattribute vec2 uv1;/);
+  assert.match(both.vertexShader, /dfGlowUv = \(dfGlowAt \* vec3\(uv1, 1\.0\)\)\.xy;/);
+  assert.match(both.vertexShader, /dfAlphaUv = \(dfAlphaAt \* vec3\(uv1, 1\.0\)\)\.xy;\s+dfVeilUv = \(dfVeilAt \* vec3\(uv, 1\.0\)\)\.xy;/);
+  assert.match(both.fragmentShader, /#include <map_fragment>\s+diffuseColor\.a = opacity \* \(texture2D\(map, dfAlphaUv\)\.a\);/);
+  const none = await of(undefined);
+  assert.match(none.vertexShader, /dfGlowUv = \(dfGlowAt \* vec3\(uv, 1\.0\)\)\.xy;/);
+  assert.doesNotMatch(none.vertexShader + none.fragmentShader, /attribute vec2 uv1|vec3\(uv1/);
+  for (const [ints, base, want] of [[{}, ShaderLib.standard, /texture2D\(dfMask, uv1\)\.r/], [{ F_SOLID_COLOR_OUTLINE: 1 }, ShaderLib.basic, /dfUv = uv1;/]]) {
+    const { effect, scene } = fixture(async () => new Texture(), { F_USE_NPR_LIGHTING: 1, ...ints }, {}, { second: ["outline"] });
+    await effect.set(true);
+    const shader = { ...base, uniforms: {} };
+    inks(scene)[0].onBeforeCompile(shader);
+    assert.match(shader.vertexShader, want);
+    assert.match(shader.vertexShader, /attribute vec2 uv1;/);
+    effect.dispose();
+  }
+});
+
+test("details lie over the colour before the glow, which takes the colour without them", async () => {
+  const detail = { map: 3, mask: 4, mode: 0, much: 0.5, tint: [1, 0.5, 0], flow: { speed: [1, 0] } };
+  const of = async (more, own, Kind) => (await compiled({}, {}, more, own, Kind)).shader;
+  for (const Kind of [MeshStandardMaterial, MeshBasicMaterial]) {
+    const ways = [/diffuseColor\.rgb \+= dfFine \* dfFineBy;/, /dfHot = dfFine \* dfFineBy;/, /diffuseColor\.rgb \*= 1\.0 \+ dfFineBy \* \(2\.0 \* dfFine - 1\.0\);/];
+    for (const [mode, way] of ways.entries()) {
+      const { fragmentShader } = await of({ detail: { ...detail, mode }, glow }, {}, Kind);
+      ways.forEach(w => (w === way ? assert.match : assert.doesNotMatch)(fragmentShader, w));
+      assert.match(fragmentShader, /dfPlain = diffuseColor\.rgb[^]*mix\(vec3\(1\.0\), dfPlain, dfGlowShare\) \+ dfHot/);
+      assert.match(fragmentShader, /texture2D\(dfDetailMask, vMapUv\)\.r/);
+    }
+  }
+  assert.match((await of({ detail }, { map: null })).vertexShader, /dfPlainUv = uv;/);
+  assert.match((await of({ detail, second: ["detail"] })).vertexShader, /dfDetailUv = \(dfDetailAt \* vec3\(uv1, 1\.0\)\)\.xy;/);
+  // Without its texture nothing is laid on.
+  assert.doesNotMatch((await of({ detail: { ...detail, map: 0 }, glow })).fragmentShader, /dfFine|dfPlain|dfHot/);
+  const { effect, shader } = await compiled({}, {}, { detail });
+  assert.equal(effect.tick(0.25), true);
+  assert.equal(shader.uniforms.dfDetailAt.value.elements[6], 0.25);
+  assert.equal(shader.uniforms.dfDetailMuch.value, 0.5);
+});
+
+test("two textures of opacity scroll apart from the colour and mix as the material says", async () => {
+  const of = async (veil, own) => (await compiled({}, {}, { veil }, { transparent: true, ...own })).shader.fragmentShader;
+  const [a, b] = ["texture2D\\(map, dfAlphaUv\\)\\.a", "texture2D\\(dfVeil, dfVeilUv\\)\\.r"];
+  assert.match(await of({ map: 3, mode: 0 }), new RegExp(`diffuseColor\\.a = opacity \\* \\(${a} \\* ${b}\\);`));
+  assert.match(await of({ map: 3, mode: 1 }), new RegExp(`clamp\\(${a} \\+ ${b}, 0\\.0, 1\\.0\\)`));
+  assert.match(await of({ map: 3, mode: 2 }), new RegExp(`clamp\\(${a} - ${b}, 0\\.0, 1\\.0\\)`));
+  assert.match(await of({ map: 3, mode: 0 }, { map: null }), /opacity \* \(1\.0 \* texture2D\(dfVeil/);
+  const { effect, shader } = await compiled({}, {}, { veil: { map: 3, mode: 0, first: { speed: [0, 0.5] } } });
+  assert.equal(effect.tick(0.5), true);
+  assert.equal(shader.uniforms.dfAlphaAt.value.elements[7], 0.25);
+  assert.equal(shader.uniforms.dfVeilAt.value.elements[7], 0);
+});
+
+test("an outline is cut out by the same two textures", async () => {
+  for (const [ints, base] of [[{}, ShaderLib.standard], [{ F_SOLID_COLOR_OUTLINE: 1 }, ShaderLib.basic]]) {
+    const { effect, scene } = fixture(async () => new Texture(), { F_USE_NPR_LIGHTING: 1, ...ints }, {}, { veil: { map: 3, mode: 0, first: { speed: [0, 0.5] } } }, { alphaTest: 0.5 });
+    await effect.set(true);
+    const shader = { ...base, uniforms: {} };
+    inks(scene)[0].onBeforeCompile(shader);
+    assert.match(shader.fragmentShader, /texture2D\(dfVeil, dfVeilUv\)\.r/);
+    effect.tick(0.5);
+    assert.equal(shader.uniforms.dfAlphaAt.value.elements[7], 0.25);
+    effect.dispose();
+  }
+});
+
+test("what is cut out by more than the colour's alpha is measured by the same", async () => {
+  const veil = { map: 3, mode: 0, first: { speed: [0, 0.5] } };
+  const { mat, effect } = await compiled({ F_USE_NPR_LIGHTING: 1 }, {}, { veil, thin: 2 }, { alphaTest: 0.5, normalMap: new Texture() });
+  const cut = cuts.get(mat);
+  const shader = { ...ShaderLib.standard, uniforms: {} };
+  cut.onBeforeCompile(shader);
+  assert.deepEqual([cut.colorWrite, cut.normalMap], [false, mat.normalMap]);
+  assert.match(shader.fragmentShader, /texture2D\(dfVeil, dfVeilUv\)\.r[^]*if \(diffuseColor\.a < alphaTest\) discard;/);
+  effect.tick(0.5);
+  assert.deepEqual([shader.uniforms.dfAlphaAt.value.elements[7], shader.uniforms.dfThin.value.z], [0.25, 2]);
+  let gone = 0;
+  cut.addEventListener("dispose", () => gone++);
+  await effect.set(false);
+  assert.deepEqual([cuts.has(mat), gone], [false, 1]);
+  // The colour's alpha alone needs none of its own, and neither does what is not cut out.
+  for (const [more, own] of [[{ over: { map: 3, scale: 1 } }, { alphaTest: 0.5 }], [{ veil }, {}]]) assert.equal(cuts.has((await compiled({}, {}, more, own)).mat), false);
 });
 
 test("opacity follows the angle of view, with or without character lighting", async () => {

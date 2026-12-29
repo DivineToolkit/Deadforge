@@ -6,7 +6,7 @@ use s2_kv3::Path;
 use s2_particle::schema::Type;
 use s2_particle::typed::ValueError;
 use s2_particle::validate::{EffectRule, Problem, Rule};
-use s2_particle::{List, ParticleFile};
+use s2_particle::{Format, List, ParticleFile};
 use serde::Serialize;
 
 /// Nothing was changed, and why.
@@ -86,13 +86,15 @@ impl Why {
     pub fn problem(p: &Problem, file: &ParticleFile) -> Why {
         let class = p.function().and_then(|(l, i)| class_at(file, l, i));
         let said = match p.rule {
+            // Nothing else is known of such a file.
+            _ if matches!(file.format(), Format::Unknown(_)) => NEWER.into(),
             Rule::UnknownClass => UNKNOWN_PART.into(),
             Rule::WrongList => class.as_deref().map_or("A part would stand under the wrong heading.".into(), wrong_list),
             Rule::VersionGate => OLD.into(),
             Rule::NotGpu => GPU.into(),
             Rule::Unflagged => UNFLAGGED.into(),
             Rule::TooDeep => NESTED.into(),
-            Rule::Unconvertible | Rule::Conversion => "This effect is too old for the game.".into(),
+            Rule::Unconvertible | Rule::Conversion => TOO_OLD.into(),
             Rule::ControlPoint => "The game has control points 0 to 63.".into(),
             Rule::Misread => "The game would read this value differently from what is stored.".into(),
             _ => "The game would not accept the effect.".into(),
@@ -122,6 +124,8 @@ impl Why {
     }
 }
 
+pub(crate) const NEWER: &str = "It was made for a newer version of the game than this version of Deadforge knows.";
+pub(crate) const TOO_OLD: &str = "It is too old for the game.";
 const UNKNOWN_PART: &str = "The game does not know this part, so it would not load the effect.";
 const OLD: &str = "This effect was made for another version of the game's effects, and the game leaves this part out of it.";
 const MEANING: &str = "This part comes from an effect of another version, where it works differently. Here it would not do the same.";
@@ -163,7 +167,7 @@ fn holds(ty: Type) -> String {
         Type::AttributeIndex => "the number of a particle value",
         Type::Float32 => "a number the game can hold",
         Type::Vector | Type::QAngle => "three numbers the game can hold",
-        Type::Color => "a colour",
+        Type::Color => "a color",
         Type::String | Type::NamedValueRef => "a text without special signs",
         Type::FixedString(n) => return format!("This must be a text of at most {} letters.", n.saturating_sub(1)),
         Type::Resource(_) => "the name of a file",

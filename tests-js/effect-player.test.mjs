@@ -7,12 +7,12 @@ const settle = () => new Promise((r) => setImmediate(r));
 
 /** A backend whose effect ends at `end`; `most` frames fit in a reply. */
 function backend(end = Infinity, most = 64) {
-  const b = { asked: [], generation: 0 };
+  const b = { asked: [], generation: 0, stale: false };
   b.fetch = async (from, count) => {
     b.asked.push([from, count]);
     const generation = b.generation;
     const frames = Array.from({ length: Math.min(count, most) }, (_, i) => ({ tick: from + i, time: (from + i) / 60, alive: 1, finished: from + i >= end, batches: [] }));
-    return { generation, frames };
+    return { generation, stale: b.stale, frames };
   };
   return b;
 }
@@ -152,7 +152,7 @@ test("only opening an effect moves the view; an edited one shows its first frame
   old.seek(90);
   await run(old, 0.1);
   old.playing = false;
-  const was = momentOf(old);
+  const was = momentOf(old, { most_drawn: 1 });
   for (const [most, first, playing] of [[4000, old.tick, false], [10, 0, true]]) {
     const p = new Player(b.fetch);
     const send = answers(b, most);
@@ -160,6 +160,19 @@ test("only opening an effect moves the view; an edited one shows its first frame
     assert.equal(await enter(s, p, null, was, (w) => send(w.shown), settle, always), first > 0);
     assert.deepEqual([s.did, p.playing], [["load", first], playing]);
   }
+  // The view on an empty effect says nothing of where the first emitter is seen.
+  const [none, ring] = [{ most_drawn: 0, distance: 200 }, { most_drawn: 2, distance: 955 }];
+  for (const [before, after, did] of [[none, ring, ["load", "aim", 0]], [null, ring, ["load", "aim", 0]], [ring, ring, ["load", 0]], [none, none, ["load", 0]]]) {
+    s = stage();
+    await enter(s, new Player(b.fetch), after, momentOf(old, before), (w) => answers(b, 10)(w.shown), settle, always);
+    assert.deepEqual(s.did, did);
+  }
+  // The only part that draws goes off and comes back: the view was chosen by then.
+  const off = momentOf(old, none, momentOf(old, ring));
+  assert.deepEqual([off.empty, momentOf(old, none, momentOf(old, none)).empty], [false, true]);
+  s = stage();
+  await enter(s, new Player(b.fetch), ring, off, (w) => answers(b, 10)(w.shown), settle, always);
+  assert.deepEqual(s.did, ["load", 0]);
   // Another one was opened meanwhile.
   s = stage();
   await enter(s, new Player(b.fetch), null, was, (w) => answers(b, 4000)(w.shown), settle, () => false);
@@ -195,11 +208,67 @@ test("a paused frame can be asked for once more", async () => {
   await run(p, 0.05);
   const [tick, old, asked] = [p.tick, p.frame, b.asked.length];
   p.refresh();
-  assert.deepEqual([p.waits, b.asked[asked][0]], [true, tick]);
+  assert.deepEqual([p.frame, b.asked[asked][0]], [old, tick], "the old one stays meanwhile");
   p.refresh();
   assert.equal(b.asked.filter(([from]) => from === tick).length, 1, "not again while it waits");
   await run(p, 0.05);
-  assert.ok(p.tick === tick && p.frame !== old && p.frame.tick === tick);
+  assert.ok(p.tick === tick && p.frame !== old && p.frame.tick === tick && !p.stale);
+});
+
+test("what costs too much to play again for another camera stays, and is said", async () => {
+  const b = backend();
+  let heavy = 0;
+  const refuse = () => ((b.stale = true), Promise.resolve({ generation: 0, stale: true, frames: [] }));
+  const p = new Player((from, count) => (heavy-- > 0 ? (b.asked.push([from, count]), refuse()) : b.fetch(from, count)));
+  await run(p, 0.5);
+  p.playing = false;
+  await run(p, 0.05);
+  const [tick, old] = [p.tick, p.frame];
+  heavy = 1;
+  p.refresh();
+  await run(p, 0.05);
+  assert.deepEqual([p.frame, p.stale, p.waits, p.fault], [old, true, false, null]);
+  p.playing = true;
+  b.asked = [];
+  assert.deepEqual((await run(p, 0.05)).slice(0, 2), [tick + 1, tick + 2]);
+  assert.ok(b.asked.every(([from]) => from > tick), "nothing is played again");
+  heavy = 1;
+  p.seek(5);
+  await run(p, 0.05);
+  assert.deepEqual([p.frame.tick >= 5, p.stale, p.fault], [true, true, null], "a jump asks once more");
+  b.stale = false;
+  p.seek(3);
+  await run(p, 0.05);
+  assert.deepEqual([p.frame.tick >= 3, p.stale], [true, false], "that moment was played again for the camera of now");
+  p.stale = true;
+  p.seek(0);
+  assert.ok(!p.stale, "from the start all goes by the camera of now");
+  heavy = Infinity;
+  await run(p, 1);
+  assert.ok(p.fault, "a backend that never gives one is at fault");
+});
+
+test("a view that keeps turning after a jump is no fault", async () => {
+  const b = backend();
+  let [turns, seen, sent, refused] = [0, 0, 0, 0];
+  const p = new Player((from, count, again) => {
+    if (!again) sent = ++turns;
+    if (sent === seen || from > 100) return b.fetch(from, count);
+    seen = sent;
+    refused++;
+    b.stale = true;
+    return Promise.resolve({ generation: 0, stale: true, frames: [] });
+  });
+  p.playing = false;
+  for (let n = 1; n < 60; n++) {
+    p.seek(n);
+    await run(p, 0.1);
+    assert.deepEqual([p.frame.tick, p.stale, p.waits, p.fault], [n, true, false, null]);
+    p.refresh();
+    await run(p, 0.05);
+    assert.deepEqual([p.frame.tick, p.stale, p.fault], [n, true, null], "the picture and the note stay");
+  }
+  assert.ok(refused > 100);
 });
 
 test("an end that is found while it plays ends the time slider", async () => {

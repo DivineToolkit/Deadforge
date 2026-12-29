@@ -1,10 +1,9 @@
 //! The Effects page: the list of effects and the one that plays. `dl-effect` does the work.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::SystemTime;
 
 use dl_effect::{
     driving, read_entries, Body, Camera, Cast, Change, Changed, Effect, EffectInfo, Ending, Entry, Files, Index, Joint, JointInfo, Node, Off, Placed, Role,
@@ -14,10 +13,15 @@ use s2_kv3::Value;
 use s2_vpk::{Layers, VpkArchive};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Response;
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 
+use super::error::AppError;
+use super::game::{mark, vpk_signature, Mark, Signature};
+use super::jobs::run_blocking;
 use super::{ability_data, extra, held, select, view_of, AppState, Blob, Edits, View};
 
+#[cfg(test)]
+mod census;
 pub mod recolor;
 
 /// Where `particles.dll` is below the folder `game`.
@@ -33,16 +37,21 @@ pub struct Playing {
     count: AtomicU32,
     /// The number of the last one asked for.
     latest: AtomicU32,
+    /// The number of the last `effect_look_at`.
+    pub(super) looks: AtomicU32,
     /// What the game's own effects are made of, for its pack as it was.
     entries: Mutex<Option<(Stamp, HashMap<String, Entry>)>>,
     /// The game's scripts, the packs they were read from, and the ability data the mod changed.
-    scripts: Mutex<Option<(Read, Arc<Vec<Value>>)>>,
-    /// The random numbers and the file they were read from.
-    /// By the library and the `ClientVersion` of the game.
-    tables: Mutex<Option<((Stamp, Option<u32>), Tables)>>,
+    pub(super) scripts: Mutex<Option<(Read, Arc<Vec<Value>>)>>,
+    /// The random numbers and what they were read from.
+    tables: Mutex<Option<(Library, Tables)>>,
 }
 
-type Stamp = (PathBuf, u64, Option<SystemTime>);
+/// The engine's library, and the `ClientVersion` of the game.
+type Library = (PathBuf, Mark, Option<u32>);
+
+/// A pack with its numbered files, and which files they are now.
+type Stamp = (PathBuf, Signature);
 type Read = (Vec<Stamp>, Option<Blob>);
 
 /// The files as they are now, every edit included, over the engine's own.
@@ -55,6 +64,9 @@ impl Files for Now {
     fn read(&self, path: &str) -> Result<Vec<u8>, String> {
         if let Some((core, e)) = self.core.as_ref().filter(|_| !self.view.contains(path)).and_then(|c| Some((c, c.get(path)?))) {
             return core.read(e).map_err(|e| e.to_string());
+        }
+        if !self.view.contains(path) {
+            return Err(format!("Neither the game nor your mod has {path}."));
         }
         self.view.current(path).map(Vec::from).map_err(|e| e.to_string())
     }
@@ -82,29 +94,33 @@ fn game_dir(layers: &Layers) -> Option<PathBuf> {
 fn tables(state: &AppState, game: Option<&Path>) -> Result<Tables, String> {
     let path = game.ok_or("Deadlock was not found on this computer.")?.join(LIBRARY);
     let read = |e: std::io::Error| format!("{} cannot be read: {e}", path.display());
-    let meta = std::fs::metadata(&path).map_err(read)?;
     let build = game.and_then(|g| dl_game::GameInstall::at(g.parent()?).ok()?.client_version());
-    let stamp = ((path.clone(), meta.len(), meta.modified().ok()), build);
+    // One that can't be told apart is read each time.
+    let stamp = mark(&path).map(|m| (path.clone(), m, build));
     let mut kept = held(&state.effect.tables);
-    if let Some((_, t)) = kept.as_ref().filter(|(s, _)| *s == stamp) {
+    if let Some((_, t)) = kept.as_ref().filter(|(s, _)| Some(s) == stamp.as_ref()) {
         return Ok(t.clone());
     }
     let t = Tables::from_game(&std::fs::read(&path).map_err(read)?).map_err(|e| format!("{}: {e}", path.display()))?.of_build(build);
-    *kept = Some((stamp, t.clone()));
+    *kept = stamp.map(|s| (s, t.clone()));
     Ok(t)
 }
 
 #[derive(Serialize)]
 pub struct EffectList {
     mod_files: Vec<String>,
+    /// Those of `game_files` that the mod changes.
+    changed: Vec<String>,
     game_files: Vec<String>,
+    /// The game's own names of the heroes, by code name.
+    heroes: BTreeMap<String, String>,
 }
 
 /// Every effect of the open mod, those only an edit holds too, and of the game, each once, by path.
 #[tauri::command(async)]
 pub fn effect_list(state: State<AppState>) -> Result<EffectList, String> {
     let (layers, edits) = layers(&state)?;
-    let mut list = EffectList { mod_files: Vec::new(), game_files: Vec::new() };
+    let mut list = EffectList { mod_files: Vec::new(), changed: Vec::new(), game_files: Vec::new(), heroes: dl_heroes::names::game_names(&layers) };
     for (origin, e) in layers.entries().filter(|(_, e)| e.extension() == "vpcf_c") {
         let own = matches!(origin, s2_vpk::Origin::Mod) && !layers.opened_game();
         if own { &mut list.mod_files } else { &mut list.game_files }.push(e.path().to_owned());
@@ -112,6 +128,7 @@ pub fn effect_list(state: State<AppState>) -> Result<EffectList, String> {
     list.mod_files.extend(edits.vfx_edits.keys().filter(|p| !layers.contains(p)).cloned());
     list.mod_files.sort_unstable();
     list.game_files.sort_unstable();
+    list.changed = list.game_files.iter().filter(|p| edits.vfx_edits.contains_key(*p)).cloned().collect();
     Ok(list)
 }
 
@@ -163,9 +180,11 @@ const STANDS_IN: &str = "It plays on a hero, and nobody chose one: this one stan
 const NO_HERO: &str = "In the game it plays on a creature, a thing or a part of the map, and a hero stands in for that.";
 
 /// The older code names that files still go by, with those of today; the page has them too.
+pub(super) static OLD_HEROES: LazyLock<HashMap<String, String>> =
+    LazyLock::new(|| serde_json::from_str(include_str!("../../src/lib/oldHeroes.json")).unwrap_or_default());
+
 fn renamed(folder: &str) -> &str {
-    static OLD: LazyLock<HashMap<String, String>> = LazyLock::new(|| serde_json::from_str(include_str!("../../src/lib/oldHeroes.json")).unwrap_or_default());
-    OLD.get(folder).map_or(folder, String::as_str)
+    OLD_HEROES.get(folder).map_or(folder, String::as_str)
 }
 
 /// What the hero who stands there leaves open, whoever chose it.
@@ -261,18 +280,76 @@ pub fn effect_open_together(
     part: Vec<usize>,
     state: State<AppState>,
 ) -> Result<Opened<JointInfo>, String> {
-    play(&state, || {
-        let r = ready(&state, inexact)?;
-        let (free, (mut hero, body)) = (hero.is_none(), self::hero(&state, &r.files, hero.as_deref(), by.as_ref()).unzip());
-        let open = |on: Option<&Body>| Joint::open_part(&path, &part, r.files.clone(), r.tables.clone(), r.why.clone(), Role { by: by.as_ref(), on });
-        let mut joint = open(body.flatten().as_ref())?;
-        if let Some((other, body)) = (free && hero.is_none() && joint.wants_hero()).then(|| stand_in(&state, &r.files, &path)).flatten() {
-            joint = open(Some(&body))?;
-            hero = Some(other);
+    play(&state, || together(&state, &ready(&state, inexact)?, &path, &part, by.as_ref(), hero.as_deref()))
+}
+
+/// The effect with everything it starts, on `hero` or on the one it takes by itself.
+fn together(
+    state: &AppState,
+    r: &Ready,
+    path: &str,
+    part: &[usize],
+    by: Option<&driving::Use>,
+    hero: Option<&str>,
+) -> Result<(Option<Session>, Option<OnHero>, JointInfo), String> {
+    let (free, (mut hero, body)) = (hero.is_none(), self::hero(state, &r.files, hero, by).unzip());
+    let open = |on: Option<&Body>| Joint::open_part(path, part, r.files.clone(), r.tables.clone(), r.why.clone(), Role { by, on });
+    let mut joint = open(body.flatten().as_ref())?;
+    if let Some((other, body)) = (free && hero.is_none() && joint.wants_hero()).then(|| stand_in(state, &r.files, path)).flatten() {
+        joint = open(Some(&body))?;
+        hero = Some(other);
+    }
+    joint.info.system.extend(wrong_hero(path, by, hero.as_ref(), joint.info.on_hero).map(str::to_owned));
+    Ok((joint.play()?, hero, joint.info))
+}
+
+/// An effect to look at, and those that may start it: it plays inside the first that does.
+#[derive(Deserialize)]
+pub struct ToLook {
+    path: String,
+    homes: Vec<String>,
+}
+
+/// Plays the first seconds of each with everything it starts, beside what plays, and says what differs from the game.
+/// `None` for one that does not open. Asked again, the one before stops and fails; for none, it only stops.
+#[tauri::command]
+pub async fn effect_look_at<R: tauri::Runtime>(all: Vec<ToLook>, app: tauri::AppHandle<R>) -> Result<Vec<Option<JointInfo>>, AppError> {
+    let mine = app.state::<AppState>().effect.looks.fetch_add(1, Ordering::Relaxed) + 1;
+    // It takes long: the threads that answer the page stay free.
+    run_blocking(move || look_at(&all, mine, &app.state::<AppState>())).await
+}
+
+fn look_at(all: &[ToLook], mine: u32, state: &AppState) -> Result<Vec<Option<JointInfo>>, AppError> {
+    let is_last = || state.effect.looks.load(Ordering::Relaxed) == mine;
+    if all.is_empty() {
+        return Ok(Vec::new());
+    }
+    let r = ready(state, false)?;
+    let scripts = scripts(state)?;
+    let look = |one: &ToLook| {
+        let (root, part) = dl_effect::home(&one.path, &one.homes, &*r.files).unwrap_or((&one.path, Vec::new()));
+        let by = driving::uses(scripts.iter(), root).into_iter().next();
+        let mut info = together(state, &r, root, &part, by.as_ref(), None).ok()?.2;
+        info.members.iter_mut().flat_map(|m| &mut m.lists).flat_map(|l| &mut l.parts).for_each(|p| p.settings.clear());
+        Some(info)
+    };
+    // The rest of the computer stays usable.
+    let threads = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 6));
+    let (next, out) = (AtomicU32::new(0), Mutex::new(all.iter().map(|_| None).collect::<Vec<_>>()));
+    std::thread::scope(|s| {
+        for _ in 0..threads.min(all.len()) {
+            s.spawn(|| {
+                while is_last() {
+                    let i = next.fetch_add(1, Ordering::Relaxed) as usize;
+                    let Some(one) = all.get(i) else { break };
+                    let info = look(one);
+                    held(&out)[i] = info;
+                }
+            });
         }
-        joint.info.system.extend(wrong_hero(&path, by.as_ref(), hero.as_ref(), joint.info.on_hero).map(str::to_owned));
-        Ok((joint.play()?, hero, joint.info))
-    })
+    });
+    // One that stopped knows nothing of the rest.
+    is_last().then(|| out.into_inner().unwrap_or_else(|e| e.into_inner())).ok_or_else(AppError::cancelled)
 }
 
 /// Opens an effect beside the one that plays, for a small picture. It lasts until the next one.
@@ -314,6 +391,8 @@ pub fn effect_tree(path: String, state: State<AppState>) -> Result<Tree, String>
 pub fn effect_index<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Result<Index, String> {
     let list = effect_list(state.clone())?;
     let files = ready(&state, false)?.files;
+    // The page says what keeps the scripts from being read.
+    let named = scripts(&state).map(|s| driving::named(s.iter())).unwrap_or_default();
     let (changed, own): (Vec<String>, Vec<String>) = list.game_files.into_iter().partition(|p| files.view.is_edited(p));
     let fresh: Vec<String> = list.mod_files.into_iter().chain(changed).collect();
     let read = read_entries(&fresh, &*files, &|_| {});
@@ -326,14 +405,14 @@ pub fn effect_index<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<Ap
     let Some((_, kept)) = kept.as_mut() else {
         let read = read_entries(&own, &*files, &|_| {});
         all.extend(own.into_iter().zip(read));
-        return Ok(Index::new(all));
+        return Ok(Index::new(all, &named));
     };
     let new: Vec<String> = own.iter().filter(|p| !kept.contains_key(*p)).cloned().collect();
     let told = |n: usize| drop(app.emit("effect-index", (n, new.len())));
     let read = read_entries(&new, &*files, &told);
     kept.extend(new.into_iter().zip(read));
     all.extend(own.into_iter().filter_map(|p| Some((p.clone(), kept.get(&p)?.clone()))));
-    Ok(Index::new(all))
+    Ok(Index::new(all, &named))
 }
 
 /// Each file the edits hold, with a number of what is in it: to see which ones an edit changed.
@@ -350,14 +429,10 @@ fn game_stamp(state: &AppState) -> Option<Stamp> {
 }
 
 fn stamp(pack: &VpkArchive) -> Option<Stamp> {
-    let meta = std::fs::metadata(pack.dir_path()).ok()?;
-    Some((pack.dir_path().to_path_buf(), meta.len(), meta.modified().ok()))
+    Some((pack.dir_path().to_path_buf(), vpk_signature(pack.dir_path())?))
 }
 
-/// Every script that names effects, beside the one of the abilities. One that a game version lacks is left out.
-const SCRIPTS: [&str; 6] = ["heroes", "npc_units", "misc", "modifiers", "generic_data", "explosion_types"];
-
-/// The scripts, that of the abilities first.
+/// The scripts, that of the abilities first. One that a game version lacks is left out.
 pub(super) fn scripts(state: &AppState) -> Result<Arc<Vec<Value>>, String> {
     let (layers, edits) = layers(state)?;
     let changed = edits.data_edits.get(ability_data::path()).map(|d| d.bytes.clone());
@@ -374,7 +449,7 @@ pub(super) fn scripts(state: &AppState) -> Result<Arc<Vec<Value>>, String> {
     // An edit changes only the abilities.
     match kept.as_ref().filter(|((at, _), _)| *at == from.0) {
         Some((_, old)) => all.extend(old.iter().skip(1).cloned()),
-        None => all.extend(SCRIPTS.iter().filter_map(|n| select::vdata(&layers, &abilities.replace("abilities", n)).ok())),
+        None => all.extend(driving::SCRIPTS.iter().skip(1).filter_map(|n| select::vdata(&layers, &abilities.replace("abilities", n)).ok())),
     }
     let all = Arc::new(all);
     *kept = Some((from, all.clone()));
@@ -388,8 +463,8 @@ pub struct Ability {
     /// The name players know, from the game's English text.
     name: Option<String>,
     /// Code names of the heroes that have it; none for an item.
-    heroes: Vec<String>,
-    effects: Vec<String>,
+    pub(super) heroes: Vec<String>,
+    pub(super) effects: Vec<String>,
 }
 
 #[tauri::command(async)]
@@ -409,8 +484,7 @@ pub fn effect_abilities(state: State<AppState>) -> Result<Vec<Ability>, String> 
     let names = game_dir(&layers).map(|g| english_names(&g.join("citadel"))).unwrap_or_default();
     let mut out = Vec::new();
     for (code, a) in all.first().and_then(Value::as_object).unwrap_or_default() {
-        let mut effects = BTreeSet::new();
-        effects_in(a, &mut effects);
+        let effects = driving::named([a]);
         if !effects.is_empty() {
             let name = names.get(&code.to_ascii_lowercase()).cloned();
             out.push(Ability {
@@ -438,16 +512,6 @@ fn english_names(citadel: &Path) -> HashMap<String, String> {
         }
     }
     names
-}
-
-/// Every effect named anywhere in `v`.
-pub(super) fn effects_in(v: &Value, out: &mut BTreeSet<String>) {
-    if let Some(s) = v.as_str().filter(|s| s.ends_with(".vpcf")) {
-        let name = s.rsplit(':').next().unwrap_or(s).trim_matches('"');
-        out.insert(format!("{}_c", name.to_ascii_lowercase()));
-    }
-    v.as_object().unwrap_or_default().iter().for_each(|(_, v)| effects_in(v, out));
-    v.as_array().unwrap_or_default().iter().for_each(|v| effects_in(v, out));
 }
 
 fn session(state: &AppState, id: u32) -> Result<Arc<Session>, String> {
@@ -575,5 +639,26 @@ mod tests {
         h.state().game.found_at(pak);
         let Reply::Err(e) = h.call("model_thumb_glb", json!({ "path": "models/a.vmdl_c" })) else { panic!("that is no model") };
         assert_ne!(e, json!("no VPK open"));
+    }
+
+    #[test]
+    fn a_pack_of_the_same_size_and_time_is_told_from_the_one_before() {
+        let dir = std::env::temp_dir().join(format!("df-effect-stamp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (pak, next) = (dir.join("pak01_dir.vpk"), dir.join("next_dir.vpk"));
+        let at = |p: &Path| super::stamp(&s2_vpk::VpkArchive::open(p).unwrap()).unwrap();
+        s2_vpk::write_vpk(&pak, &[("a.txt".into(), b"one".to_vec())]).unwrap();
+        let (before, was) = (at(&pak), std::fs::metadata(&pak).unwrap());
+        assert!(at(&pak) == before);
+        s2_vpk::write_vpk(&next, &[("a.txt".into(), b"two".to_vec())]).unwrap();
+        std::fs::File::options().write(true).open(&next).unwrap().set_modified(was.modified().unwrap()).unwrap();
+        std::fs::rename(&next, &pak).unwrap();
+        let now = std::fs::metadata(&pak).unwrap();
+        assert_eq!((now.len(), now.modified().unwrap()), (was.len(), was.modified().unwrap()));
+        let after = at(&pak);
+        assert!(after != before);
+        std::fs::write(dir.join("pak01_000.vpk"), "a part").unwrap();
+        assert!(at(&pak) != after);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

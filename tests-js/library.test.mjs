@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addonsOf, exportMod, extractMod, NO_ADDONS, putModTogether, turnMod } from "../src/lib/library.ts";
+import { addonsOf, busyText, tornNote, exportMod, extractMod, NO_ADDONS, putModTogether, turnMod } from "../src/lib/library.ts";
 
 const sent = [];
 globalThis.window = { __TAURI_INTERNALS__: { invoke: async (cmd, args) => (sent.push([cmd, args]), "done") } };
@@ -26,4 +26,16 @@ test("with one, it goes along", async () => {
     assert.deepEqual([name, args.dir, args.id], [cmd, "C:/addons", "pak05_dir.vpk"]);
   }
   assert.equal(addonsOf({ dir: "x" }), "x");
+});
+
+test("a card says what is being done to its mod", () => {
+  for (const [what, word] of [["on", "Turning it on"], ["off", "Turning it off"], ["together", "Putting it together"], ["export", "zip"]]) assert.match(busyText(what), new RegExp(word));
+  assert.match(busyText("off"), /Deadlock does not have it open/);
+  assert.doesNotMatch(busyText("on"), /Deadlock/);
+});
+
+test("a torn mod is not extracted: it says to put it together first", () => {
+  assert.equal(tornNote(undefined), null);
+  assert.match(tornNote({ text: "Its files lie apart.", ready: true }), /^Put it together first/);
+  assert.equal(tornNote({ text: "Its files lie apart.", ready: false }), "It can't be extracted yet. Its files lie apart.");
 });

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dl_effect_edit::{
-    compiled, plain_textures, stand_in, At, Branch, Choice, Field, FieldView, Files, Fix, FloatIn, Host, Map, On, Op, PartData, Places, PointFix, Saved,
-    Session, Source, Starts, Step, ValueState, VecIn, WholeFile, LEVELS,
+    compiled, plain_textures, stand_in, At, Branch, Choice, Field, FieldView, Files, Fix, FloatIn, Host, Lasts, Map, On, Op, PartData, Places, PointFix, Saved,
+    Session, Source, Starts, Step, Takes, ValueState, VecIn, WholeFile, LEVELS,
 };
 use s2_kv3::same_values;
 use s2_particle::{List, ParticleFile};
@@ -136,7 +136,7 @@ impl Dice {
             at.path.push(Step::Field(f.field.to_owned()));
             match &f.value {
                 Some(Field::Object { .. }) => {}
-                Some(Field::List { items }) if f.items == Some("object") && !items.is_empty() && self.below(2) == 0 => {
+                Some(Field::List { items }) if f.items == Some(Takes::Object) && !items.is_empty() && self.below(2) == 0 => {
                     at.path.push(Step::Item(self.below(items.len())))
                 }
                 _ => return Some((at, f)),
@@ -525,6 +525,49 @@ fn places_go_into_game_files() {
     assert!(done > 2500 && refused.is_empty());
 }
 
+/// The only two effects that read a particle's place in its rope.
+#[test]
+#[ignore = "reads the installed game"]
+fn a_place_in_a_rope_is_edited_and_put_back() {
+    let (game, names) = game();
+    let mut seen = 0;
+    for part in ["bluster", "additional_wind"] {
+        let mut found = 0;
+        for path in names.iter().filter(|p| p.contains("christmas_north_wind") && p.contains(part)) {
+            let bytes: bytes::Bytes = game.read(path).unwrap().into();
+            let mut s = Session::open(path, bytes.clone(), Starts::ByGame).unwrap();
+            let parts = s.doc().lists.into_iter().flat_map(|l| l.parts.into_iter().map(move |p| (l.list, p.index, p.class))).collect::<Vec<_>>();
+            for (list, index, class) in parts {
+                let on = On::Part { list: List::from_key(list).unwrap(), index, class };
+                for f in s.fields(&At { on: on.clone(), path: vec![] }).unwrap() {
+                    let Some(Field::FloatInput(input)) = f.value.clone() else { continue };
+                    let Source::RopePlace { reverse } = input.source else { continue };
+                    found += 1;
+                    println!("{path}: {list} {index} {}: {input:?}", f.field);
+                    let at = At { on: on.clone(), path: vec![Step::Field(f.field.to_owned())] };
+                    let set = |reverse| {
+                        let value = Field::FloatInput(FloatIn { source: Source::RopePlace { reverse }, map: input.map.clone() });
+                        vec![Op::Set { at: at.clone(), value }]
+                    };
+                    s.apply("the same", set(reverse), &game).unwrap();
+                    assert!(!s.is_changed() && *s.bytes() == bytes, "{path}: the same value changed it");
+                    s.apply("turned", set(!reverse), &game).unwrap();
+                    assert!(s.is_changed());
+                    let again = Session::open(path, s.bytes().clone(), Starts::ByGame).unwrap();
+                    let now = again.fields(&At { on: on.clone(), path: vec![] }).unwrap().into_iter().find(|x| x.field == f.field).unwrap().value;
+                    assert!(matches!(now, Some(Field::FloatInput(FloatIn { source: Source::RopePlace { reverse: r }, .. })) if r != reverse));
+                    s.apply("back", set(reverse), &game).unwrap();
+                    let (was, is) = (ParticleFile::read(&bytes).unwrap(), ParticleFile::read(s.bytes()).unwrap());
+                    assert!(same_values(&was.document().root, &is.document().root), "{path}: it does not come back");
+                }
+            }
+        }
+        assert!(found > 0, "{part} reads none");
+        seen += found;
+    }
+    assert_eq!(seen, 2);
+}
+
 #[test]
 #[ignore = "reads the installed game"]
 fn plain_textures_look_as_they_say() {
@@ -587,7 +630,7 @@ fn emitters_of_game_files_go_into_others() {
         if branch.paths().any(|p| p == host) {
             continue;
         }
-        let plan = match branch.plan(&at, None, &game, "") {
+        let plan = match branch.plan(&at, &[], &game, "") {
             Ok(p) => p,
             Err(r) => {
                 say(r);
@@ -624,7 +667,7 @@ fn emitters_of_game_files_go_into_others() {
             }
         }
         // What was fixed is not asked for any more.
-        let again = Branch::read(&top, &with, "").unwrap().plan(&at, None, &with, "").unwrap();
+        let again = Branch::read(&top, &with, "").unwrap().plan(&at, &[], &with, "").unwrap();
         for f in fixes.iter().filter(|f| matches!(f.fix, Fix::Fixed { .. })) {
             assert!(!again.needs.iter().any(|n| n.point == f.point), "{from}: {f:?}");
         }
@@ -700,7 +743,7 @@ fn beams_of_the_game_keep_their_length() {
         "kelvin_ice_beam_rings",
     ] {
         let from = names.iter().find(|n| n.ends_with(&format!("/{name}.vpcf_c"))).unwrap_or_else(|| panic!("{name}"));
-        let plan = Branch::read(from, &game, "").unwrap().plan(&Host { path: host, root: host }, None, &game, "").unwrap();
+        let plan = Branch::read(from, &game, "").unwrap().plan(&Host { path: host, root: host }, &[], &game, "").unwrap();
         let far: Vec<_> = plan.needs.iter().filter(|n| !n.is_value).map(|n| (n.point, n.best, n.filed, !n.ends.is_empty())).collect();
         println!("{name}: {far:?}");
         assert!(far.iter().any(|n| n.2), "{name}");
@@ -715,13 +758,13 @@ fn a_beam_that_its_file_has_no_length_for_takes_that_of_its_effect() {
     let host = names.iter().find(|n| n.ends_with("/abrams_charge.vpcf_c")).unwrap();
     let above = "particles/abilities/ghost/ghost_life_drain.vpcf_c";
     let branch = Branch::read("particles/abilities/ghost/ghost_life_drain_beam.vpcf_c", &game, "").unwrap();
-    let end = |above| {
+    let end = |above: &[Vec<String>]| {
         let plan = branch.plan(&Host { path: host, root: host }, above, &game, "").unwrap();
         let n = plan.needs.into_iter().find(|n| n.point == 1).unwrap();
         (n.fixed.unwrap(), n.ends)
     };
-    assert_eq!(end(Some(above)), ([-500.0, 0.0, 0.0], vec![0]));
-    assert_eq!(end(None), ([-1.0; 3], vec![0]), "so the page warns");
+    assert_eq!(end(&[vec![above.into()]]), ([-500.0, 0.0, 0.0], vec![0]));
+    assert_eq!(end(&[]), ([-1.0; 3], vec![0]), "so the page warns");
 }
 
 /// When an effect ends that is played from its start values; `None` when it still goes on after 25 seconds.
@@ -744,7 +787,7 @@ fn ends(name: &str, files: &dyn Files) -> Option<f32> {
 fn with_copy(game: &Game, host: &str, from: &str) -> (dl_effect_edit::CopyPlan, [Option<f32>; 3]) {
     let at = Host { path: host, root: host };
     let branch = Branch::read(from, game, "").unwrap();
-    let plan = branch.plan(&at, None, game, "").unwrap();
+    let plan = branch.plan(&at, &[], game, "").unwrap();
     let fixes: Vec<_> = plan.needs.iter().map(|n| PointFix { point: n.point, fix: n.best }).collect();
     let to: BTreeMap<String, String> = branch.paths().enumerate().map(|(i, p)| (p.to_owned(), format!("particles/deadforge/t/{i}.vpcf_c"))).collect();
     let mut all: BTreeMap<String, Vec<u8>> = branch.copies(&to, &fixes, host, game, "").unwrap().into_iter().map(|(p, b)| (p, b.to_vec())).collect();
@@ -762,6 +805,25 @@ fn with_copy(game: &Game, host: &str, from: &str) -> (dl_effect_edit::CopyPlan, 
         ended = ends(host, &With(game, all));
     }
     (plan, [ends(host, game), without, ended])
+}
+
+#[test]
+#[ignore = "plays effects of the installed game"]
+fn an_effect_that_goes_on_is_offered_an_end_in_the_place_of_one_that_ends() {
+    let (game, names) = game();
+    let find = |name: &str| names.iter().find(|n| n.ends_with(&format!("/{name}.vpcf_c"))).unwrap_or_else(|| panic!("{name}"));
+    let mut bad = Vec::new();
+    for new in ["inferno_incendiary_ground", "inferno_incendiary_ground_edge", "ice_beam_solid_tgt"].map(find) {
+        let format = ParticleFile::read(&game.read(new).unwrap()).unwrap().format();
+        for old in ["kelvin_ice_grenade_explode_v2", "inferno_fire_bomb_explode", "shiv_dash_impact"].map(find) {
+            let s = stand_in(new, old, &[], &game).unwrap();
+            println!("{new} ({format}) for {old}: {:?}, {:?}", s.lasts, s.end);
+            if s.lasts != Lasts::Longer || s.end.is_none() {
+                bad.push((new, old));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
 }
 
 #[test]
@@ -791,7 +853,7 @@ fn a_copy_without_an_end_ends_with_its_effect() {
             continue;
         }
         let start = Instant::now();
-        let Ok(plan) = b.plan(&Host { path: host, root: host }, None, &game, "") else { continue };
+        let Ok(plan) = b.plan(&Host { path: host, root: host }, &[], &game, "") else { continue };
         slowest = slowest.max(start.elapsed());
         if plan.host_ends.is_none() {
             continue;

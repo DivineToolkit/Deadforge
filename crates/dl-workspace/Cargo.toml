@@ -9,7 +9,9 @@ repository.workspace = true
 [dependencies]
 blake3.workspace = true
 bytes.workspace = true
+crc32fast.workspace = true
 s2-vpk.workspace = true
+serde.workspace = true
 
 [lints]
 workspace = true

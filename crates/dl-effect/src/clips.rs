@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, HashMap};
 use s2_anim::{ChannelKind, EmbeddedAnimations};
 use s2_kv3::Value;
 use s2_model::{Attachment, Model};
-use s2_particle_sim::Transform;
+use s2_particle_sim::{Configuration, Transform};
 use s2_resource::FourCC;
 
-use crate::body::attached;
+use crate::body::{attached, IDLES};
 use crate::figure;
 use crate::motion::list;
 
@@ -62,6 +62,11 @@ pub(crate) struct Moment {
     pub part: f32,
 }
 
+/// What the author's tool shows when nothing was picked, menus, and how a hero stands anyway.
+fn says_nothing(sequence: &str) -> bool {
+    ["", "ref", "bindpose"].contains(&sequence) || sequence.starts_with("ui_") || IDLES.contains(&sequence)
+}
+
 impl Clips {
     pub fn read(vmdl: &[u8]) -> Result<Clips, String> {
         let model = Model::parse(vmdl).map_err(|e| e.to_string())?;
@@ -104,6 +109,18 @@ impl Clips {
             return self.sequences.iter().position(|s| s.name.eq_ignore_ascii_case(name));
         }
         self.sequences.iter().position(|s| s.activities.iter().any(|a| a.eq_ignore_ascii_case(activity)))
+    }
+
+    /// The sequence in which the author of an effect looked at it on `model`, with its name in small letters: of the
+    /// configuration `used`, else of the one for looking, else of another.
+    pub fn shown(&self, of: &[Configuration], model: &str, used: &str) -> Option<(usize, String)> {
+        let mut all: Vec<&Configuration> = of.iter().filter(|c| c.model.eq_ignore_ascii_case(model)).collect();
+        all.sort_by_key(|c| (!c.name.eq_ignore_ascii_case(used), !c.name.eq_ignore_ascii_case("preview")));
+        all.into_iter().find_map(|c| {
+            let name = c.sequence.to_ascii_lowercase();
+            let sequence = self.named(&name, "").filter(|s| !says_nothing(&name) && self.moves_bones(Some(*s)))?;
+            Some((sequence, name))
+        })
     }
 
     /// A number it does not have plays the first; `None` without any sequence.
@@ -244,7 +261,7 @@ fn moves_more(all: &EmbeddedAnimations, clip: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutil::{arr, int, obj, s};
+    use crate::testutil::{arr, effect, int, obj, s};
 
     fn clips(sequences: Vec<Sequence>) -> Clips {
         let turned = Transform { position: [10.0, 0.0, 5.0], rotation: [0.0, 0.0, 0.5_f32.sqrt(), 0.5_f32.sqrt()], scale: 2.0 };
@@ -283,6 +300,29 @@ mod tests {
         let few = Clips { holding: Vec::new(), ..clips(Vec::new()) };
         assert!(few.moves(&[bind]).is_empty() && few.count() == 0, "a bone that holds nothing is not sent");
         assert!(near(at(Transform { scale: 4.0, ..bind }, [10.0, 1.0, 5.0]), [10.0, 2.0, 5.0]));
+    }
+
+    #[test]
+    fn the_author_of_an_effect_says_the_pose() {
+        let names = ["ref", "primary_stand_idle", "ability_leap", "primary_run_n"];
+        let c = clips(names.map(|n| sequence(n, false, Shows::Clip(0))).into_iter().chain([sequence("still", false, Shows::Rest)]).collect());
+        let shown = |all: &[(&str, &str, &str)], used| {
+            let one = |&(name, model, q): &(&str, &str, &str)| {
+                obj(vec![("m_name", s(name)), ("m_previewState", obj(vec![("m_previewModel", s(model)), ("m_sequenceName", s(q))]))])
+            };
+            let file = s2_particle::ParticleFile::read(&effect(vec![("m_controlPointConfigurations", arr(all.iter().map(one).collect()))])).unwrap();
+            c.shown(crate::sim::Program::build(&file).unwrap().configurations(), "a.vmdl", used).map(|(_, n)| n)
+        };
+        assert_eq!(shown(&[("preview", "A.vmdl", "Ability_Leap")], "game").as_deref(), Some("ability_leap"));
+        assert_eq!(shown(&[("preview", "a.vmdl", "ability_leap"), ("game", "a.vmdl", "primary_run_n")], "game").as_deref(), Some("primary_run_n"));
+        assert_eq!(
+            shown(&[("game", "a.vmdl", "ref"), ("other", "a.vmdl", "primary_run_n"), ("preview", "a.vmdl", "ability_leap")], "game").as_deref(),
+            Some("ability_leap")
+        );
+        for no in ["ref", "primary_stand_idle", "still", "gone", ""] {
+            assert_eq!(shown(&[("preview", "a.vmdl", no)], "game"), None, "{no}");
+        }
+        assert_eq!(shown(&[("preview", "b.vmdl", "ability_leap")], "game"), None, "of another model");
     }
 
     #[test]

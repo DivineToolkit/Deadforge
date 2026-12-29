@@ -92,9 +92,22 @@ export function formulaOf(cls: string, settings: Setting[]): Formula | null {
   const normal = value("m_bNormalizedOutput");
   if (normal?.kind === "bool" && normal.on) what += ", made 1 long";
   const remap = value("m_flOutputRemap");
-  if (remap?.kind === "float_input" && remap.map.map !== "direct") what += ", then remapped";
+  const method = value("m_nSetMethod");
+  const remapped = remap?.kind === "float_input" && remap.map.map !== "direct";
+  // These two remap what the set method gives, not what goes into it.
+  const late = remapped && cls.includes("FloatAttributeToVector") && method?.kind === "choice" && method.choice !== "PARTICLE_SET_REPLACE_VALUE";
+  if (remapped && !late) what += ", then remapped";
   const idle = [ALONE.test(name) && second && "the second input", !name.endsWith("_LERP") && by && settings.some((s) => s.field === "m_flLerp" && s.state === "stored") && "the blend"].filter((x) => !!x) as string[];
-  return { text: sentence(cls, whole, value("m_nSetMethod"), what), idle };
+  return { text: sentence(cls, whole, method, what) + partly(value("m_flInterpolation")) + (late ? ` The new ${attributeName(whole("m_nOutputField"))} is then remapped${cls.startsWith("C_OP_") ? ", each time anew" : ""}.` : ""), idle };
+}
+
+/** How far each step goes from the old number to the new one; at 1 that is all the way. */
+function partly(share: Value | null | undefined): string {
+  if (share?.kind !== "float_input") return "";
+  if (share.source.from !== "literal") return ` At each step it goes only part of the way there: ${number(share).replace(/^\((.*)\)$/, "$1")}, where 1 is all of it.`;
+  const part = share.source.value;
+  if (part >= 1) return "";
+  return part <= 0 ? " Its interpolation is 0, so it never gets there." : ` At each step it goes only ${Number((part * 100).toFixed(1))}% of the way there.`;
 }
 
 function sentence(cls: string, whole: (field: string) => number, method: Value | null | undefined, what: string): string {

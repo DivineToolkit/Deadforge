@@ -10,6 +10,7 @@ repository.workspace = true
 dl-data.workspace = true
 dl-preview.workspace = true
 dl-vfx.workspace = true
+dl-workspace.workspace = true
 s2-texture.workspace = true
 s2-vpk.workspace = true
 serde.workspace = true

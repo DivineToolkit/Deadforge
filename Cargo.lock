@@ -633,6 +633,8 @@ version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "crc32fast",
+ "dl-addons",
+ "dl-audio",
  "dl-data",
  "dl-effect",
  "dl-effect-edit",
@@ -775,6 +777,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dl-addons"
+version = "0.2.0"
+dependencies = [
+ "crc32fast",
+ "dl-game",
+ "s2-vpk",
+ "serde",
+]
+
+[[package]]
 name = "dl-audio"
 version = "0.2.0"
 dependencies = [
@@ -864,6 +876,7 @@ dependencies = [
  "dl-data",
  "dl-preview",
  "dl-vfx",
+ "dl-workspace",
  "s2-kv3",
  "s2-resource",
  "s2-texture",
@@ -933,6 +946,7 @@ dependencies = [
  "s2-particle",
  "s2-resource",
  "s2-testkit",
+ "s2-vpk",
  "serde",
  "serde_json",
 ]
@@ -958,7 +972,9 @@ version = "0.2.0"
 dependencies = [
  "blake3",
  "bytes",
+ "crc32fast",
  "s2-vpk",
+ "serde",
 ]
 
 [[package]]

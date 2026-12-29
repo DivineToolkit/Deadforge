@@ -1,8 +1,10 @@
 //! Models: swapping, animation and physics. Bytes in, bytes out.
 
 pub mod anim;
+pub mod anim_clips;
 pub mod anim_graphs;
 pub mod anim_models;
+pub mod anim_slots;
 pub mod constraints;
 mod error;
 pub mod model_swap;

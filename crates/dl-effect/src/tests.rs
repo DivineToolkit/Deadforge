@@ -102,6 +102,36 @@ fn a_map_of_normals_is_no_layer() {
 }
 
 #[test]
+fn a_gradient_stands_for_a_map_of_normals() {
+    let stop = |at: f64, c: [i64; 3]| obj(vec![("m_flPosition", num(at)), ("m_Color", arr(c.map(int).to_vec()))]);
+    let gradient = obj(vec![("m_Stops", arr(vec![stop(0.0, [128, 128, 255]), stop(1.0, [255, 128, 128])]))]);
+    let bump = obj(vec![("m_bReplaceTextureWithGradient", yes()), ("m_nTextureType", s("SPRITECARD_TEXTURE_NORMALMAP")), ("m_Gradient", gradient)]);
+    let mut m = burst(3, GLOW);
+    m.retain(|(k, _)| *k != "m_Renderers");
+    let entries = vec![obj(vec![("m_hTexture", res(GLOW))]), bump];
+    m.push(("m_Renderers", arr(vec![class("C_OP_RenderSprites", vec![("m_vecTexturesInput", arr(entries)), ("m_flBumpStrength", num(0.5))])])));
+    let info = open(files(m)).info;
+    let relief = info.renderers[0].relief.unwrap();
+    let t = &info.textures[relief.texture];
+    assert_eq!((t.width, t.error.is_none(), relief.strength, info.renderers[0].textures.len()), (64, true, 0.5, 1));
+    let said = info.lists[6].parts[0].reasons.join("; ");
+    assert!(!said.contains("not drawn") && !said.contains("Gradient"), "{said}");
+}
+
+#[test]
+fn a_reversed_depth_test_shows_what_is_behind() {
+    let of = |more: Vec<(&'static str, Node)>| {
+        let info = open(files(sprite(more))).info;
+        let said = info.lists[6].parts[0].reasons.iter().any(|r| r.contains("something solid stands before it"));
+        (info.renderers[0].depth_test, info.renderers[0].behind, said)
+    };
+    let behind = || ("m_bReverseZBuffering", yes());
+    assert_eq!([of(vec![]), of(vec![behind()])], [(true, false, false), (true, true, true)]);
+    assert_eq!(of(vec![behind(), ("m_bDisableZBuffering", yes())]), (false, false, false));
+    assert_eq!(of(vec![behind(), ("m_nOutputBlendMode", s("PARTICLE_OUTPUT_BLEND_MODE_LIGHTEN"))]), (true, false, false));
+}
+
+#[test]
 fn what_bends_the_picture_behind_it_is_no_picture() {
     let opened = |more: Vec<(&'static str, Node)>| {
         let mut e = open(files(sprite([vec![("m_bRefract", yes())], more].concat())));
@@ -207,11 +237,26 @@ fn sprites_move_to_the_camera_and_a_point_is_only_watched_when_named() {
     let sprites = |inputs| opened("C_OP_RenderSprites", inputs);
     let bias = || ("m_flCameraBias", num(24.0));
     assert_eq!(sprites(vec![bias(), ("m_flProxyRadius", num(9.0))]), (Some(24.0), false));
-    assert_eq!(sprites(vec![bias(), ("m_nCPin", int(0))]), (Some(0.0), true));
+    assert_eq!(sprites(vec![bias(), ("m_nCPin", int(0))]), (Some(24.0), false));
     assert_eq!(sprites(vec![("m_flRadiusScaleFOVBase", num(90.0))]), (Some(0.0), true));
     assert_eq!(opened("C_OP_RenderTrails", vec![bias()]), (Some(0.0), false));
-    assert!(opened("C_OP_RenderModels", vec![bias()]).1);
+    assert!(!opened("C_OP_RenderModels", vec![bias()]).1);
     assert!(!opened("C_OP_RenderModels", vec![("m_flAlphaScaleMin", num(1.0))]).1);
+}
+
+#[test]
+fn a_point_that_could_be_hidden_is_told() {
+    let of = |class_name: &str, inputs: Vec<(&'static str, Node)>| {
+        let mut all = burst(1, GLOW);
+        all.retain(|(k, _)| *k != "m_Renderers");
+        all.push(("m_Renderers", arr(vec![class(class_name, vec![("VisibilityInputs", obj(inputs))])])));
+        let p = open(files(all)).info.lists.swap_remove(6).parts.swap_remove(0);
+        p.reasons.iter().any(|r| r.contains("nothing hides that point")).then_some(p.state)
+    };
+    let sight = |point, to| vec![("m_nCPin", int(point)), ("m_flInputMin", num(0.0)), ("m_flInputMax", num(to))];
+    assert_eq!(of("C_OP_RenderSprites", sight(1, 1.0)), Some(PartState::About));
+    let without = [of("C_OP_RenderSprites", sight(-1, 1.0)), of("C_OP_RenderSprites", sight(1, 0.0)), of("C_OP_RenderTrails", sight(1, 1.0))];
+    assert_eq!(without, [None; 3]);
 }
 
 #[test]
@@ -336,6 +381,10 @@ fn what_the_page_cannot_show_is_said_plainly() {
         assert_eq!(p.state, PartState::Missing, "{name}");
         assert!(matches!(&p.reasons[..], [r] if r.contains(what)), "{name}: {:?}", p.reasons);
     }
+    for (name, what) in [("C_OP_RenderSound", "plays a sound"), ("C_OP_ClientPhysics", "bodies of its physics")] {
+        let p = only(name, vec![]).info.lists[6].parts[0].clone();
+        assert!(p.state == PartState::About && matches!(&p.reasons[..], [r] if r.contains(what)), "{name}: {p:?}");
+    }
     let none = only("C_OP_RenderScreenVelocityRotate", vec![]).info;
     assert_ne!(none.lists[6].parts[0].state, PartState::Missing, "it has nothing to show: {:?}", none.lists[6].parts[0]);
 }
@@ -347,13 +396,17 @@ fn what_goes_by_the_camera_knows_where_it_is() {
     all.push(("m_Operators", arr(vec![class("C_OP_DecayOffscreen", vec![("m_flOffscreenTime", num(0.0))])])));
     let mut e = open(files(all));
     assert!(e.info.watches && !open(files(burst(3, GLOW))).info.watches);
+    let part = e.info.lists.iter().flat_map(|l| &l.parts).find(|p| p.class == "C_OP_DecayOffscreen").unwrap();
+    assert!(part.state == PartState::Unsure && part.reasons.iter().any(|r| r.contains("goes by the camera")) && !e.info.exact, "{part:?}");
     let s = e.play().unwrap().unwrap();
-    let alive = |forward| {
+    let alive_at = |tick, forward| {
         s.look(Camera { eye: [200.0, 0.0, 0.0], forward, up: [0.0, 0.0, 1.0], wide: [1.0; 2] });
-        read(&s.frames(60, 1).unwrap()).1[0].alive[0]
+        read(&s.frames(tick, 1).unwrap()).1[0].alive[0]
     };
+    let alive = |forward| alive_at(60, forward);
     let [at, away] = [[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
     assert_eq!([alive(at), alive(away), alive(away), alive(at)], [3, 0, 0, 3], "a moment looks the same however it is come to");
+    assert_eq!([at, away, at].map(|f| alive_at(5000, f)), [3, 0, 3], "a late one too");
     let sees = |point| only("C_OP_RenderSprites", vec![("VisibilityInputs", obj(vec![("m_nCPin", int(point))]))]).info.watches;
     assert!(sees(0) && !sees(-1));
 }
@@ -676,6 +729,32 @@ fn a_broken_file_is_an_error() {
 }
 
 #[test]
+fn an_effect_of_a_newer_game_says_so() {
+    let unknown = effect_of(u8::MAX, burst(1, GLOW));
+    let f = Memory([(PATH.to_owned(), unknown)].into());
+    let whole = crate::tree(PATH, &f).unwrap_err();
+    let one = Effect::open(PATH, Arc::new(f), Some(Tables::stand_in()), None, Role::default()).err().unwrap();
+    assert!(whole == one && one.contains("newer version of the game") && one.contains(PATH), "{whole} {one}");
+}
+
+#[test]
+fn a_bolt_bends_as_in_the_game() {
+    let said = |more: Vec<(&'static str, Node)>| {
+        let mut members = burst(1, GLOW);
+        members.push(("m_PreEmissionOperators", arr(vec![class("C_OP_LightningSnapshotGenerator", more)])));
+        let part = open(files(members)).info.lists[0].parts[0].clone();
+        (part.state, part.reasons)
+    };
+    let path = |more| vec![("m_PathParams", obj(more))];
+    for more in [vec![], path(vec![("m_flBulge", num(2.0))]), vec![("m_bSaveOffset", yes())]] {
+        assert_eq!(said(more.clone()), (PartState::Exact, vec![]), "{}", more.len());
+    }
+    // The game fills a pool of more corners up with what is in memory.
+    let (state, reasons) = said(vec![("m_bSaveOffset", yes()), ("m_flDedicatedPool", num(9.0))]);
+    assert_eq!((state, reasons.len()), (PartState::Unsure, 1), "{reasons:?}");
+}
+
+#[test]
 fn a_renderer_the_page_cannot_draw_is_missing() {
     let part = |index, state| Part { index, class: "C_OP_RenderNew".into(), state, reasons: Vec::new(), runs: Runs::Always, settings: Vec::new() };
     let mut parts = [part(0, PartState::Exact), part(1, PartState::Exact), part(2, PartState::Off)];
@@ -920,7 +999,7 @@ fn settings_read_as_a_creator_would_say_them() {
     let of = |part: usize, field: &str| e.info.lists[3].parts[part].settings.iter().find(|s| s.field == field).unwrap().value.clone();
     assert_eq!(of(0, "m_nOutputField"), Shown::Text { text: "radius".into() });
     assert_eq!(of(0, "m_InputValue"), Shown::Random { min: vec![0.1], max: vec![0.2] });
-    assert_eq!(of(1, "m_InputValue"), Shown::Input { from: "control point 4, z".into(), map: None, curve: None });
+    assert_eq!(of(1, "m_InputValue"), Shown::Input { from: "control point 4, z".into(), map: None, curve: None, cut: None });
     let Shown::List { items } = &e.info.lists[6].parts[0].settings[1].value else { panic!("{:?}", e.info.lists[6].parts[0].settings) };
     let Shown::Group { fields } = &items[0] else { panic!("{items:?}") };
     assert_eq!(fields[0].value, Shown::File { name: GLOW.into() });
@@ -931,7 +1010,7 @@ fn an_index_says_what_uses_what_and_what_plays() {
     let files = family(true);
     let paths: Vec<String> = files.0.keys().filter(|p| p.ends_with(".vpcf_c")).cloned().chain(["particles/gone.vpcf_c".into()]).collect();
     let read = read_entries(&paths, &*files, &|_| {});
-    let i = Index::new(paths.into_iter().zip(read).collect());
+    let i = Index::new(paths.into_iter().zip(read).collect(), &Default::default());
     let row = |p: &str| i.files.iter().position(|f| f.path == p).unwrap();
     let (kid, parent, gone) = (row("particles/kid.vpcf_c"), row(PATH), row("particles/gone.vpcf_c"));
     assert_eq!(i.files[parent].children, [kid as u32, kid as u32, parent as u32]);
@@ -939,7 +1018,7 @@ fn an_index_says_what_uses_what_and_what_plays() {
     let names: Vec<&str> = i.files[kid].classes.iter().map(|c| i.classes[*c as usize].as_str()).collect();
     assert!(names.contains(&"C_OP_Decay") && names.contains(&"C_OP_RenderSprites"), "{names:?}");
     let look = &i.files[kid].look;
-    assert_eq!((look.kinds.as_slice(), look.burst, look.stream), (&["sprites"][..], true, false));
+    assert_eq!((look.kinds.as_slice(), look.burst, look.stream), (&[crate::look::Drawn::Sprites][..], true, false));
     let told = std::sync::Mutex::new(Vec::new());
     read_entries(&vec![PATH.into(); 250], &*files, &|n| told.lock().unwrap().push(n));
     let mut told = told.into_inner().unwrap();
@@ -966,7 +1045,7 @@ fn equal_files_are_known_and_points_come_from_what_is_started() {
     put("particles/b.vpcf_c", with(vec![lock(7)], &[]));
     put("particles/up.vpcf_c", with(vec![lock(3)], &["particles/a.vpcf"]));
     let paths = ["a", "b", "up"].map(|n| format!("particles/{n}.vpcf_c"));
-    let i = Index::new(paths.iter().cloned().zip(read_entries(&paths, &all, &|_| {})).collect());
+    let i = Index::new(paths.iter().cloned().zip(read_entries(&paths, &all, &|_| {})).collect(), &Default::default());
     assert_eq!(i.files.iter().map(|f| f.alike).collect::<Vec<_>>(), [0, 0, 2]);
     assert_eq!(i.files.iter().map(|f| f.look.points.clone()).collect::<Vec<_>>(), [vec![7], vec![7], vec![3, 7]]);
     assert_eq!(tree(&paths[2], &all).unwrap().look.points, [3, 7]);
@@ -1004,6 +1083,30 @@ fn what_follows_a_model_that_moves_is_only_about_right() {
     assert_eq!(judged(true, vec![]), (PartState::About, true));
     assert_eq!(judged(false, vec![]), (PartState::Exact, false));
     assert_eq!(judged(true, vec![("m_bDisableOperator", yes())]), (PartState::Off, false));
+}
+
+#[test]
+fn cloth_is_left_out_only_where_a_model_has_some() {
+    let said = |models: &[&str], more: Vec<(&'static str, Node)>| {
+        let list = models.iter().map(|m| obj(vec![("m_model", res(m))])).collect();
+        let mut m = burst(1, GLOW);
+        m.retain(|(k, _)| *k != "m_Renderers");
+        let own = [("m_bAnimated", yes()), ("m_bEnableClothSimulation", yes()), ("m_ModelList", arr(list))];
+        m.push(("m_Renderers", arr(vec![class("C_OP_RenderModels", own.into_iter().chain(more).collect())])));
+        let mut all = Arc::try_unwrap(files(m)).ok().unwrap();
+        let null = Node::new(WireType::Null, Val::None);
+        // Cloth that cannot be read is still cloth.
+        for (name, cloth) in [("bare", null), ("cape", obj(vec![]))] {
+            all.0.insert(format!("models/{name}.vmdl_c"), model(cloth));
+        }
+        let p = open(Arc::new(all)).info.lists.swap_remove(6).parts.swap_remove(0);
+        p.reasons.iter().any(|r| r.contains("m_bEnableClothSimulation"))
+    };
+    let [bare, cape] = ["models/bare.vmdl", "models/cape.vmdl"];
+    assert!(!said(&[bare], vec![]));
+    assert!(said(&[cape], vec![]) && said(&[bare, cape], vec![]) && said(&["models/gone.vmdl"], vec![]));
+    let own = ("m_modelInput", obj(vec![("m_nType", s("PM_TYPE_CONTROL_POINT")), ("m_nControlPoint", int(0))]));
+    assert!(said(&[bare], vec![own]), "a control point can name any model");
 }
 
 #[test]
@@ -1090,6 +1193,42 @@ fn a_texture_that_bends_or_colours_the_others_is_drawn() {
 }
 
 #[test]
+fn a_texture_of_motion_moves_the_first_between_two_frames() {
+    let opened = |class_name: &str, base: Vec<u8>, moves: Option<Vec<u8>>, more: Vec<(&'static str, Node)>| {
+        let mut members = burst(1, GLOW);
+        members.retain(|(k, _)| *k != "m_Renderers");
+        let all = [("materials/base.vtex", 0), ("materials/moves.vtex", 6)].map(|(t, kind)| obj(vec![("m_hTexture", res(t)), ("m_nTextureType", int(kind))]));
+        members.push(("m_Renderers", arr(vec![class(class_name, [vec![("m_vecTexturesInput", arr(all.into()))], more].concat())])));
+        let mut files = Memory(files(members).0.clone());
+        files.0.insert("materials/base.vtex_c".into(), base);
+        files.0.extend(moves.map(|m| ("materials/moves.vtex_c".to_owned(), m)));
+        let info = open(Arc::new(files)).info;
+        let part = &info.lists[6].parts[0];
+        let r = &info.renderers[0];
+        assert_eq!(r.textures.len(), 1, "it is no layer");
+        (r.motion.map(|m| (info.textures[m.texture].name.clone(), m.reach)), part.state, part.reasons.join("; "))
+    };
+    let sprites = "C_OP_RenderSprites";
+    let (motion, state, said) = opened(sprites, sheet(&[1.0]), Some(moving(-6)), vec![]);
+    assert_eq!((motion, state), (Some(("materials/moves.vtex_c".to_owned(), [-6.0; 2])), PartState::Unsure));
+    assert!(said.contains("texture of motion moves its pictures between two frames was not compared"), "{said}");
+    let off = vec![("m_bBlendFramesSeq0", Node::new(WireType::False, Val::None))];
+    let (motion, state, said) = opened(sprites, sheet(&[1.0]), Some(moving(6)), off);
+    assert_eq!((motion.is_some(), state), (true, PartState::Unsure), "it moves where frames do not blend: {said}");
+    // Nothing moves without a sheet; it is still not called exact.
+    let (motion, state, said) = opened(sprites, texture(), Some(moving(6)), vec![]);
+    assert_eq!((motion, state), (None, PartState::Unsure), "{said}");
+    let still = vec![("m_flMotionVectorScaleU", num(0.0)), ("m_flMotionVectorScaleV", num(0.0))];
+    assert_eq!(opened(sprites, sheet(&[1.0]), Some(moving(6)), still), (None, PartState::Exact, String::new()));
+    let (motion, state, said) = opened("C_OP_RenderRopes", sheet(&[1.0]), Some(moving(6)), vec![]);
+    assert_eq!((motion, state), (None, PartState::About));
+    assert!(said.contains(crate::open::MOVES_NOT), "{said}");
+    let (motion, state, said) = opened(sprites, sheet(&[1.0]), None, vec![]);
+    assert_eq!((motion, state), (None, PartState::About));
+    assert!(said.contains("moves.vtex_c is not drawn"), "{said}");
+}
+
+#[test]
 fn a_sprite_without_a_number_is_left_out_alone() {
     // Only batches of 16 and more run in the form that does not guard against no length.
     let mut members = burst(16, GLOW);
@@ -1156,7 +1295,17 @@ fn points_begin_where_the_file_says() {
     assert_eq!(sizes(vec![(1, 12.0)]), (vec![Origin::File, Origin::Child], vec![12.0, 0.0]));
     // As an ability plays it: over the file, or only where it says nothing.
     let driven = |own, over| {
-        let set = |point, x| Set { point, at: [Some(x), None, None], on: None, what: "the radius".into(), sure: false, over, written: false, chosen: false };
+        let set = |point, x| Set {
+            point,
+            at: [Some(x), None, None],
+            on: None,
+            what: "the radius".into(),
+            sure: false,
+            over,
+            written: false,
+            chosen: false,
+            loose: false,
+        };
         let by = Use {
             by: "x".into(),
             field: "y".into(),
@@ -1165,6 +1314,7 @@ fn points_begin_where_the_file_says() {
             configuration: None,
             sets: vec![set(1, 5.0), set(2, 6.0)],
             whole: false,
+            like: None,
         };
         let mut j = Joint::open(PATH, family(own), Some(Tables::stand_in()), None, Role { by: Some(&by), on: None }).unwrap();
         let one = &j.info.points[0];
@@ -1175,7 +1325,7 @@ fn points_begin_where_the_file_says() {
     assert_eq!(driven(vec![(1, 12.0)], false), ((Origin::File, None, false), vec![12.0, 6.0]));
     assert_eq!(sizes(vec![(1, 12.0), (2, 4.0)]), (vec![Origin::File; 2], vec![12.0, 4.0]));
     // Code that writes no other point leaves them at 0, and what the file says stays.
-    let by = Use { by: "x".into(), field: "y".into(), kind: Kind::Other, ends: Ends::Alone, configuration: None, sets: Vec::new(), whole: true };
+    let by = Use { by: "x".into(), field: "y".into(), kind: Kind::Other, ends: Ends::Alone, configuration: None, sets: Vec::new(), whole: true, like: None };
     let i = Joint::open(PATH, family(vec![(1, 12.0)]), Some(Tables::stand_in()), None, Role { by: Some(&by), on: None }).unwrap().info;
     let said: Vec<_> = i.points.iter().map(|p| (p.from, p.start[0], p.code.as_ref().map(|c| (c.what.is_empty(), c.sure)))).collect();
     assert_eq!(said, [(Origin::File, 12.0, None), (Origin::Code, 0.0, Some((true, true)))]);
@@ -1272,6 +1422,136 @@ fn a_child_is_not_asked_for_what_its_parent_sets_for_it() {
     assert_eq!((asked(0), asked(7)), (vec![3], vec![2, 3]));
 }
 
+/// Whether what code sets of point 1 is said to be all that `m`, played with `kids`, reads of it; all of it never is.
+fn enough(m: Vec<(&'static str, Node)>, at: [Option<f32>; 3], kids: Vec<Vec<(&'static str, Node)>>) -> bool {
+    let set = Set { point: 1, at, on: None, what: "a size".into(), sure: true, over: true, written: true, chosen: false, loose: false };
+    let by = Use { by: "x".into(), field: "y".into(), kind: Kind::Other, ends: Ends::Alone, configuration: None, sets: vec![set], whole: false, like: None };
+    let role = Role { by: Some(&by), on: None };
+    let mut all = Arc::try_unwrap(files(m)).ok().unwrap();
+    let alone = kids.is_empty();
+    for (i, kid) in kids.into_iter().enumerate() {
+        all.0.insert(format!("particles/kid{i}.vpcf_c"), effect(kid));
+    }
+    let all = Arc::new(all);
+    let told = |points: &[crate::info::PointUse]| {
+        let c = points.iter().find(|p| p.point == 1).and_then(|p| p.code.clone()).unwrap();
+        assert!(!c.known);
+        c.enough
+    };
+    let together = told(&Joint::open(PATH, all.clone(), Some(Tables::stand_in()), None, role).unwrap().info.points);
+    if alone {
+        assert_eq!(told(&Effect::open(PATH, all, Some(Tables::stand_in()), None, role).unwrap().info.points), together);
+    }
+    together
+}
+
+/// Sizes that are these numbers of point 1.
+fn reads(components: &[i64]) -> Vec<(&'static str, Node)> {
+    let mut m = burst(1, GLOW);
+    m.retain(|(k, _)| *k != "m_Operators");
+    let number = |c: &i64| obj(vec![("m_nType", s("PF_TYPE_CONTROL_POINT_COMPONENT")), ("m_nControlPoint", int(1)), ("m_nVectorComponent", int(*c))]);
+    m.push(("m_Operators", arr(components.iter().map(|c| class("C_OP_SetFloat", vec![("m_nOutputField", int(3)), ("m_InputValue", number(c))])).collect())));
+    m
+}
+
+const FIRST: [Option<f32>; 3] = [Some(4.0), None, None];
+
+#[test]
+fn a_number_that_nothing_reads_need_not_be_known() {
+    assert_eq!([&[0][..], &[1], &[0, 2]].map(|c| enough(reads(c), FIRST, vec![])), [true, false, false]);
+    assert!(!enough(looks(&[1]), FIRST, vec![]), "all of it is read");
+    assert_eq!([-1, 3].map(|c| enough(reads(&[0, c]), FIRST, vec![])), [false; 2], "no number of the point");
+    // The way it is turned, of which nothing is said, alone and beside a number that is known.
+    let turn = || ("m_Operators", arr(vec![class("C_OP_RemapControlPointOrientationToRotation", vec![("m_nCP", int(1))])]));
+    let mut turned = burst(1, GLOW);
+    turned.retain(|(k, _)| *k != "m_Operators");
+    turned.push(turn());
+    assert!(!enough(turned.clone(), FIRST, vec![]));
+    turned.pop();
+    turned.push(("m_Children", arr(vec![obj(vec![("m_ChildRef", res("particles/kid0.vpcf"))])])));
+    assert!(enough(turned.clone(), FIRST, vec![reads(&[0])]));
+    turned.push(turn());
+    assert!(!enough(turned, FIRST, vec![reads(&[0])]));
+}
+
+#[test]
+fn a_place_is_not_all_when_its_turn_is_read() {
+    let of = |m, loose| {
+        let set = Set { point: 1, at: [Some(0.0); 3], on: None, what: "a place".into(), sure: true, over: true, written: true, chosen: false, loose };
+        let by =
+            Use { by: "x".into(), field: "y".into(), kind: Kind::Other, ends: Ends::Alone, configuration: None, sets: vec![set], whole: false, like: None };
+        let info = Effect::open(PATH, files(m), Some(Tables::stand_in()), None, Role { by: Some(&by), on: None }).unwrap().info;
+        info.points.iter().find(|p| p.point == 1).and_then(|p| p.code.clone()).map(|c| (c.known, c.enough))
+    };
+    let turned = |loose| {
+        let mut m = burst(1, GLOW);
+        m.retain(|(k, _)| *k != "m_Operators");
+        m.push(("m_Operators", arr(vec![class("C_OP_RemapControlPointOrientationToRotation", vec![("m_nCP", int(1))])])));
+        of(m, loose)
+    };
+    assert_eq!([turned(true), turned(false)], [Some((true, false)), Some((true, true))], "numbers have no turn");
+    assert_eq!(of(reads(&[0, 1, 2]), true), Some((true, true)), "only its place is read");
+}
+
+#[test]
+fn numbers_of_a_point_do_not_give_its_snapshot() {
+    let set = || Set { point: 1, at: [Some(4.0); 3], on: None, what: "a place".into(), sure: true, over: true, written: true, chosen: false, loose: false };
+    let by = Use { by: "x".into(), field: "y".into(), kind: Kind::Other, ends: Ends::Alone, configuration: None, sets: vec![set()], whole: false, like: None };
+    let from = |also_place: bool| {
+        let mut m = if also_place { looks(&[1]) } else { burst(1, GLOW) };
+        let Some((_, Node { value: Val::Array(all), .. })) = m.iter_mut().find(|(k, _)| *k == "m_Initializers") else { panic!() };
+        all.push(class("C_INIT_InitFromCPSnapshot", vec![("m_nControlPointNumber", int(1))]));
+        m
+    };
+    let own = || [("m_hSnapshot", res("particles/five.vsnap")), ("m_nSnapshotControlPoint", int(1))];
+    let told = |m: Vec<(&'static str, Node)>, kid: Option<Vec<(&'static str, Node)>>| {
+        let mut all = Arc::try_unwrap(files(m)).ok().unwrap();
+        all.0.insert("particles/five.vsnap_c".into(), snapshot(5));
+        all.0.extend(kid.map(|k| ("particles/kid.vpcf_c".into(), effect(k))));
+        let info = Joint::open(PATH, Arc::new(all), Some(Tables::stand_in()), None, Role { by: Some(&by), on: None }).unwrap().info;
+        info.points.iter().find(|p| p.point == 1).and_then(|p| p.code.clone()).map(|c| (c.known, c.enough))
+    };
+    assert_eq!([false, true].map(|p| told(from(p), None)), [Some((true, false)); 2]);
+    assert_eq!(told(looks(&[1]), None), Some((true, true)));
+    // One that the system has itself, or one above it.
+    assert_eq!([false, true].map(|p| told([from(p), own().to_vec()].concat(), None)), [None, Some((true, true))]);
+    let mut above = [looks(&[1]), own().to_vec()].concat();
+    above.push(("m_Children", arr(vec![obj(vec![("m_ChildRef", res("particles/kid.vpcf"))])])));
+    assert_eq!(told(above.clone(), Some(from(true))), Some((true, true)));
+    above.retain(|(k, _)| *k != "m_hSnapshot");
+    assert_eq!(told(above, Some(from(true))), Some((true, false)));
+}
+
+#[test]
+fn what_systems_read_of_a_point_adds_up() {
+    let parent = |components: &[i64], kids: usize, more: Vec<Node>| {
+        let mut m = reads(components);
+        m.push(("m_Children", arr((0..kids).map(|i| obj(vec![("m_ChildRef", res(&format!("particles/kid{i}.vpcf")))])).collect())));
+        m.push(("m_PreEmissionOperators", arr(more)));
+        m
+    };
+    assert_eq!([0, 1].map(|c| enough(parent(&[0], 1, vec![]), FIRST, vec![reads(&[c])])), [true, false]);
+    // The first child gets the point from its parent, its brother does not.
+    let brothers = |first: &[i64], second: &[i64]| {
+        let gives = class("C_OP_SetPerChildControlPoint", vec![("m_nFirstControlPoint", int(1)), ("m_nNumControlPoints", int(1))]);
+        let mut m = parent(&[], 2, vec![]);
+        m.retain(|(k, _)| *k != "m_Operators");
+        m.push(("m_Operators", arr(vec![gives])));
+        let mut other = reads(second);
+        other.push(("m_nGroupID", int(7)));
+        enough(m, FIRST, vec![reads(first), other])
+    };
+    assert_eq!((brothers(&[1], &[0]), brothers(&[0], &[1])), (true, false));
+}
+
+#[test]
+fn point_0_is_known_by_all_of_its_numbers() {
+    let set = Set { point: 0, at: FIRST, on: None, what: "a place".into(), sure: true, over: true, written: true, chosen: false, loose: false };
+    let by = Use { by: "x".into(), field: "y".into(), kind: Kind::Other, ends: Ends::Alone, configuration: None, sets: vec![set], whole: false, like: None };
+    let i = Effect::open(PATH, files(reads(&[0])), None, None, Role { by: Some(&by), on: None }).unwrap().info;
+    assert_eq!(i.stand.code.map(|c| (c.known, c.enough)), Some((false, false)));
+}
+
 #[test]
 fn every_class_that_runs_has_a_plain_name() {
     let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../src/effects/classes.ts")).unwrap();
@@ -1360,8 +1640,9 @@ fn a_point_begins_at_the_attachment() {
         over: true,
         written: true,
         chosen: false,
+        loose: false,
     };
-    let by = Use { by: "x".into(), field: "y".into(), kind: Kind::Other, ends: Ends::Alone, configuration: None, sets: vec![set], whole: false };
+    let by = Use { by: "x".into(), field: "y".into(), kind: Kind::Other, ends: Ends::Alone, configuration: None, sets: vec![set], whole: false, like: None };
     let i = Effect::open(PATH, files(looks(&[1])), None, None, Role { by: Some(&by), on: Some(&hero) }).unwrap().info;
     let p = &i.points[0];
     assert_eq!((i.on_hero, p.from, p.start, p.follows), (true, Origin::Code, [10.0, 0.0, 70.0], true), "as code puts it there");

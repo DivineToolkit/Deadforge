@@ -82,6 +82,15 @@ pub struct Relief {
     pub strength: f32,
 }
 
+/// Between two frames of a sheet it moves the first two textures.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Motion {
+    /// Index into [`EffectInfo::textures`].
+    pub texture: usize,
+    /// How far at most, in widths and heights of the first texture, before the values of a frame.
+    pub reach: [f32; 2],
+}
+
 /// It shows what is behind it, shifted by its textures; they are not seen themselves.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Refract {
@@ -125,6 +134,8 @@ pub struct Surface {
     /// Indices into [`EffectInfo::textures`]: colour, second alpha, where the tint takes hold, where it glows, how wide its
     /// outline is, its details, where they show, where it shakes.
     pub textures: [Option<usize>; 8],
+    /// Which of them lie by the second set of texture coordinates; of the colour's that is only its alpha.
+    pub second_uv: [bool; 8],
     /// The mean of the colour texture, linear; contrast turns about it.
     pub mean: [f32; 3],
     pub alpha: Alpha,
@@ -199,7 +210,22 @@ pub struct Decal {
     pub upright: bool,
     /// Its colour is multiplied onto the floor's.
     pub multiplies: bool,
+    /// How far the picture goes before it repeats, in the world; 0: as far as its box.
+    pub tile: [f32; 2],
     pub left_out: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Blend {
+    Alpha,
+    Add,
+    BlendAdd,
+    HalfBlendAdd,
+    NegHalfBlendAdd,
+    #[serde(rename = "mod2x")]
+    Mod2x,
+    Lighten,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -259,7 +285,7 @@ pub struct Renderer {
     /// Of models: they have their turn among the sprites, else they are sorted with the rest of the map.
     #[serde(skip)]
     pub in_turn: bool,
-    pub blend: &'static str,
+    pub blend: Blend,
     pub orientation: u8,
     /// Far to near, else as stored.
     pub sorted: bool,
@@ -274,6 +300,8 @@ pub struct Renderer {
     pub draws: Draws,
     /// Models that stand before it hide it.
     pub depth_test: bool,
+    /// It shows only where something solid stands before it.
+    pub behind: bool,
     /// Of cables: an index into the surfaces.
     pub surface: Option<usize>,
     /// Of cables: corners round the tube, when they are set.
@@ -289,6 +317,8 @@ pub struct Renderer {
     pub textures: Vec<TextureUse>,
     /// With it no colour is added of the sprite itself.
     pub relief: Option<Relief>,
+    /// `None` where the first texture has no sheet or is not a plain one.
+    pub motion: Option<Motion>,
     pub refract: Option<Refract>,
     /// Its textures are read as they are stored, never as sRGB.
     pub as_stored: bool,
@@ -370,6 +400,9 @@ pub struct PointUse {
     pub attach: Option<String>,
     /// It goes on moving with that.
     pub follows: bool,
+    /// The parts of it that nothing in the effect sets, as in [`Parts`](crate::points::Parts).
+    #[serde(skip)]
+    pub(crate) needs: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -380,6 +413,8 @@ pub struct Code {
     pub sure: bool,
     /// All of its numbers are known here.
     pub known: bool,
+    /// Those of its numbers that the effect reads are.
+    pub enough: bool,
     /// It changes in play; the page shows one case of it.
     pub chosen: bool,
 }
@@ -459,6 +494,10 @@ pub enum Plays {
 pub struct EffectInfo {
     /// It changes with the place it is looked at from.
     pub watches: bool,
+    /// No starter was found for it in the game's data and code, and no ability is chosen.
+    pub unstarted: bool,
+    /// What the hero plays instead of standing idle, as the author of the effect had it.
+    pub pose: Option<String>,
     pub path: String,
     pub table: Table,
     /// Every part, picture and child runs as in the game, with the game's checked numbers.
@@ -512,6 +551,10 @@ pub struct Lowered {
 pub struct JointInfo {
     /// As in [`EffectInfo::watches`], for one of its systems.
     pub watches: bool,
+    /// As in [`EffectInfo::unstarted`].
+    pub unstarted: bool,
+    /// As in [`EffectInfo::pose`].
+    pub pose: Option<String>,
     pub table: Table,
     /// The [`Member::place`] of the system that is shown with what it starts; all when empty.
     pub part: Vec<usize>,

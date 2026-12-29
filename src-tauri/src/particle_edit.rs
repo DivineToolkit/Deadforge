@@ -7,6 +7,8 @@ use dl_vfx::heat::Stop;
 use serde::{Deserialize, Serialize};
 
 use super::effect_edit::OWN;
+use super::error::AppError;
+use super::jobs::Progress;
 use super::{change, open_archive, view_of, AppState, Blob, Edits, Kind, State, VfxApplied, View};
 
 #[derive(Clone)]
@@ -190,7 +192,7 @@ impl VfxEdit {
 }
 
 /// Hides these effects. One that draws nothing of its own is left as it is.
-pub fn hide(state: &State<AppState>, paths: Vec<String>) -> Result<Vec<VfxApplied>, String> {
+pub fn hide(state: &State<AppState>, paths: Vec<String>, job: &dyn Progress) -> Result<Vec<VfxApplied>, AppError> {
     let view = view_of(open_archive(state)?, &state.edits());
     let edits = state.edits();
     let shows = |path: &str| {
@@ -199,59 +201,71 @@ pub fn hide(state: &State<AppState>, paths: Vec<String>) -> Result<Vec<VfxApplie
         // One that fails says why below.
         bytes.is_none_or(|b| dl_vfx::hide_vpcf(&b).map_or(true, |p| p.changed > 0))
     };
-    let (some, none): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| shows(p));
-    let mut out = set_look(state, some, |l| l.hidden = true)?;
+    let (mut some, mut none) = (Vec::new(), Vec::new());
+    for path in paths {
+        job.go_on(0, 0, &path)?;
+        if shows(&path) { &mut some } else { &mut none }.push(path);
+    }
+    let mut out = set_look(state, some, job, |l| l.hidden = true)?;
     out.extend(none.iter().map(|p| VfxApplied::none(p)));
     Ok(out)
 }
 
-const GONE: &str = "Neither the game nor your mod has this effect any more, so its colours cannot be made anew. Nothing was changed.";
+const GONE: &str = "Neither the game nor your mod has this effect any more, so its colors cannot be made anew. Nothing was changed.";
+const OLD: &str = "This effect was recolored with an older version of Deadforge. Choose its color once more, then repeat this. Nothing was changed.";
 pub const MEANWHILE: &str = "Something else changed it at the same moment. Try again.";
 
-/// Changes the look of these effects, each by itself: one that fails says why and stays as it was.
-pub fn set_look(state: &State<AppState>, paths: Vec<String>, set: impl Fn(&mut Look)) -> Result<Vec<VfxApplied>, String> {
+/// Changes the look of these effects, each by itself: one that fails says why and stays as it was. They are kept all at
+/// once at the end, so a job that is stopped changed nothing.
+pub fn set_look(state: &State<AppState>, paths: Vec<String>, job: &dyn Progress, set: impl Fn(&mut Look)) -> Result<Vec<VfxApplied>, AppError> {
     let of = state.mod_no();
     let layers = open_archive(state)?;
-    let mut out = Vec::new();
-    for path in paths {
-        let edits = state.edits();
-        let old = edits.vfx_edits.get(&path);
-        let mut look = old.map(|e| e.look.clone()).unwrap_or_default();
-        set(&mut look);
-        let under = Under::of(&view_of(layers.clone(), &edits), &path, old);
-        if old.is_some() && under.is_err() {
-            out.push(VfxApplied { error: Some(GONE.into()), ..VfxApplied::none(&path) });
-            continue;
-        }
-        // An old save holds a recolor only as bytes.
-        if old.is_some_and(|e| e.own.is_none() && e.look.is_none()) && look.recolor.is_none() && !look.is_none() {
-            const OLD: &str =
-                "This effect was recolored with an older version of Deadforge. Choose its colour once more, then repeat this. Nothing was changed.";
-            out.push(VfxApplied { error: Some(OLD.into()), ..VfxApplied::none(&path) });
-            continue;
-        }
-        let own = old.and_then(|e| e.own.clone());
-        let made = under.and_then(|u| VfxEdit::make(&u, own, look));
-        let made = match made {
-            Ok(m) => m,
-            Err(e) => {
-                out.push(VfxApplied { error: Some(e), ..VfxApplied::none(&path) });
-                continue;
-            }
-        };
-        let applied = made.as_ref().map_or_else(|| VfxApplied::none(&path), |m| m.applied(&path));
-        let mut late = false;
-        change(state, of, |e| {
-            late = e.vfx_edits.get(&path).map(|x| &x.bytes) != old.map(|x| &x.bytes);
-            match made {
-                _ if late => {}
-                Some(m) => drop(e.vfx_edits.insert(path.clone(), m)),
-                None if old.is_some() => drop(e.vfx_edits.remove(&path)),
-                None => {}
-            }
-            Ok(())
-        })?;
-        out.push(if late { VfxApplied { error: Some(MEANWHILE.into()), ..VfxApplied::none(&path) } } else { applied });
+    let edits = state.edits();
+    let view = view_of(layers, &edits);
+    let mut made = Vec::with_capacity(paths.len());
+    for (i, path) in paths.iter().enumerate() {
+        job.go_on(i, paths.len(), path)?;
+        made.push(with_look(&view, path, edits.vfx_edits.get(path), &set));
     }
-    Ok(out)
+    job.go_on(paths.len(), paths.len(), "")?;
+    if !made.iter().any(Result::is_ok) {
+        return Ok(paths.iter().zip(made).filter_map(|(p, m)| Some(VfxApplied::failed(p, m.err()?))).collect());
+    }
+    Ok(change(state, of, |e| Ok(paths.iter().zip(made).map(|(p, m)| keep(e, &edits, p, m)).collect()))?)
+}
+
+/// The effect with its look changed by `set`, over what is under it now.
+fn with_look(view: &View, path: &str, old: Option<&VfxEdit>, set: impl Fn(&mut Look)) -> Result<Option<VfxEdit>, String> {
+    let mut look = old.map(|e| e.look.clone()).unwrap_or_default();
+    set(&mut look);
+    let under = Under::of(view, path, old);
+    if old.is_some() && under.is_err() {
+        return Err(GONE.into());
+    }
+    // An old save holds a recolor only as bytes.
+    if old.is_some_and(|e| e.own.is_none() && e.look.is_none()) && look.recolor.is_none() && !look.is_none() {
+        return Err(OLD.into());
+    }
+    VfxEdit::make(&under?, old.and_then(|e| e.own.clone()), look)
+}
+
+/// Puts what was made of `path` into the edits `e`, unless it is no longer as it was in `was`.
+fn keep(e: &mut Edits, was: &Edits, path: &str, made: Result<Option<VfxEdit>, String>) -> VfxApplied {
+    let made = match made {
+        Ok(m) => m,
+        Err(why) => return VfxApplied::failed(path, why),
+    };
+    let bytes = |e: &Edits| e.vfx_edits.get(path).map(|x| x.bytes.clone());
+    let now = bytes(e);
+    // The same effect may be asked for twice.
+    if now != bytes(was) && now != made.as_ref().map(|m| m.bytes.clone()) {
+        return VfxApplied::failed(path, MEANWHILE.into());
+    }
+    let applied = made.as_ref().map_or_else(|| VfxApplied::none(path), |m| m.applied(path));
+    match made {
+        Some(m) => drop(e.vfx_edits.insert(path.to_owned(), m)),
+        None if now.is_some() => drop(e.vfx_edits.remove(path)),
+        None => {}
+    }
+    applied
 }

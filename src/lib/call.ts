@@ -29,10 +29,13 @@ export interface Call {
 /** A failed backend call. As text it is exactly what the backend said. */
 export class CallError extends Error {
   readonly kind: string | null;
-  constructor(message: string, kind: string | null = null) {
+  /** Of the job that failed, when the command was one. */
+  readonly job: number | null;
+  constructor(message: string, kind: string | null = null, job: number | null = null) {
     super(message);
     this.name = "CallError";
     this.kind = kind;
+    this.job = job;
   }
   override toString() {
     return this.message;
@@ -42,8 +45,8 @@ export class CallError extends Error {
 function failure(e: unknown): unknown {
   if (typeof e === "string") return new CallError(e);
   if (e instanceof Error || typeof e !== "object" || e === null) return e;
-  const { message, kind } = e as { message?: unknown; kind?: unknown };
-  return typeof message === "string" ? new CallError(message, typeof kind === "string" ? kind : null) : e;
+  const { message, kind, job } = e as { message?: unknown; kind?: unknown; job?: unknown };
+  return typeof message === "string" ? new CallError(message, typeof kind === "string" ? kind : null, typeof job === "number" ? job : null) : e;
 }
 
 /** `run`, failing with a `CallError`. */

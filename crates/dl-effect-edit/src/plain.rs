@@ -1,4 +1,4 @@
-//! Textures of one colour and other plain ones the game and its engine bring along.
+//! Textures of one color and other plain ones the game and its engine bring along.
 
 use serde::Serialize;
 
@@ -23,7 +23,7 @@ const fn plain(file: &'static str, name: &'static str, what: &'static str, look:
 }
 
 const ALL: &[PlainTexture] = &[
-    plain("materials/particle/status_fx/white.vtex", "White", "The particle's own colour, as a full square", "#fff"),
+    plain("materials/particle/status_fx/white.vtex", "White", "The particle's own color, as a full square", "#fff"),
     plain("materials/dev/primary_black_color.vtex", "Black", "Solid black; nothing where the particle adds light", "#000"),
     plain("materials/dev/primary_black_color_alpha0.vtex", "Clear", "Fully see-through", "repeating-conic-gradient(#999 0 25%, #fff 0 50%) 0 0 / 10px 10px"),
     PlainTexture {

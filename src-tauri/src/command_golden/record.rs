@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use super::harness::{Harness, Reply};
-use super::normalise::{import_name, to_text, Normaliser};
+use super::normalise::{aside_names, import_name, to_text, Normaliser};
 
 /// The undo labels of `src/lib/edits.ts`: the page saves a checkpoint before these.
-const EDIT_LABELS: [(&str, &str); 26] = [
+const EDIT_LABELS: [(&str, &str); 35] = [
     ("voice_replace", "replace voiceline"),
     ("voice_revert", "undo voiceline"),
     ("voice_mute_clips", "mute voicelines"),
@@ -20,7 +20,16 @@ const EDIT_LABELS: [(&str, &str); 26] = [
     ("vfx_revert", "undo recolor"),
     ("vfx_hide", "hide effect"),
     ("vfx_heat", "recolor"),
+    ("effect_edit_apply", "change effect"),
     ("effect_edit_revert", "undo effect changes"),
+    ("effect_edit_own", "make an emitter this effect's own"),
+    ("effect_edit_duplicate", "duplicate an emitter"),
+    ("effect_edit_borrow", "add an emitter"),
+    ("effect_edit_replay", "bring changes to the new version"),
+    ("effect_new", "new effect"),
+    ("effect_delete", "delete an effect"),
+    ("effect_put", "put an effect in the place of another"),
+    ("effect_put_alone", "put an effect in an ability"),
     ("ability_effect_own", "give an ability its own effect"),
     ("ability_effect_set", "change an ability's effect"),
     ("texture_alpha", "add transparency"),
@@ -53,6 +62,8 @@ pub struct Scenario<'a> {
     mask: &'static [&'static str],
     /// Events kept for one `events.json` instead of per call, when they arrive on their own time.
     held: Option<Vec<Value>>,
+    /// Events left out: several threads send them, in any order.
+    deaf: &'static [&'static str],
     /// Set once `finish` has run, so ending twice checks once.
     ended: bool,
 }
@@ -62,7 +73,7 @@ impl<'a> Scenario<'a> {
         std::fs::create_dir_all(&dir).unwrap();
         let left = h.take_events();
         assert!(left.is_empty(), "scenario {}: events were left over before it started: {left:?}", name_of(&dir));
-        Scenario { h, norm, dir, seq: 0, mask: &[], held: None, ended: false }
+        Scenario { h, norm, dir, seq: 0, mask: &[], held: None, deaf: &[], ended: false }
     }
 
     /// For work that runs on its own threads: `mask` keys hidden, events gathered by `close`.
@@ -72,10 +83,26 @@ impl<'a> Scenario<'a> {
         self
     }
 
+    /// `mask` keys hidden, in the replies and in the files it writes.
+    pub fn varying(mut self, mask: &'static [&'static str]) -> Self {
+        self.mask = mask;
+        self
+    }
+
+    /// Without the events `names`.
+    pub fn deaf_to(mut self, names: &'static [&'static str]) -> Self {
+        self.deaf = names;
+        self
+    }
+
+    fn heard(&self) -> Vec<(String, Value)> {
+        self.h.take_events().into_iter().filter(|(n, _)| !self.deaf.contains(&n.as_str())).collect()
+    }
+
     /// Waits up to 60 s for an event that `done` accepts (one held already counts).
     pub fn wait_for(&mut self, name: &str, done: impl Fn(&Value) -> bool) {
         for _ in 0..600 {
-            let got = self.h.take_events();
+            let got = self.heard();
             self.hold(got);
             if self.held.iter().flatten().any(|e| e["event"] == name && done(&e["payload"])) {
                 return;
@@ -105,13 +132,13 @@ impl<'a> Scenario<'a> {
         }
         self.ended = true;
         if self.held.is_some() {
-            let rest = self.h.take_events();
+            let rest = self.heard();
             self.hold(rest);
             if let Some(h) = self.held.take() {
                 std::fs::write(self.dir.join("events.json"), to_text(&Value::Array(h))).unwrap();
             }
         } else {
-            let left = self.h.take_events();
+            let left = self.heard();
             assert!(left.is_empty(), "scenario {}: events arrived after its last reply: {left:?}", name_of(&self.dir));
         }
     }
@@ -175,7 +202,12 @@ impl<'a> Scenario<'a> {
                 out.insert("ok".into(), masked(&self.norm.value(v, &mut side), self.mask));
             }
             Reply::Err(v) => {
-                out.insert("err".into(), self.norm.value(v, &mut side));
+                // A job's number is no part of the answer: recordings stay comparable without it.
+                let mut said = v.clone();
+                if said.as_object_mut().is_some_and(|e| e.remove("job").is_some() && e.len() == 1) {
+                    said = said["message"].take();
+                }
+                out.insert("err".into(), self.norm.value(&said, &mut side));
             }
             Reply::Raw(b) => {
                 std::fs::write(self.dir.join(format!("{stem}.bin")), b).unwrap();
@@ -183,10 +215,10 @@ impl<'a> Scenario<'a> {
             }
         }
         if self.held.is_some() {
-            let got = self.h.take_events();
+            let got = self.heard();
             self.hold(got);
         } else {
-            let events: Vec<Value> = self.h.take_events().iter().map(|(n, p)| json!({ "event": n, "payload": self.norm.value(p, &mut side) })).collect();
+            let events: Vec<Value> = self.heard().iter().map(|(n, p)| json!({ "event": n, "payload": self.norm.value(p, &mut side) })).collect();
             if !events.is_empty() {
                 out.insert("events".into(), Value::Array(events));
             }
@@ -201,7 +233,7 @@ impl<'a> Scenario<'a> {
     pub fn keep_written(&self, root: &Path, places: &[PathBuf]) {
         let mut seen = HashMap::new();
         for p in places {
-            copy_tree(root, p, &self.dir.join("files"), self.norm, &mut seen);
+            copy_tree(root, p, &self.dir.join("files"), self.norm, self.mask, &mut seen);
         }
     }
 }
@@ -240,7 +272,7 @@ fn masked(v: &Value, keys: &[&str]) -> Value {
 }
 
 // `seen` maps each target to the source it came from, so two sources never share one.
-fn copy_tree(root: &Path, dir: &Path, to: &Path, norm: &Normaliser, seen: &mut HashMap<PathBuf, PathBuf>) {
+fn copy_tree(root: &Path, dir: &Path, to: &Path, norm: &Normaliser, mask: &[&str], seen: &mut HashMap<PathBuf, PathBuf>) {
     let rd = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display()));
     let mut items: Vec<_> = rd.map(|e| e.unwrap_or_else(|e| panic!("cannot read an entry of {}: {e}", dir.display())).path()).collect();
     items.sort();
@@ -260,14 +292,14 @@ fn copy_tree(root: &Path, dir: &Path, to: &Path, norm: &Normaliser, seen: &mut H
             panic!("{} and {} would both be kept as {}", other.display(), p.display(), dest.display());
         }
         if p.is_dir() {
-            copy_tree(root, &p, to, norm, seen);
+            copy_tree(root, &p, to, norm, mask, seen);
             continue;
         }
         std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
         let bytes = std::fs::read(&p).unwrap_or_else(|e| panic!("cannot read {}: {e}", p.display()));
         if p.extension().is_some_and(|e| e == "json") {
             let v: Value = serde_json::from_slice(&bytes).unwrap();
-            std::fs::write(dest, to_text(&norm.value(&v, &mut Vec::new()))).unwrap();
+            std::fs::write(dest, to_text(&masked(&norm.value(&v, &mut Vec::new()), mask))).unwrap();
         } else {
             std::fs::write(dest, bytes).unwrap();
         }
@@ -276,6 +308,7 @@ fn copy_tree(root: &Path, dir: &Path, to: &Path, norm: &Normaliser, seen: &mut H
 
 /// A save folder is `<stem>_<16 hex digits of its VPK's path>`: the digits change with the machine.
 fn stable_name(c: &str) -> String {
+    let c = &aside_names(c);
     match c.rsplit_once('_') {
         Some((stem, h)) if h.len() == 16 && h.chars().all(|x| x.is_ascii_hexdigit()) => format!("{stem}_HASH"),
         _ => c.to_string(),
@@ -297,7 +330,7 @@ fn staged_files_are_numbered_in_order() {
     for n in ["drop-1734567890123456789.mp3", "drop-1734567890123456700.wav", "dropped.txt"] {
         std::fs::write(d.join(n), n).unwrap();
     }
-    copy_tree(&dir, &dir.join("temp"), &dir.join("to"), &Normaliser::new(&[]), &mut HashMap::new());
+    copy_tree(&dir, &dir.join("temp"), &dir.join("to"), &Normaliser::new(&[]), &[], &mut HashMap::new());
     let kept = dir.join("to").join("temp").join("deadlock-tool-drops");
     assert_eq!(std::fs::read_to_string(kept.join("drop-1.wav")).unwrap(), "drop-1734567890123456700.wav");
     assert_eq!(std::fs::read_to_string(kept.join("drop-2.mp3")).unwrap(), "drop-1734567890123456789.mp3");
@@ -328,6 +361,35 @@ fn save_folder_names_lose_their_hash() {
     assert_eq!(stable_name("pak99_dir_00ab12cd34ef5678"), "pak99_dir_HASH");
     assert_eq!(stable_name("pak99_dir.vpk"), "pak99_dir.vpk");
     assert_eq!(stable_name("1.bin"), "1.bin");
+    assert_eq!(stable_name("pak05_dir_00ab12cd34ef5678.aside2"), "pak05_dir_HASH.aside2");
+}
+
+#[test]
+fn the_undo_labels_are_those_of_the_page() {
+    let page = include_str!("../../../src/lib/edits.ts").split("const EDIT_LABELS").nth(1).and_then(|s| s.split("};").next()).unwrap();
+    let one = |l: &str| Some((l.split_once(':')?.0.trim().to_owned(), l.split('"').nth(1)?.to_owned()));
+    let mut page: Vec<(String, String)> = page.lines().filter_map(one).collect();
+    let mut ours: Vec<(String, String)> = EDIT_LABELS.iter().map(|(c, l)| ((*c).to_owned(), (*l).to_owned())).collect();
+    page.sort();
+    ours.sort();
+    assert!(page.len() > 30, "{page:?}");
+    assert_eq!(ours, page);
+}
+
+#[test]
+fn what_varies_is_hidden_in_files_and_an_event_can_be_left_out() {
+    let dir = scratch("varying");
+    let h = Harness::new();
+    let norm = Normaliser::new(&[]);
+    std::fs::create_dir_all(dir.join("in")).unwrap();
+    std::fs::write(dir.join("in").join("a.json"), r#"{"at": 5, "b": 1}"#).unwrap();
+    let mut s = Scenario::new(&h, &norm, dir.join("s")).varying(&["at"]).deaf_to(&["textures-changed"]);
+    s.call("texture_revert", json!({ "paths": null }));
+    s.finish();
+    s.keep_written(&dir, &[dir.join("in")]);
+    assert_eq!(read_json(&dir.join("s"), "001_texture_revert.json").get("events"), None);
+    assert_eq!(read_json(&dir.join("s").join("files").join("in"), "a.json"), json!({ "at": "<varies>", "b": 1 }));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn scratch(tag: &str) -> PathBuf {
@@ -431,7 +493,7 @@ fn a_volatile_scenario_writes_its_events_however_it_ends() {
 #[should_panic(expected = "cannot read")]
 fn copy_tree_names_a_folder_it_cannot_read() {
     let dir = scratch("copy-missing");
-    copy_tree(&dir, &dir.join("nope"), &dir.join("to"), &Normaliser::new(&[]), &mut HashMap::new());
+    copy_tree(&dir, &dir.join("nope"), &dir.join("to"), &Normaliser::new(&[]), &[], &mut HashMap::new());
 }
 
 #[test]
@@ -441,7 +503,7 @@ fn copy_tree_refuses_two_save_folders_with_one_target() {
         std::fs::create_dir_all(dir.join("saves").join(format!("pak_{hash}"))).unwrap();
         std::fs::write(dir.join("saves").join(format!("pak_{hash}")).join("x.bin"), [1]).unwrap();
     }
-    let r = std::panic::catch_unwind(|| copy_tree(&dir, &dir.join("saves"), &dir.join("to"), &Normaliser::new(&[]), &mut HashMap::new()));
+    let r = std::panic::catch_unwind(|| copy_tree(&dir, &dir.join("saves"), &dir.join("to"), &Normaliser::new(&[]), &[], &mut HashMap::new()));
     let msg = *r.unwrap_err().downcast::<String>().unwrap();
     assert!(msg.contains("pak_0123456789abcdef") && msg.contains("pak_fedcba9876543210") && msg.contains("pak_HASH"), "{msg}");
     let _ = std::fs::remove_dir_all(&dir);

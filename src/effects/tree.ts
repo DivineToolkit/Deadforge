@@ -2,13 +2,15 @@
 import { className } from "./classes.ts";
 import type { Child, Counts } from "./info";
 import type { Look } from "./look";
+import { grouped } from "../lib/numbers.ts";
 
 /** `alike`: every part as in the game. `fully`: every part is there, some only about right. */
 export type Plays = "alike" | "fully" | "partly" | "nothing";
 export type Node = Child & { counts: Counts & { before_end: number; after_end: number }; draws: string[]; look: Look; plays: Plays; children: Node[] };
-/** `classes`, `uses`, `children` and `alike` are places in the lists of `EffectIndex`. `alike`: the first file that holds
- *  the same. The names its look uses are in `uses`. */
-export type IndexRow = { path: string; classes: number[]; children: number[]; plays: Plays; look: Look; uses: number[]; alike: number };
+/** `classes`, `uses`, `children`, `alike` and `homes` are places in the lists of `EffectIndex`. `alike`: the first file that holds
+ *  the same. The names its look uses are in `uses`. `named`: a script of the game names it. `homes`: those the game starts it
+ *  from when none does, the likeliest first. */
+export type IndexRow = { path: string; classes: number[]; children: number[]; plays: Plays; look: Look; uses: number[]; alike: number; named: boolean; homes: number[] };
 export type EffectIndex = { classes: string[]; uses: string[]; files: IndexRow[] };
 export type Ability = { code: string; name: string | null; heroes: string[]; effects: string[] };
 
@@ -44,16 +46,31 @@ export function leftOut(root: Node, place: number[]): string | null {
   return null;
 }
 
-/** The effects from which the game starts one, the likeliest first: those that an ability names, then those that nothing starts. */
-export function homesOf(path: string, known: Map<string, Known>, named: Set<string>): string[] {
-  const [seen, homes] = [new Set([path]), [] as string[]];
-  for (let below = [path]; below.length; ) {
-    const above = [...new Set(below.flatMap((p) => known.get(p)?.parents ?? []))].filter((p) => !seen.has(p));
-    above.forEach((p) => seen.add(p));
-    homes.push(...above.filter((p) => named.has(p) || !known.get(p)?.parents.length));
-    below = above;
-  }
-  return [...homes.filter((p) => named.has(p)), ...homes.filter((p) => !named.has(p))];
+/** An emitter of an open effect, with what starts it there. */
+export function takenAt(root: Node, place: number[]): { path: string; ways: string[][] } {
+  const [path, ...way] = wayTo(root, place).map((n) => n.path).reverse();
+  return { path, ways: way.length ? [way] : [] };
+}
+
+/** More are not asked for the length of a beam. */
+const MOST_WAYS = 40;
+/** The ways up from files that hold the same emitter, each from what starts it to the top. Every effect above is on one;
+ *  those of the first file come first, and of each file those from an effect that a script names. */
+export function waysUp(paths: string[], known: Map<string, Known> | null): string[][] {
+  const isNamed = (p: string) => !!known?.get(p)?.named;
+  const of = (path: string) => {
+    const below = new Map<string, string | null>([[path, null]]);
+    // A map also goes over what is added meanwhile.
+    for (const [p] of below) for (const above of known?.get(p)?.parents ?? []) if (!below.has(above)) below.set(above, p);
+    const inner = new Set(below.values());
+    const tops = [...below.keys()].filter((p) => p !== path && (isNamed(p) || !inner.has(p)));
+    return [...tops.filter(isNamed), ...tops.filter((p) => !isNamed(p))].map((top) => {
+      const way: string[] = [];
+      for (let p: string | null | undefined = top; p && p !== path; p = below.get(p)) way.unshift(p);
+      return way;
+    });
+  };
+  return paths.flatMap(of).slice(0, MOST_WAYS);
 }
 
 /** Where the effect at `root` plays `path` before it is told to end; null when it does not. */
@@ -79,13 +96,13 @@ export function isKind(classes: string[], kind: Kind): boolean {
 }
 
 /** " 4,200 of 18,022", or nothing before the first word. */
-export const readText = (read: [number, number] | null) => (read ? ` ${read[0].toLocaleString("en")} of ${read[1].toLocaleString("en")}` : "");
+export const readText = (read: [number, number] | null) => (read ? ` ${grouped(read[0])} of ${grouped(read[1])}` : "");
 
-/** `alike`: the first file that holds the same. */
-export type Known = { classes: string[]; plays: Plays; parents: string[]; look: Look; alike: string; /** Itself, or the first below it that draws. */ shows?: string };
+/** `alike`: the first file that holds the same. `named` and `homes` as in `IndexRow`. */
+export type Known = { classes: string[]; plays: Plays; parents: string[]; look: Look; alike: string; named: boolean; homes: string[]; /** Itself, or the first below it that draws. */ shows?: string };
 /** What the index says about each effect, by path. */
 export function readIndex(index: EffectIndex): Map<string, Known> {
-  const known = new Map<string, Known>(index.files.map((f) => [f.path, { classes: f.classes.map((c) => index.classes[c]), plays: f.plays, parents: [], look: { ...f.look, uses: f.uses.map((u) => index.uses[u]) }, alike: index.files[f.alike].path }]));
+  const known = new Map<string, Known>(index.files.map((f) => [f.path, { classes: f.classes.map((c) => index.classes[c]), plays: f.plays, parents: [], look: { ...f.look, uses: f.uses.map((u) => index.uses[u]) }, alike: index.files[f.alike].path, named: f.named, homes: f.homes.map((h) => index.files[h].path) }]));
   for (const f of index.files)
     for (const c of new Set(f.children)) {
       const child = index.files[c];

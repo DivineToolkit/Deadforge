@@ -69,6 +69,11 @@ fn only_what_was_changed_by_hand_counts_as_that() {
     assert_eq!((s.saved().by_hand(), s.saved().listed()), (0, 2));
     s.apply("more", vec![Op::AddChild { index: 1, name: SMOKE.into() }], &files()).unwrap();
     assert_eq!(s.saved().by_hand(), 1);
+    // The same part, but picked in the editor.
+    let mut s = session();
+    let Op::Insert { list, part, .. } = End { seconds: 1.0, way: Way::Fade }.op().unwrap() else { unreachable!() };
+    s.apply("stop", vec![Op::Insert { list, index: s.file().system().functions(list).len(), part }], &files()).unwrap();
+    assert_eq!((s.saved().by_hand(), s.saved().listed()), (1, 1));
 }
 
 #[test]
@@ -102,10 +107,53 @@ fn a_circle_is_refused() {
     assert!(e.said.starts_with("“new” was not put here."), "{}", e.said);
 }
 
+/// Files of which `NEW` is whole for so many reads, and then damaged.
+struct Spoils<'a>(&'a Memory, std::cell::Cell<usize>);
+
+impl Files for Spoils<'_> {
+    fn read(&self, path: &str) -> Option<Vec<u8>> {
+        if path != NEW {
+            return self.0.read(path);
+        }
+        let left = self.1.get();
+        self.1.set(left.saturating_sub(1));
+        if left == 0 {
+            Some(b"nothing".to_vec())
+        } else {
+            self.0.read(path)
+        }
+    }
+    fn has(&self, path: &str) -> bool {
+        self.0.has(path)
+    }
+}
+
+#[test]
+fn it_is_told_why_no_end_could_be_made() {
+    let mut m = files();
+    for (path, emitter) in [(NEW, "C_OP_ContinuousEmitter"), (PATH, "C_OP_InstantaneousEmitter")] {
+        let f = file(&[(List::Emitters, emitter), (List::Renderers, "C_OP_RenderSprites"), (List::Operators, "C_OP_Decay")], &[]);
+        m.0.insert(path.into(), f.write().unwrap());
+    }
+    let mut said = Vec::new();
+    for reads in 0..9 {
+        let Ok(s) = stand_in(NEW, PATH, &[], &Spoils(&m, reads.into())) else { continue };
+        if s.lasts == Lasts::Longer {
+            assert!(s.end.is_some() != s.end_fault.is_some(), "{reads}: {s:?}");
+            said.extend(s.end_fault.map(|f| f.said));
+        }
+    }
+    assert_eq!(said, ["No end could be made for it. Its file is damaged."]);
+    // Nor is it silent where the end part is refused.
+    let old = ParticleFile::read(&of_format(&ParticleFile::read(&m.0[NEW]).unwrap(), Format::Vpcf(65).guid().unwrap().0)).unwrap();
+    let (end, fault) = crate::ending::told(crate::ending::end_for(&old, 1.0, |_| unreachable!()));
+    assert!(end.is_none() && fault.unwrap().detail.is_some());
+}
+
 #[test]
 fn it_is_told_which_points_are_given_and_how_long_it_lasts() {
     let lock = |points: &[i64], emitter: &str| {
-        let mut parts = vec![(List::Emitters, emitter)];
+        let mut parts = vec![(List::Emitters, emitter), (List::Renderers, "C_OP_RenderSprites")];
         parts.extend(points.iter().map(|_| (List::Operators, "C_OP_PositionLock")));
         let mut f = file(&parts, &[]);
         for (i, p) in points.iter().enumerate() {
@@ -125,15 +173,20 @@ fn it_is_told_which_points_are_given_and_how_long_it_lasts() {
     for p in [NEW, PATH] {
         let mut f = ParticleFile::read(&m.0[p]).unwrap();
         f.insert_function(List::Operators, 9, "C_OP_Decay").unwrap();
-        f.insert_function(List::Renderers, 0, "C_OP_RenderSprites").unwrap();
         m.0.insert(p.into(), f.write().unwrap());
     }
     let s = stand_in(NEW, PATH, &[3], &m).unwrap();
     assert_eq!((s.lasts, s.end.map(|e| e.way)), (Lasts::Longer, Some(Way::Fade)));
     assert_eq!(stand_in(PATH, NEW, &[], &m).unwrap().lasts, Lasts::Shorter);
+    // The same of a file in an older format, as some of the game's are.
+    let now = m.0[NEW].clone();
+    m.0.insert(NEW.into(), of_format(&ParticleFile::read(&now).unwrap(), Format::Vpcf(65).guid().unwrap().0));
+    assert_eq!(stand_in(NEW, PATH, &[3], &m).unwrap(), s);
+    m.0.insert(NEW.into(), now);
     // One that shows nothing here does not tell when it ends.
     m.0.insert(PATH.into(), file(&[], &[]).write().unwrap());
     let s = stand_in(NEW, PATH, &[], &m).unwrap();
-    assert_eq!((s.lasts, s.end), (Lasts::Alike, None));
+    assert_eq!((s.lasts, s.end), (Lasts::Unknown, None));
+    assert_eq!(stand_in(PATH, PATH, &[], &m).unwrap().lasts, Lasts::Alike);
     assert!(stand_in("particles/gone.vpcf_c", PATH, &[], &m).is_err());
 }

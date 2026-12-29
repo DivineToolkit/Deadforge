@@ -760,7 +760,7 @@ pub mod tests {
     #[test]
     #[ignore = "needs the installed game"]
     fn the_games_ability_data_is_changed_without_reading_it_again() {
-        let layers = Layers::new(s2_vpk::VpkArchive::open(crate::extra::game_pak().unwrap()).unwrap(), None);
+        let layers = Layers::new(s2_vpk::VpkArchive::open(s2_testkit::Corpus::open().unwrap().install().game_vpk()).unwrap(), None);
         let file = layers.read(path()).unwrap();
         let time = |what: &str, f: &mut dyn FnMut()| {
             let t = std::time::Instant::now();

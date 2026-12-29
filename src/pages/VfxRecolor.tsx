@@ -17,7 +17,9 @@ import GroupList, { type ListItem } from "../components/GroupList";
 import { toggleStar, useMarks } from "../lib/marks";
 import GameTest from "../components/GameTest";
 import { applyRecolor, changesNothing, css, heatRange, PALETTES, parseHex, rgbToHsv, toHex, tweaked, type HeatBy, type Recolor, type Rgb, type Tweak } from "../vfx/color";
-import { EVERY, filesHere, firstHero, hiddenOf, madeText, nextStep, withChanged, type Found } from "../vfx/effectList";
+import { wasCancelled } from "../lib/jobs";
+import { useSaidHere } from "../lib/saidHere";
+import { endsLine, EVERY, filesHere, firstHero, hiddenOf, madeText, nextStep, noColors, withChanged, type Found } from "../vfx/effectList";
 import type { ColorSlot } from "../types";
 
 const EffectPreview = lazy(() => import("../components/EffectPreview"));
@@ -61,13 +63,15 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   /** Parts of the open effect that keep their colors. */
   const [keep, setKeep] = useState<ReadonlySet<string>>(NO_KEEP);
   const { pane, grip } = usePane("recolor");
+  // The note stands in the one-effect view.
+  const said = useSaidHere(active && view === "edit" && !!file);
   const [slots, setSlots] = useState<ColorSlot[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [raw, setRaw] = useState<string | null>(null);
   // Effects changed in the mod, by file.
   const [saved, setSaved] = useState<Map<string, Saved>>(new Map());
-  const [saveNote, setSaveNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [saveNote, setSaveNote] = useState<{ ok: boolean; text: string; muted?: boolean } | null>(null);
   const [saving, setSaving] = useState(false);
   const made = useMemo(() => madeText(saved.values()), [saved]);
   const version = `${epoch} ${made}`;
@@ -75,6 +79,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   const now = found && file && found.key === keyOf(file, version) ? found : null;
   const layerPaths = now?.paths ?? NONE;
   const unread = now?.unread ?? 0;
+  const ending = endsLine(now?.ends ?? 0);
   const allSlots = now && scanned?.found === now ? scanned.slots : NO_SLOTS;
   // The palette spans, and the wheel shows, only what changes.
   const layerSlots = useMemo(() => (keep.size ? allSlots.filter((s) => !keep.has(s.file)) : allSlots), [allSlots, keep]);
@@ -104,6 +109,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     setSlots([]);
     setRaw(null);
     setSaveNote(null);
+    said.forget("recolor");
     try {
       setSlots(await editCall<ColorSlot[]>("vfx_scan", { path }));
     } catch (e) {
@@ -149,7 +155,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     };
   }, [active, epoch, withGame, heroPick]);
 
-  useEffect(() => setKeep(NO_KEEP), [file]);
+  useEffect(() => void setKeep(NO_KEEP), [file]);
   // What is not listed any more cannot be ticked.
   useEffect(() => {
     const here = new Set(list.files.map((f) => f.path));
@@ -166,6 +172,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   }, [active, epoch]);
   useExternalEdits(() => {
     setSaveNote(null);
+    said.forget("recolor");
     void loadSaved();
   });
 
@@ -188,7 +195,8 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
           (ok.length ? " Save your changes (Ctrl+S), then try it in the game below." : ""),
       });
     } catch (e) {
-      setSaveNote({ ok: false, text: String(e) });
+      said.ended("recolor", e);
+      setSaveNote(wasCancelled(e) ? { ok: false, muted: true, text: "Recolor cancelled." } : { ok: false, text: String(e) });
     } finally {
       setSaving(false);
       void loadSaved();
@@ -213,7 +221,8 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
             : "Nothing to hide: these files emit no particles of their own.",
       });
     } catch (e) {
-      setSaveNote({ ok: false, text: String(e) });
+      said.ended("recolor", e);
+      setSaveNote(wasCancelled(e) ? { ok: false, muted: true, text: "Hiding cancelled." } : { ok: false, text: String(e) });
     } finally {
       setSaving(false);
       void loadSaved();
@@ -237,8 +246,10 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     void loadSaved();
   }
 
+  useEffect(() => void said.forget("recolor"), [epoch]);
+
   // A new VPK: go back to the heroes found in it.
-  useEffect(() => setHeroPick(null), [epoch]);
+  useEffect(() => void setHeroPick(null), [epoch]);
 
   // Colors of every file in the preview (child effects too), for the wheel and the table.
   useEffect(() => {
@@ -260,7 +271,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   const mineRows = files.filter((f) => f.origin === "mod");
   const mine = mineRows.length;
   const withColors = mineRows.filter((f) => (f.colors ?? 0) > 0).length;
-  const unreadable = mineRows.filter((f) => f.error);
+  const colorless = noColors(mineRows);
   // If the scan found no colors anywhere, hiding "files without colors" would hide everything.
   const hideEmpty = onlyColored && withColors > 0;
 
@@ -424,13 +435,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
             ? "Reading particle files…"
             : `${shown.length} effect${shown.length === 1 ? "" : "s"}${mine ? ` · ${mine} from your mod` : ""}${saved.size ? ` · ${saved.size} changed` : ""}`}
         </div>
-        {!loading && mine > 0 && withColors === 0 && (
-          <p className="vfx-err vfx-note">
-            {unreadable.length > 0
-              ? `${unreadable.length} of ${mine} could not be read: ${unreadable[0].error}`
-              : "Your mod's files were read but no colors were found in them."}
-          </p>
-        )}
+        {!loading && colorless && <p className={(colorless.bad ? "vfx-err" : "muted small") + " vfx-note"}>{colorless.text}</p>}
         <GroupList
           label="Effects"
           items={items}
@@ -460,7 +465,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
             </button>
             <button className="danger-btn" disabled={saving} title="Make them invisible in game, with everything they start" onClick={() => void withTicked(hideFx)}>Hide in game</button>
             <button disabled={saving} title="Take back what this page did to them" onClick={() => void withTicked(async (paths) => revert(paths).finally(() => setSaving(false)))}>Undo</button>
-            {batchNote && saveNote && <p className={"small " + (saveNote.ok ? "ok-text" : "vfx-err")}>{saveNote.text}</p>}
+            {batchNote && saveNote && <p className={"small " + (saveNote.muted ? "muted" : saveNote.ok ? "ok-text" : "vfx-err")}>{saveNote.text}</p>}
           </div>
         )}
         <details className="vfx-options">
@@ -501,7 +506,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                 <div className="vfx-card">
                   <div className="vfx-bar">
                     <button onClick={() => setPlaying((p) => !p)}>{playing ? "❚❚ Pause" : "▶ Play"}</button>
-                    <button onClick={() => setRestart((n) => n + 1)}>↻ Restart</button>
+                    <button onClick={() => (setPlaying(true), setRestart((n) => n + 1))}>↻ Restart</button>
                     <span className="seg">
                       <button className={compare ? "on" : ""} onClick={() => setCompare(true)}>Before | after</button>
                       <button className={!compare ? "on" : ""} onClick={() => setCompare(false)}>After only</button>
@@ -554,7 +559,8 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                         ? `${count(saved.size, "effect file")} changed in your mod.`
                         : "Nothing applied yet. The preview alone does not change your mod."}
                   </p>
-                  {saveNote && <p className={"small " + (saveNote.ok ? "ok-text" : "vfx-err")}>{saveNote.text}</p>}
+                  {ending && <p className="muted small">{ending}</p>}
+                  {saveNote && <p className={"small " + (saveNote.muted ? "muted" : saveNote.ok ? "ok-text" : "vfx-err")}>{saveNote.text}</p>}
                 </div>
 
                 <div className="vfx-card">

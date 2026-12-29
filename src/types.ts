@@ -36,6 +36,10 @@ export type MaterialInfo = {
   features: string[];
   /** Those that the game turns off, and why. */
   off?: Record<string, string>;
+  /** Values only the running game sets, and the names it sets them by. */
+  by_game?: Record<string, string[]>;
+  /** Values that change over time in the game only; true where their average counts here, else what is stored. */
+  over_time?: Record<string, boolean>;
   textures: TextureRef[];
 };
 

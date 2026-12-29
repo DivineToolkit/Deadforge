@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use dl_effect_edit::{
     plain_textures, same_effect, shape, At, Doc, FieldView, Files, Lost, NeedView, NewPart, On, Op, PartData, Places, PlainTexture, ProblemView, Refusal,
-    Session, Shape, Starts,
+    Session, Shape, SnapshotView, Starts,
 };
 use s2_particle::List;
 use s2_vpk::VpkArchive;
@@ -211,6 +211,7 @@ pub struct Edited {
     hidden: bool,
     problems: Vec<ProblemView>,
     needs: Vec<NeedView>,
+    snapshots: Vec<SnapshotView>,
 }
 
 impl Edited {
@@ -220,7 +221,7 @@ impl Edited {
         let recolored = look.recolor.is_some() || look.heat.is_some();
         let unlisted = now.edit.as_ref().is_some_and(|e| e.own.is_none() && e.look.is_none());
         let other_start = *o.session.start() != now.under.bytes;
-        Edited { doc: o.session.doc(), other_start, unlisted, recolored, hidden: look.hidden, problems, needs }
+        Edited { doc: o.session.doc(), other_start, unlisted, recolored, hidden: look.hidden, problems, needs, snapshots: o.session.snapshots() }
     }
 }
 
@@ -319,6 +320,14 @@ pub(super) fn put_all(state: &AppState, now: &Moment, lead: &str, all: Vec<Put>,
         let gone: Vec<_> = effect_copy::left_over(&layers, e).difference(&left).filter_map(|p| Some((p.clone(), e.vfx_edits.remove(p)?))).collect();
         drops.extend(lost.iter().filter_map(|(p, old)| Dropped::of(p, old, e, true)));
         drops.extend(gone.iter().filter_map(|(p, old)| Dropped::of(p, old, e, false)));
+        // A question names every copy that goes, also one nothing was changed in.
+        if !drops.is_empty() {
+            for (p, _) in &gone {
+                if !drops.iter().any(|d| d.path == *p) {
+                    drops.push(Dropped { path: p.clone(), changes: 0, look: false, here: false });
+                }
+            }
+        }
         if drops.is_empty() || drop == Some(true) {
             Ok(())
         } else {

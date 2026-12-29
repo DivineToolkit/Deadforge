@@ -56,7 +56,7 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
     setErr("");
     editCall("select_heroes")
       .then((l) => {
-        const sorted = [...l].sort((a, b) => Number(b.in_mod) - Number(a.in_mod) || (names[a.code] ?? a.code).localeCompare(names[b.code] ?? b.code));
+        const sorted = [...l].sort((a, b) => Number(b.in_mod) - Number(a.in_mod) || (names.shown[a.code] ?? a.code).localeCompare(names.shown[b.code] ?? b.code));
         setHeroes(sorted);
         const first = rememberedHero(sorted.map((h) => h.code), sorted.filter((h) => h.in_mod).map((h) => h.code), names) ?? sorted[0]?.code ?? "";
         setCode((c) => (sorted.some((h) => h.code === c) && sorted.find((h) => h.code === c)!.in_mod ? c : first));
@@ -94,7 +94,7 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
     };
   }, [hero, ver, active]);
 
-  useEffect(() => setAdj(NO_ADJ), [part]);
+  useEffect(() => void setAdj(NO_ADJ), [part]);
   const shown = current ? pics[current.path] : undefined;
   useEffect(() => {
     setShot(null);
@@ -197,7 +197,7 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
             {tile && <button {...bind(tile.path, "Roster tile")} className={bind(tile.path, "").className + " hs-tile"}>{img(tile)}</button>}
             <button {...bind("name", "Name in lists")} className={bind("name", "").className + " hs-name"}>{text?.name ?? "…"}</button>
             {hero.titles.length > 0 && (
-              <button {...bind("title", "Title")} className={bind("title", "").className + " hs-title"}>{text?.title ? <img src={svgUrl(text.title)} alt={text.name ?? ""} draggable={false} /> : "…"}</button>
+              <button {...bind("title", "Title")} className={bind("title", "").className + " hs-title"}>{text?.title ? <img src={svgUrl(text.title)} alt={text.name ?? ""} draggable={false} /> : "Reading the title…"}</button>
             )}
             <div className="hs-abilities">
               {abilities.map((p, i) => (
@@ -270,7 +270,7 @@ function TitleTool({ name, busy, edited, onUse, onReset }: { name: string; busy:
     });
   }, []);
   useEffect(() => {
-    if (!font || !words.trim()) return setSvg("");
+    if (!font || !words.trim()) return void setSvg("");
     let live = true;
     const h = setTimeout(() => {
       editCall("title_draw", { text: words, font: font.path, index: font.index, color, spacing }).then(
@@ -309,10 +309,11 @@ function TitleTool({ name, busy, edited, onUse, onReset }: { name: string; busy:
         <div className="sec-title">
           <Type size={13} /> Or write it
         </div>
-        <div className="hs-draw">{svg ? <img src={svgUrl(svg)} alt={words} /> : <span className={"small " + (bad ? "vfx-err" : "muted")}>{bad || "…"}</span>}</div>
+        <div className="hs-draw">{svg ? <img src={svgUrl(svg)} alt={words} /> : <span className={"small " + (bad ? "vfx-err" : "muted")}>{bad || (fonts.length ? "Drawing your title…" : "Reading the fonts on this computer. This can take a while…")}</span>}</div>
         <input aria-label="Title text" value={words} maxLength={40} onChange={(e) => setTyped(e.target.value)} />
         <input aria-label="Find a font" placeholder="Find a font" value={find} onChange={(e) => setFind(e.target.value)} />
         <select aria-label="Font" size={6} value={font ? `${font.path}|${font.index}` : ""} onChange={(e) => setFont(fonts.find((f) => `${f.path}|${f.index}` === e.target.value) ?? null)}>
+          {!fonts.length && <option disabled>Reading the fonts…</option>}
           {font && !fonts.includes(font) && <option value={`${font.path}|${font.index}`}>{font.name}</option>}
           {list.map((f) => (
             <option key={f.path + f.index} value={`${f.path}|${f.index}`}>

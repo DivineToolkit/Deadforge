@@ -8,10 +8,10 @@ import { markAt, marksOf, marksOn } from "../src/effect-edit/marks.ts";
 import { appended, backTo, plainPicked, stepped, switched, withItem } from "../src/effect-edit/ops.ts";
 import { formulaOf } from "../src/effect-edit/formula.ts";
 import { shapeText } from "../src/effect-edit/shapes.ts";
-import { emitterName, othersOf, partNames, sharedText, timesIn, usesOf } from "../src/effect-edit/parts.ts";
+import { emitterName, neededAs, neededFrom, othersOf, newSnapshotText, partNames, sharedText, snapshotText, timesIn, usesOf } from "../src/effect-edit/parts.ts";
 import { arranged, firstPlaces, MOST_PLACES, oneMore } from "../src/effect-edit/places.ts";
 import { commit, exact } from "../src/effect-edit/typed.ts";
-import { blank, brief, choiceNames, howOf, straight, vecHowOf, withHow, withVecHow } from "../src/effect-edit/words.ts";
+import { blank, brief, choiceNames, howOf, idleText, straight, sourceName, vecHowOf, withHow, withVecHow } from "../src/effect-edit/words.ts";
 
 const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 const part = (index, cls = "C_OP_Decay", list = "m_Operators") => ({ on: "part", list, index, class: cls });
@@ -26,6 +26,14 @@ test("every command that changes an effect counts as an edit, so it can be undon
   for (const c of changing) assert.match(labels, new RegExp(`\\b${c}: "`));
   // Reading is none.
   assert.doesNotMatch(labels, /effect_edit_(open|fields|new_parts|part|first_ops|place_ops|plain_textures|shapes|borrow_plan)/);
+});
+
+test("every way the backend decides a number has a name", () => {
+  const kinds = source("lib/commands.gen.ts").split("\nexport type ").find((t) => t.startsWith("Source ="));
+  const all = [...kinds.matchAll(/\bfrom: "(\w+)"/g)].map((m) => m[1]);
+  assert.ok(all.length > 20 && all.includes("rope_place"), all.join());
+  for (const from of all) assert.ok(sourceName({ from }), from);
+  assert.deepEqual([false, true].map((reverse) => sourceName({ from: "rope_place", reverse })), ["The particle's place in its rope", "The particle's place in its rope, from the last"]);
 });
 
 test("an old version of the file can always be left", () => {
@@ -91,7 +99,7 @@ test("a step sends all its changes under its own name", async () => {
   await makeOwn("a.vpcf_c", [0, 2]);
   await duplicateEmitter("a.vpcf_c", target);
   const points = [{ point: 5, fix: "renumber", to: 1 }];
-  await borrow("a.vpcf_c", { path: "b.vpcf_c", above: "c.vpcf_c" }, points, true, null);
+  await borrow("a.vpcf_c", { path: "b.vpcf_c", ways: [["c.vpcf_c", "d.vpcf_c"]] }, points, true, null);
   assert.deepEqual(sent, [["effect_edit_own", { root: "a.vpcf_c", place: [0, 2] }], ["effect_edit_duplicate", { path: "a.vpcf_c", target }], ["effect_edit_borrow", { path: "a.vpcf_c", from: "b.vpcf_c", above: "c.vpcf_c", points, atEnd: true, end: null, piece: undefined }]]);
 });
 
@@ -256,12 +264,12 @@ test("the basics come from the parts that write them, and from the emitter only 
   const burst = [setting("m_nParticlesToEmit", null)];
   const labels = (all) => all.map((b) => [b.label, b.of]);
   assert.deepEqual(labels(basicsOf(system, [{ ...parts[0], settings: size }, { ...parts[1], settings: burst }])), [
-    ["Colour", null],
+    ["Color", null],
     ["Size", "C_INIT_InitFloat"],
     ["Amount", "C_OP_InstantaneousEmitter"],
     ["Lifetime", null],
   ]);
-  assert.deepEqual(labels(basicsOf(system, [])).map((l) => l[0]), ["Colour", "Size", "Lifetime"]);
+  assert.deepEqual(labels(basicsOf(system, [])).map((l) => l[0]), ["Color", "Size", "Lifetime"]);
 });
 
 test("changes read as sentences", () => {
@@ -388,8 +396,50 @@ test("a part that works something out says what it does", () => {
   const from = "C_OP_SetControlPointFieldFromVectorExpression";
   assert.equal(say(from, [pick("VECTOR_FLOAT_EXPRESSION_DISTANCE"), here, there, ...to]), "y of control point 10 becomes the distance from control point 0 to control point 1.");
   assert.deepEqual(formulaOf(from, [pick("VECTOR_FLOAT_EXPRESSION_INPUT1_NOISE"), here, there, ...to]).idle, ["the second input"]);
+  // The new number may come a little at each step.
+  const field = "C_OP_SetControlPointFieldToScalarExpression";
+  const step = (...more) => say(field, [pick("SCALAR_EXPRESSION_ADD"), ...two, ...to, ...more]);
+  const share = (value) => num("m_flInterpolation", { from: "literal", value });
+  const sum = "y of control point 10 becomes opacity + (z of control point 1 × 0.5).";
+  assert.deepEqual([step(), step(share(1))], [sum, sum]);
+  assert.equal(step(share(0.1)), `${sum} At each step it goes only 10% of the way there.`);
+  assert.equal(step(share(0)), `${sum} Its interpolation is 0, so it never gets there.`);
+  assert.equal(step(num("m_flInterpolation", point)), `${sum} At each step it goes only part of the way there: z of control point 1, where 1 is all of it.`);
+  // The set method comes before the remap here.
+  const length = (cls, method) => say(cls, [pick("VECTOR_FLOAT_EXPRESSION_INPUT1_LENGTH"), vec("m_vInput1", { from: "point", point: 3, scale: [1, 1, 1] }), out(3), by(method), num("m_flOutputRemap", point, { map: "times", factor: 2 })]);
+  const add = "PARTICLE_SET_ADD_TO_CURRENT_VALUE";
+  assert.equal(length("C_OP_SetFloatAttributeToVectorExpression", add), "Size grows at every step by this: the length of control point 3. The new size is then remapped, each time anew.");
+  assert.equal(length("C_INIT_SetFloatAttributeToVectorExpression", add), "Size grows by this: the length of control point 3. The new size is then remapped.");
+  assert.equal(length("C_OP_SetFloatAttributeToVectorExpression", "PARTICLE_SET_REPLACE_VALUE"), "Size becomes the length of control point 3, then remapped.");
   assert.equal(formulaOf("C_OP_Decay", []), null);
   assert.equal(formulaOf(op, [pick("SCALAR_EXPRESSION_UNINITIALIZED"), ...two]), null);
+});
+
+test("a part that works by a snapshot says where it comes from", () => {
+  const burst = "C_OP_InstantaneousEmitter";
+  const take = "C_INIT_InitFromCPSnapshot";
+  assert.match(newSnapshotText(burst, "One particle for each point of a snapshot"), /until a snapshot is chosen/);
+  assert.match(newSnapshotText(take, ""), /until a snapshot is chosen/);
+  assert.deepEqual([newSnapshotText(burst, "A burst of particles"), newSnapshotText("C_OP_Decay", "")], [null, null]);
+  const at = (more) => ({ list: "", index: 0, point: 5, made_by: null, chosen_at: null, ...more });
+  assert.equal(snapshotText(take, at({ made_by: "C_OP_LightningSnapshotGenerator" })), "Its snapshot is the one that “Draw a lightning bolt” of this emitter makes, at control point 5.");
+  assert.equal(snapshotText(take, at({ chosen_at: 5 })), "Its snapshot is the one chosen in the emitter's own settings, at control point 5.");
+  assert.equal(snapshotText(take, at({ chosen_at: 0 })), "Does nothing until control point 5 has a snapshot. The emitter's own settings put one on control point 0, not on this one. The effect above can also give it.");
+  assert.equal(snapshotText(burst, at()), "Gives nothing until control point 5 has a snapshot. The emitter's own settings can put one there, or the effect above.");
+  assert.match(snapshotText("C_OP_MaintainEmitter", at()), /^Goes by its own number while control point 5 has no snapshot\./);
+  const need = (more) => ({ is_open: true, is_value: false, is_place: false, is_snapshot: false, no_snapshot: false, code: null, ...more });
+  const [points, both] = [need({ is_snapshot: true, no_snapshot: true }), need({ is_snapshot: true, no_snapshot: true, is_place: true, code: "the place of the effect" })];
+  assert.deepEqual([neededAs(points), neededAs(both), neededAs(need({ is_place: true })), neededAs(need({ is_value: true }))], ["The points of a snapshot", "A place and the points of a snapshot", "A place", "Numbers or a color"]);
+  assert.equal(neededFrom(points), "Nothing in the effect puts a snapshot there. One comes from the emitter's own settings or from the effect above.");
+  assert.doesNotMatch(neededFrom(need({ is_snapshot: true })), /snapshot/, "a part makes it, only the place is open");
+  assert.match(neededFrom(both), /^The game's code usually sets it to the place of the effect\. Nothing in the effect/);
+  assert.match(neededFrom(need()), /^It stays at 0/);
+});
+
+test("a setting of a drawing part that does nothing says so", () => {
+  assert.match(idleText("C_OP_RenderSprites", "m_nOrientationControlPoint"), /changes nothing/);
+  assert.match(idleText("C_OP_RenderRopes", "m_nFogType"), /Only “disabled”/);
+  assert.deepEqual([idleText("C_OP_RenderSprites", "m_flRadiusScale"), idleText("C_OP_PositionLock", "m_nOrientationControlPoint")], [null, null]);
 });
 
 test("every way to work something out has words", () => {

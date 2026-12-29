@@ -7,20 +7,22 @@ const none = { models: [], cables: [], lights: [], decals: [] };
 const [RECORD_FLOATS, RECORD_BYTES, POSITION_AT, COLOR_AT] = [SPRITE.floats, SPRITE.floats * 4, SPRITE.places[0], SPRITE.colors[0] * 4];
 
 // Written by the tests of `crates/dl-effect`.
-const file = readFileSync(new URL("../crates/dl-effect/fixtures/packet-v13.bin", import.meta.url));
+const file = readFileSync(new URL("../crates/dl-effect/fixtures/packet-v14.bin", import.meta.url));
 const fixture = () => file.buffer.slice(file.byteOffset, file.byteOffset + file.length);
 
 test("the page reads the frames the backend packs", () => {
-  const { generation, frames } = readFrames(fixture());
+  const { generation, stale, frames } = readFrames(fixture());
   assert.equal(generation, 7);
-  assert.equal(frames.length, 2);
+  const old = fixture();
+  new DataView(old).setUint32(8, 0x80000002, true);
+  assert.deepEqual([stale, frames.length, readFrames(old).stale, readFrames(old).frames.length], [false, 2, true, 2]);
   assert.deepEqual([frames[0].tick, frames[0].batches.length], [0, 0]);
   const f = frames[1];
   assert.deepEqual([f.tick, f.time, f.alive, f.finished, f.broken, f.systems], [1, 0.5, 3, true, 5, [1, 2]]);
   assert.deepEqual([...f.sort], [1, 2, 3, -4]);
   const [b] = f.batches;
   assert.deepEqual([f.batches.length, b.renderer, b.count, b.strip], [2, 7, 2, null]);
-  assert.deepEqual(PARAMS.map((p) => b.params[p]), Array.from({ length: 22 }, (_, i) => i + 1));
+  assert.deepEqual(PARAMS.map((p) => b.params[p]), Array.from({ length: 24 }, (_, i) => i + 1));
   assert.deepEqual([...b.textures], [1, 2, 3, 4, 5, 6, 7, 8]);
   for (const i of [0, 1]) {
     const r = b.floats.subarray(i * RECORD_FLOATS, (i + 1) * RECORD_FLOATS);
@@ -122,10 +124,19 @@ test("the page reads models and cables where the backend puts them", () => {
   assert.deepEqual([f.lights[0].lamps[0][0], f.lights[0].lamps[0][18], f.decals[0].marks[0].decal, f.decals[0].marks[0].values[27]], [200, 218, 4, 327]);
 });
 
+test("a model can have a second set of texture coordinates", () => {
+  const buf = new ArrayBuffer(20 + 12 + 12 + 8 + 8 + 4);
+  const v = new DataView(buf);
+  [0x334d4644, 1, 1, 0, 2].forEach((n, i) => v.setUint32(i * 4, n, true));
+  [0.25, 0.5, 0.75, 1].forEach((n, i) => v.setFloat32(44 + i * 4, n, true));
+  const [p] = readModel(buf);
+  assert.deepEqual([[...p.uvs], [...p.seconds], p.held], [[0.25, 0.5], [0.75, 1], null]);
+});
+
 test("a model arrives in pieces", () => {
   const buf = new ArrayBuffer(20 + 3 * (12 + 12 + 8 + 4 + 12) + 12);
   const v = new DataView(buf);
-  [0x324d4644, 1, 3, 3, 1].forEach((n, i) => v.setUint32(i * 4, n, true));
+  [0x334d4644, 1, 3, 3, 1].forEach((n, i) => v.setUint32(i * 4, n, true));
   v.setFloat32(20, 7, true);
   // The second vertex.
   const held = 20 + 3 * 36 + 12;
@@ -135,4 +146,5 @@ test("a model arrives in pieces", () => {
   const [p] = readModel(buf);
   assert.deepEqual([p.places[0], p.uvs.length, p.colors.length, [...p.faces]], [7, 6, 12, [0, 0, 2]]);
   assert.deepEqual([p.held.bones[4], p.held.weights[4], p.held.bones.length], [300, 255, 12]);
+  assert.equal(p.seconds, p.uvs, "without a second set the first is taken");
 });

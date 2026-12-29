@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { leaveMod, notifyEdits, offerSaved, useExternalEdits, undoLast } from "../lib/edits";
 import { showError } from "../lib/call";
 import { editCall } from "../lib/editCall";
@@ -17,10 +17,16 @@ import { Boxes, Check, ImageUp, ChevronRight, Copy, Download, Droplet, Undo2, Fo
 import FileThumb from "../components/FileThumb";
 import { openMenu, type MenuItem } from "../components/ContextMenu";
 import { filesToVpk, toFolder } from "../lib/extract";
-import { withMoved, withOpened, type Opened, type Recent } from "../lib/recent";
+import { noted, wasCancelled } from "../lib/jobs";
+import { useSaidHere } from "../lib/saidHere";
+import { OnPage } from "../lib/onPage";
+import { latest, listReplies } from "../lib/latest";
+import { reloadedText, withMoved, withOpened, type Opened, type Recent } from "../lib/recent";
 import { toast } from "../lib/toast";
+import { shortPath } from "../lib/shortPath";
 import VpkOverview from "../components/VpkOverview";
 import type { LayerInfo } from "../types";
+import { grouped } from "../lib/numbers";
 
 type EntryInfo = { path: string; size: number; ext: string; origin: "mod" | "game" };
 type SearchResult = { total_files: number; matches: number; exts: Record<string, number>; rows: EntryInfo[]; layers: LayerInfo };
@@ -85,8 +91,12 @@ function playSound(path: string) {
     .catch((e) => showError(e, "Can't play it"));
 }
 
-export default function Browser({ onChanged, onMoved, request }: { onChanged: (o: Opened) => void; onMoved: (path: string) => void; request?: OpenRequest }) {
-  const [vpkPath, setVpkPath] = useState<string | null>(null);
+/** An extract writes all or nothing. */
+const EXTRACT_CANCELLED = "Extract cancelled. Nothing was written.";
+
+export default function Browser({ mod, onChanged, onMoved, request }: { mod?: string; onChanged: (o: Opened) => void; onMoved: (path: string) => void; request?: OpenRequest }) {
+  // `mod` is one already open: the page starts from it when it is built again after a failure.
+  const [vpkPath, setVpkPath] = useState<string | null>(mod ?? null);
   const [, setTotalFiles] = useState(0);
   const [layers, setLayers] = useState<LayerInfo | null>(null);
   const [query, setQuery] = useState("");
@@ -96,6 +106,10 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [focused, setFocused] = useState<EntryInfo | null>(null);
   const [status, setStatus] = useState("");
+  const said = useSaidHere(useContext(OnPage));
+  useEffect(() => {
+    said.showing("extract", status);
+  }, [status]);
   const [wide, setWide] = useState(false);
   const [kind, setKind] = useState<string | null>(null);
   const [view, setView] = useState<"list" | "grid">(() => (localStorage.getItem("df.browser.view") === "list" ? "list" : "grid"));
@@ -113,11 +127,19 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
   const [previewVer, setPreviewVer] = useState(0);
   // Every file changed in the mod, in lowercase.
   const [changed, setChanged] = useState<Set<string>>(new Set());
-  const loadChanged = () =>
+  // A replaced model is as large as the files that came in its place, which the listing does not count.
+  const [swapped, setSwapped] = useState<Map<string, number>>(new Map());
+  const sizeOf = (r: EntryInfo) => swapped.get(r.path) ?? r.size;
+  const loadChanged = () => {
     void editCall("edited_paths")
       .then((l) => setChanged(new Set(l.map((p) => p.toLowerCase()))))
       .catch(() => {});
+    void editCall("model_edits")
+      .then((l) => setSwapped(new Map(l.map((e) => [e.target, e.bytes]))))
+      .catch(() => {});
+  };
   useEffect(() => {
+    loadChanged();
     window.addEventListener("df-edits", loadChanged);
     return () => window.removeEventListener("df-edits", loadChanged);
   }, []);
@@ -140,6 +162,11 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
   const gameRef = useRef(gameFiles);
   gameRef.current = gameFiles;
   const reqId = useRef(0);
+  const listAsked = useRef(listReplies()).current;
+  // Counts the folders shown: a folder that fails to open leaves the shown one loading.
+  const listShown = useRef(latest()).current;
+  // The folder last asked for, which may not be shown yet.
+  const wanted = useRef(dir);
   // Bumped when an undo or a restore changed edits: the details card starts over.
   const [undoVer, setUndoVer] = useState(0);
   useExternalEdits(() => {
@@ -148,17 +175,23 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
     setUndoVer((v) => v + 1);
   });
 
-  // The opened VPK was rewritten on disk (a Blender build, a pack): show the new files.
+  const gamePath = useRef<string | null | undefined>(null);
+  gamePath.current = layers?.game_path;
+  // The opened VPK was rewritten on disk (a Blender build, a pack) or the game was updated: show the new files.
   useEffect(() => {
     const un = listen<string>("vpk-changed", (e) => {
+      // The shown folder is read again even while another one is being opened.
+      const clicked = wanted.current;
       void loadDir(dirRef.current);
+      if (clicked !== dirRef.current) void loadDir(clicked);
       setReloads((n) => n + 1);
       setPreviewVer((v) => v + 1);
       setUndoVer((v) => v + 1);
       // No path: the app itself went back to the file under your changes.
       if (!e.payload) return;
-      setStatus("The VPK changed on disk: reloaded.");
-      window.setTimeout(() => setStatus((s) => (s === "The VPK changed on disk: reloaded." ? "" : s)), 3000);
+      const text = reloadedText(e.payload, gamePath.current);
+      setStatus(text);
+      window.setTimeout(() => setStatus((s) => (s === text ? "" : s)), 3000);
     });
     return () => {
       void un.then((f) => f());
@@ -181,8 +214,12 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
   }, []);
 
   const loadDir = useCallback(async (d: string) => {
+    const request = listAsked();
+    wanted.current = d;
     try {
-      setListing((await editCall("list_dir", { dir: d, game: gameRef.current })) as DirResult);
+      const list = (await editCall("list_dir", { dir: d, game: gameRef.current })) as DirResult;
+      if (!request.apply(d === dirRef.current)) return;
+      setListing(list);
       if (d !== dirRef.current) setFocused(null);
       setDir(d);
       dirRef.current = d;
@@ -190,10 +227,13 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
       setMost(400);
       gridRef.current?.scrollTo(0, 0);
       setSamples({});
+      const stillShown = listShown();
       editCall("dir_samples", { dir: d, game: gameRef.current })
-        .then((x) => d === dirRef.current && setSamples(x))
+        .then((x) => stillShown() && setSamples(x))
         .catch(() => {});
     } catch (e) {
+      if (!request.latest()) return;
+      wanted.current = dirRef.current;
       setStatus(`Error: ${e}`);
     }
   }, []);
@@ -275,6 +315,22 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
     if (vpkPath) void loadTexEdits();
   }, [vpkPath, loadTexEdits]);
 
+  useEffect(() => {
+    if (!mod) return;
+    void (async () => {
+      try {
+        const r = (await editCall("search_vpk", { query: "", game: gameRef.current })) as SearchResult;
+        setLayers(r.layers);
+        setTotalFiles(r.total_files);
+        loadChanged();
+        await loadDir("");
+      } catch (e) {
+        setStatus(`Error: ${e}`);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Open asked for from the Home page.
   const lastReq = useRef(0);
   useEffect(() => {
@@ -323,11 +379,13 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
     const out = await open({ directory: true, multiple: false });
     if (typeof out !== "string") return;
     try {
-      setStatus("Extracting…");
+      setStatus("");
       const n = await editCall("extract_entries", { paths, outDir: out });
       setStatus(`Extracted ${n} file(s) to ${out}`);
     } catch (e) {
-      setStatus(`Error: ${e}`);
+      if (!wasCancelled(e)) return said.ended("extract", e), setStatus(`Error: ${e}`);
+      noted("extract", "cancelled", e);
+      setStatus(EXTRACT_CANCELLED);
     }
   }
 
@@ -341,7 +399,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
   const kinds = KIND_ORDER.filter((k) => kindCounts.has(k.id));
   const activeKind = kind && kindCounts.has(kind) ? kind : null;
   const unsorted = activeKind ? allRows.filter((r) => fileKind(r.ext).id === activeKind) : allRows;
-  const sorted = sort === "name" ? unsorted : [...unsorted].sort((a, b) => (sort === "size" ? b.size - a.size : fileKind(a.ext).label.localeCompare(fileKind(b.ext).label) || a.path.localeCompare(b.path)));
+  const sorted = sort === "name" ? unsorted : [...unsorted].sort((a, b) => (sort === "size" ? sizeOf(b) - sizeOf(a) : fileKind(a.ext).label.localeCompare(fileKind(b.ext).label) || a.path.localeCompare(b.path)));
   const rows = sorted.slice(0, most);
   const thumbVer = `${vpkPath}:${previewVer}`;
   const openModel = (path: string) => void editCall("open_viewer_window", { path }).catch((e) => showError(e));
@@ -349,7 +407,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
   const fileMenu = (e: React.MouseEvent, r: EntryInfo) => {
     const many = selected.has(r.path) && selected.size > 1;
     const paths = many ? [...selected] : [r.path];
-    const what = many ? `${paths.length} files` : baseName(r.path);
+    const what = many ? `${grouped(paths.length)} files` : baseName(r.path);
     if (!many) setFocused(r);
     const items: MenuItem[] = [
       { title: what },
@@ -423,7 +481,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
       </header>
       {selected.size > 0 && (
         <div className="pick-bar">
-          <b>{selected.size.toLocaleString()} ticked</b>
+          <b>{grouped(selected.size)} ticked</b>
           <button className="primary" onClick={() => extractPaths([...selected])} title="Copy the ticked files out to a folder">
             <Download size={15} /> Extract
           </button>
@@ -436,7 +494,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
         </div>
       )}
 
-      {status && <div className={"banner" + (status.startsWith("Error") ? " bad" : "")}>{status}</div>}
+      {status && <div className={"banner" + (status.startsWith("Error") ? " bad" : status === EXTRACT_CANCELLED ? " muted" : "")}>{status}</div>}
 
       {!vpkPath && (
         <div className="empty-page">
@@ -504,10 +562,10 @@ Used for your hero's voicelines, game effects and missing model textures. Only y
                 <span className="crumb-search">
                   <Search size={14} />
                   <span className="crumb-text">
-                  {search ? search.matches.toLocaleString() : "…"} result
+                  {search ? grouped(search.matches) : "…"} result
                   {search?.matches === 1 ? "" : "s"} for <b>“{query.trim()}”</b>
                   {search && search.matches > search.rows.length && (
-                    <span className="muted"> · first {search.rows.length.toLocaleString()} shown</span>
+                    <span className="muted"> · first {grouped(search.rows.length)} shown</span>
                   )}
                   </span>
                 </span>
@@ -628,7 +686,7 @@ Used for your hero's voicelines, game effects and missing model textures. Only y
                         {pics.length > 0 && <Folder className="fcard-mark" size={16} />}
                       </span>
                       <span className="fcard-name">{folderLabel(dir ? `${dir}/${f.name}` : f.name, f.name, heroNames)}</span>
-                      <span className="fcard-sub">{f.file_count.toLocaleString()} file{f.file_count === 1 ? "" : "s"}</span>
+                      <span className="fcard-sub">{grouped(f.file_count)} file{f.file_count === 1 ? "" : "s"}</span>
                     </button>
                   );
                 })}
@@ -660,7 +718,7 @@ Used for your hero's voicelines, game effects and missing model textures. Only y
                       )}
                       <span className="fcard-name">{baseName(r.path).replace(`.${r.ext}`, "")}</span>
                       <span className="fcard-sub">
-                        <span className={`tbadge ft-${k.tone}`}>{k.label}</span> {fmtSize(r.size)}
+                        <span className={`tbadge ft-${k.tone}`}>{k.label}</span> {fmtSize(sizeOf(r))}
                         {isChanged(r.path) && <span className="tbadge ft-purple">edited</span>}
                       </span>
                     </div>
@@ -668,7 +726,7 @@ Used for your hero's voicelines, game effects and missing model textures. Only y
                 })}
                 {sorted.length > rows.length && (
                   <button className="fgrid-more" onClick={() => setMost((n) => n + 400)}>
-                    Show {Math.min(400, sorted.length - rows.length)} more of {sorted.length.toLocaleString()}
+                    Show {Math.min(400, sorted.length - rows.length)} more of {grouped(sorted.length)}
                   </button>
                 )}
                 {!searching && listing && folders.length === 0 && rows.length === 0 && <div className="empty muted">Empty folder.</div>}
@@ -683,7 +741,7 @@ Used for your hero's voicelines, game effects and missing model textures. Only y
                   </span>
                   <span className="path">{folderLabel(dir ? `${dir}/${f.name}` : f.name, f.name, heroNames)}</span>
                   <span className="muted small">Folder</span>
-                  <span className="size">{f.file_count.toLocaleString()} file{f.file_count === 1 ? "" : "s"}</span>
+                  <span className="size">{grouped(f.file_count)} file{f.file_count === 1 ? "" : "s"}</span>
                 </div>
               ))}
 
@@ -723,14 +781,14 @@ Used for your hero's voicelines, game effects and missing model textures. Only y
                         </span>
                       )}
                     </span>
-                    <span className="size">{fmtSize(r.size)}</span>
+                    <span className="size">{fmtSize(sizeOf(r))}</span>
                   </div>
                 );
               })}
 
               {sorted.length > rows.length && (
                 <button className="fgrid-more" onClick={() => setMost((n) => n + 400)}>
-                  Show more ({sorted.length.toLocaleString()} files)
+                  Show more ({grouped(sorted.length)} files)
                 </button>
               )}
               {!searching && listing && folders.length === 0 && rows.length === 0 && (
@@ -788,7 +846,8 @@ function FileDetails({
 }) {
   const k = fileKind(file.ext);
   const [copied, setCopied] = useState(false);
-  useEffect(() => setCopied(false), [file.path]);
+  const [swap, setSwap] = useState<ModelEditInfo | null>(null);
+  useEffect(() => void setCopied(false), [file.path]);
   const dirPart = file.path.slice(0, file.path.lastIndexOf("/"));
   return (
     <div className="fd">
@@ -804,8 +863,12 @@ function FileDetails({
             <span className={`tbadge ft-${k.tone}`}>{k.label}</span>
             <span className="muted">.{file.ext || "?"}</span>
             <span className="muted">·</span>
-            <span className="muted">{fmtSize(file.size)}</span>
-            {file.origin === "game" && <span className="tbadge ft-slate">from game</span>}
+            <span className="muted" title={swap && swap.files > 1 ? `With all ${swap.files} files that come with it` : undefined}>{fmtSize(swap?.bytes ?? file.size)}</span>
+            {swap ? (
+              <span className="tbadge ft-purple" title={`${swap.model} from ${swap.source}`}>replaced</span>
+            ) : (
+              file.origin === "game" && <span className="tbadge ft-slate">from game</span>
+            )}
           </div>
         </div>
       </div>
@@ -817,7 +880,7 @@ function FileDetails({
       {(file.ext === "vtex_c" || file.ext === "vmat_c") && (
         <TextureCards file={file} ver={previewVer} onPatched={onPatched} />
       )}
-      {file.ext === "vmdl_c" && <ModelSwapCard file={file} onChanged={onPatched} />}
+      {file.ext === "vmdl_c" && <ModelSwapCard file={file} edit={swap} setEdit={setSwap} onChanged={onPatched} />}
       {editCount > 0 && (file.ext === "vtex_c" || file.ext === "vmat_c") && (
         <div className="fd-test">
           <div className="sec-title">Try it in game</div>
@@ -1006,8 +1069,7 @@ function AlphaCard({ file, cards, both, onPatched }: CardProps) {
 }
 
 /** Put another model (from a VPK, or a compiled .vmdl_c on disk) in place of this one. */
-function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: () => void }) {
-  const [edit, setEdit] = useState<ModelEditInfo | null>(null);
+function ModelSwapCard({ file, edit, setEdit, onChanged }: { file: EntryInfo; edit: ModelEditInfo | null; setEdit: (e: ModelEditInfo | null) => void; onChanged: () => void }) {
   const [choices, setChoices] = useState<{ source: string; models: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -1096,7 +1158,7 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: () => 
       </div>
       {edit ? (
         <p className="muted small">
-          Now <span className="mono">{baseName(edit.model)}</span> from <span className="mono">{baseName(edit.source)}</span>, with {edit.files} file
+          Now <span className="mono swap-path" title={edit.model}>{baseName(edit.model)}</span> from <span className="mono swap-path" title={edit.source}>{shortPath(edit.source)}</span>, with {edit.files} file
           {edit.files === 1 ? "" : "s"} ({fmtSize(edit.bytes)}). The viewer shows it now; it goes into the game when you test or save the mod.
         </p>
       ) : (

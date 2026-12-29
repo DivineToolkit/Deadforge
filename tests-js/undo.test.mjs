@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 globalThis.window = new EventTarget();
-const { LEFT, asOneStep, askNow, editsRunning, leftBehind, noteEdit, onMod, openingMod, redoStep, settled, undoStep } = await import("../src/lib/undo.ts");
+const { LEFT, asOneStep, askNow, editsRunning, leftBehind, noteEdit, onMod, openingMod, redoStep, settled, stepsOver, undoStep } = await import("../src/lib/undo.ts");
 
 test("undo and redo wait for changes that are being made", async () => {
   const calls = [];
@@ -20,6 +20,32 @@ test("undo and redo wait for changes that are being made", async () => {
   await asOneStep(() => Promise.reject(new Error("stop"))).catch(() => {});
   await undoStep(backend);
   assert.deepEqual(calls, ["undo", "redo", "undo"]);
+});
+
+test("undo and redo reach the backend one at a time, in order", async () => {
+  const log = [];
+  const ends = [];
+  const slow = (name) => () => (log.push(name), new Promise((done, fail) => ends.push({ done, fail })));
+  const backend = { undo: slow("undo"), redo: slow("redo") };
+  // All that was queued has run.
+  const tick = () => new Promise((r) => setImmediate(r));
+  noteEdit();
+  noteEdit();
+  const steps = [undoStep(backend), undoStep(backend), redoStep(backend)];
+  const over = stepsOver().then(() => log.push("over"));
+  await tick();
+  assert.deepEqual(log, ["undo"]);
+  ends.shift().done("b");
+  await tick();
+  assert.deepEqual(log, ["undo", "undo"]);
+  // One that fails does not hold up the next.
+  ends.shift().fail("stop");
+  await assert.rejects(steps[1], (e) => e === "stop");
+  await tick();
+  assert.deepEqual(log, ["undo", "undo", "redo"]);
+  ends.shift().done("b");
+  await over;
+  assert.deepEqual([await steps[0], await steps[2], log.at(-1)], ["b", "b", "over"]);
 });
 
 test("a save waits for the changes that are being made", async () => {

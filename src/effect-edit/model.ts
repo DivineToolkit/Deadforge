@@ -39,7 +39,7 @@ export type Source =
   | ({ from: "noise" } & Noise)
   | { from: "attribute" | "attribute_at_birth"; attribute: number }
   | { from: "vector_attribute"; attribute: number; component: number }
-  | { from: "particle_number"; reverse: boolean }
+  | { from: "particle_number" | "rope_place"; reverse: boolean }
   | { from: "other"; choice: Choice };
 
 /** What is done with the number then. */
@@ -157,6 +157,7 @@ export type Doc = {
   problems: Problem[];
   /** The control points it reads and does not surely set, open ones first. */
   needs: Need[];
+  snapshots: Snapshot[];
 };
 /** `at`: forward, left and up from the control point, for one particle after another. `again`: those after the last start over. */
 export type Places = { at: Vec3[]; point: number; again: boolean };
@@ -165,7 +166,10 @@ export type PlainTexture = { file: string; name: string; what: string; look: str
 /** `part`: its list and position. `is_error`: the game leaves something out because of it. */
 export type Problem = { said: string; detail: string; part: [string, number] | null; is_error: boolean };
 /** `is_open`: nothing in the effect sets it. `is_value`: read for numbers, not as a place. `code`: what the game's code sets it to. */
-export type Need = { point: number; is_open: boolean; is_value: boolean; code: string | null; classes: string[] };
+export type Need = { point: number; is_open: boolean; is_value: boolean; is_place: boolean; /** Read for the points of a snapshot. */ is_snapshot: boolean; /** Nothing in the effect ever puts one there. */ no_snapshot: boolean; code: string | null; classes: string[] };
+
+/** A part that reads the snapshot at a control point. `made_by`: the class of the part that makes it; `chosen_at`: where the emitter's own settings put one. */
+export type Snapshot = { list: string; index: number; point: number; made_by: string | null; chosen_at: number | null };
 
 /** The kinds of value, and "attribute": a whole number that names a particle attribute. */
 export type Takes = Exclude<Value["kind"], "null"> | "attribute" | "unknown";

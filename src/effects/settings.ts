@@ -11,7 +11,7 @@ export type Shown =
   /** Another value for each particle or play. */
   | { kind: "random"; min: number[]; max: number[] }
   /** Worked out while the effect plays. */
-  | { kind: "input"; from: string; map: string | null; curve: CurveKey[] | null }
+  | { kind: "input"; from: string; map: string | null; curve: CurveKey[] | null; /** The curve goes past these heights, where the engine cuts it. */ cut?: [number, number] }
   | { kind: "gradient"; from: string | null; stops: [number, Rgba][] }
   | { kind: "point"; point: number; what: string }
   | { kind: "file"; name: string }
@@ -80,8 +80,12 @@ export function lineOf(v: Shown, unit?: Unit): string | null {
   }
 }
 
-/** A curve as an SVG path in a box; the slopes are those of the file. */
-export function curvePath(keys: CurveKey[], width: number, height: number): { path: string; x: [number, number]; y: [number, number] } {
+/** Points that stand for a curved piece that is cut. */
+const PIECES = 16;
+/** A curve as an SVG path in a box; the slopes are those of the file. `cut`: the heights the engine keeps it between. */
+export function curvePath(all: CurveKey[], width: number, height: number, cut: [number, number] = [-Infinity, Infinity]): { path: string; x: [number, number]; y: [number, number] } {
+  const within = (v: number) => Math.min(Math.max(v, cut[0]), cut[1]);
+  const keys = all.map(([kx, ky, into, out]): CurveKey => [kx, within(ky), into, out]);
   const [xs, ys] = [keys.map((k) => k[0]), keys.map((k) => k[1])];
   const x: [number, number] = [Math.min(...xs), Math.max(...xs)];
   const y: [number, number] = [Math.min(...ys), Math.max(...ys)];
@@ -90,9 +94,18 @@ export function curvePath(keys: CurveKey[], width: number, height: number): { pa
   if (!keys.length) return { path: "", x: [0, 0], y: [0, 0] };
   if (x[0] === x[1]) return { path: `M0 ${py(ys[0])}L${width} ${py(ys[0])}`, x, y };
   let path = `M${px(xs[0])} ${py(ys[0])}`;
-  for (let i = 1; i < keys.length; i++) {
-    const [[ax, ay, , out], [bx, by, into]] = [keys[i - 1], keys[i]];
+  for (let i = 1; i < all.length; i++) {
+    const [[ax, ay, , out], [bx, by, into]] = [all[i - 1], all[i]];
     const third = (bx - ax) / 3;
+    const hull = [ay, ay + out * third, by - into * third, by];
+    if (hull.some((v) => v !== within(v))) {
+      for (let n = 1; n <= PIECES; n++) {
+        const t = n / PIECES;
+        const [p, q] = [[1 - t, t].map((v) => v ** 3), [3 * (1 - t) ** 2 * t, 3 * (1 - t) * t ** 2]];
+        path += `L${px(ax + (bx - ax) * t)} ${py(within(p[0] * hull[0] + q[0] * hull[1] + q[1] * hull[2] + p[1] * hull[3]))}`;
+      }
+      continue;
+    }
     path += `C${px(ax + third)} ${py(ay + out * third)} ${px(bx - third)} ${py(by - into * third)} ${px(bx)} ${py(by)}`;
   }
   return { path, x, y };

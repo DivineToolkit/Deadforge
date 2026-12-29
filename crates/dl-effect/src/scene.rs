@@ -2,9 +2,11 @@
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Debug, Formatter};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use s2_particle::typed::{Curve, CurveKey};
 use s2_particle_sim::math;
+use s2_particle_sim::value::LightStyle;
 use s2_particle_sim::world::{FlatGround, Hit, Ray, View, World};
 use s2_resource::{FourCC, Resource};
 use serde::Deserialize;
@@ -41,9 +43,14 @@ impl Camera {
         (self.eye.iter().all(|v| v.is_finite()) && axes.iter().all(whole)).then_some(axes)
     }
 
-    /// Whether a part of the box can be on the picture.
+    /// Whether the middle of the box is in front, however far aside, as the game asks first; else whether a part of it can be on
+    /// the picture.
     fn sees(&self, min: [f32; 3], max: [f32; 3]) -> bool {
         let Some(axes) = self.axes() else { return true };
+        let middle = [0, 1, 2].map(|k| (min[k] + max[k]) / 2.0);
+        if dot(axes[0], math::sub(middle, self.eye)) > 0.0 {
+            return true;
+        }
         let corner = |i: usize| math::sub([0, 1, 2].map(|k| if i >> k & 1 == 1 { max[k] } else { min[k] }), self.eye);
         let corners: Vec<[f32; 3]> = (0..8).map(|i| axes.map(|a| dot(a, corner(i)))).collect();
         let [side, high] = self.wide;
@@ -67,11 +74,41 @@ pub(crate) struct Scene {
     names: Known<String>,
     /// How long the sequences of textures take.
     times: Known<f32>,
+    styles: OnceLock<BTreeMap<String, LightStyle>>,
+}
+
+/// Where the game keeps how its lights flicker.
+const STYLES: &str = "scripts/light_styles.vdata_c";
+
+/// The light styles of the game that can be read. One with colours is left out: none of the game has any.
+fn styles(vdata: &[u8]) -> Option<BTreeMap<String, LightStyle>> {
+    let all = s2_kv3::decode(Resource::parse(vdata).ok()?.find(FourCC::DATA)?.1).ok()?.to_value();
+    let known = |(name, style): &(String, s2_kv3::Value)| {
+        let plain = style.as_object()?.iter().all(|(k, _)| k == "dimmer" || k == "events");
+        let curve = curve(style.get("dimmer")?)?;
+        Some((name.clone(), LightStyle::new(&curve, None).ok().filter(|_| plain)?))
+    };
+    Some(all.as_object()?.iter().filter_map(known).collect())
+}
+
+fn curve(v: &s2_kv3::Value) -> Option<Curve> {
+    let list = |k: &str| v.get(k).and_then(|l| l.as_array()).unwrap_or_default();
+    let number = |k: &s2_kv3::Value, name: &str| k.get(name).map_or(Some(0.0), |n| n.as_f64());
+    let key =
+        |k| Some(CurveKey { x: number(k, "x")?, y: number(k, "y")?, slope_in: number(k, "m_flSlopeIncoming")?, slope_out: number(k, "m_flSlopeOutgoing")? });
+    let tangent = |t: &s2_kv3::Value| Some((t.get("m_nIncomingTangent")?.as_str()?.to_owned(), t.get("m_nOutgoingTangent")?.as_str()?.to_owned()));
+    let corner = |k: &str| if let [x, y] = list(k) { Some([x.as_f64()?, y.as_f64()?]) } else { None };
+    Some(Curve {
+        keys: list("m_spline").iter().map(key).collect::<Option<_>>()?,
+        tangents: list("m_tangents").iter().map(tangent).collect::<Option<_>>()?,
+        domain_min: corner("m_vDomainMins")?,
+        domain_max: corner("m_vDomainMaxs")?,
+    })
 }
 
 impl Scene {
     pub fn new(files: Arc<dyn Files>) -> Arc<Scene> {
-        Arc::new(Scene { camera: Mutex::default(), files, names: Mutex::default(), times: Mutex::default() })
+        Arc::new(Scene { camera: Mutex::default(), files, names: Mutex::default(), times: Mutex::default(), styles: OnceLock::new() })
     }
 
     /// One that looks nowhere changes nothing.
@@ -83,6 +120,10 @@ impl Scene {
 
     pub fn camera(&self) -> Camera {
         *self.camera.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn light_styles(&self) -> &BTreeMap<String, LightStyle> {
+        self.styles.get_or_init(|| self.files.read(STYLES).ok().and_then(|b| styles(&b)).unwrap_or_default())
     }
 
     /// Reads each file once.
@@ -152,7 +193,8 @@ mod tests {
         }
         let at = |x: f32, y: f32, z: f32| scene.is_in_sight([x - 1.0, y - 1.0, z - 1.0], [x + 1.0, y + 1.0, z + 1.0]);
         assert!(at(100.0, 80.0, 50.0) && at(180.0, 80.0, 50.0) && at(100.0, 80.0, 90.0));
-        assert!(!at(100.0, -80.0, 50.0) && !at(190.0, 80.0, 50.0) && !at(100.0, 80.0, 95.0), "behind, beside, above");
+        assert!(at(190.0, 80.0, 50.0) && at(100.0, 80.0, 95.0), "in front, beside the picture and above it");
+        assert!(!at(100.0, -80.0, 50.0) && !at(190.0, -1.0, 50.0), "behind");
         assert!(scene.is_in_sight([-900.0; 3], [900.0; 3]), "it stands inside");
         for bad in [[0.0; 3], [f32::NAN, 0.0, 0.0], [0.0, 0.0, 1.0]] {
             scene.look(Camera { eye: [0.0; 3], forward: bad, up: [0.0, 0.0, 1.0], wide: [1.0; 2] });

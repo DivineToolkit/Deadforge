@@ -297,19 +297,21 @@ pub(super) fn from_a_mod<'a>(view: &View, mut paths: impl Iterator<Item = &'a st
 }
 
 /// What copying the emitter `from` below `path` would bring and need. `root`: the effect `path` plays in; `above`: what
-/// starts `from` where it comes from.
+/// starts `from` where it comes from; `ways`: all known ways up from `from`, each from what starts it to the top.
 #[tauri::command(async)]
 pub fn effect_edit_borrow_plan(
     path: String,
     from: String,
     root: Option<String>,
     above: Option<String>,
+    ways: Option<Vec<Vec<String>>>,
     piece: Option<String>,
     state: State<AppState>,
 ) -> Result<Before, Refusal> {
     let (now, branch, saved) = branch(&state, &path, &from, piece.as_deref())?;
     let host = Host { path: &path, root: root.as_deref().unwrap_or(&path) };
-    let plan = branch.plan(&host, above.as_deref(), &With(&now.files, &saved), NOT_ADDED)?;
+    let ways = ways.unwrap_or_else(|| above.into_iter().map(|a| vec![a]).collect());
+    let plan = branch.plan(&host, &ways, &With(&now.files, &saved), NOT_ADDED)?;
     let of_mod = match &piece {
         Some(id) => effect_pieces::is_of_a_mod(&state, id),
         None => from_a_mod(now.files.view(), branch.paths()),
@@ -780,6 +782,7 @@ mod tests {
         assert_eq!((&row["origin"], &row["only_edit"], &row["colors"], &row["error"]), (&json!("mod"), &json!(true), &json!(1), &Value::Null));
         let effects = h.call("effect_list", json!({})).ok().clone();
         assert_eq!((&effects["mod_files"], effects["game_files"].as_array().unwrap().len()), (&json!([mid]), 4));
+        assert_eq!(effects["changed"], json!([HAT, MID]));
         assert!(h.call("effect_index", json!({})).ok()["files"].as_array().unwrap().iter().any(|f| f["path"] == mid.as_str()));
         assert_eq!(h.call("vfx_scan", json!({ "path": mid })).ok()[0]["rgb"], json!([2, 0, 0]));
         // Hidden as the one it was made from, and shown alone.

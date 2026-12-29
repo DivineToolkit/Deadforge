@@ -12,7 +12,7 @@ const [RECORD_FLOATS, RECORD_BYTES] = [SPRITE.floats, SPRITE.floats * 4];
 const picture = (sheet = null, half = false) => ({ half, sheet, mips: [{ width: 1, height: 1, data: half ? new Uint16Array(4) : new Uint8Array(4) }] });
 const use = (texture, over = {}) => ({ texture, kind: 0, channels: 1, blend_mode: 0, scatter: false, clamp: false, by: Array(7).fill(0), seeds: Array(10).fill(1), ...over });
 const renderer = (over = {}) => ({
-  index: 0, system: 0, turn: 0, blend: "alpha", orientation: 0, sorted: true, pull: 0, gamma_colors: false, animation_rate: 1, animate_in_fps: false, blend_frames: false, crops: true, fade_dot: [1, 2], cut: null, strip: null, draws: "sprites", depth_test: true, surface: null, sides: null, lit: true,
+  index: 0, system: 0, turn: 0, blend: "alpha", orientation: 0, sorted: true, pull: 0, gamma_colors: false, animation_rate: 1, animate_in_fps: false, blend_frames: false, crops: true, fade_dot: [1, 2], cut: null, strip: null, draws: "sprites", depth_test: true, behind: false, surface: null, sides: null, lit: true,
   textures: [use(0)], ...over,
 });
 const uniforms = (layer) => layer.mesh.material.uniforms;
@@ -55,6 +55,18 @@ test("a map of normals is no colour, and one that did not arrive leaves the spri
   assert.match(bent.mesh.material.fragmentShader, /reliefUv/);
   assert.match(bent.mesh.material.vertexShader, /reliefUv/);
   assert.doesNotMatch(flat.mesh.material.fragmentShader + flat.mesh.material.vertexShader, /relief/);
+});
+
+test("a texture of motion is read as numbers, and its reach goes by the frame's values", () => {
+  const up = new Uploads([picture(), picture({ sequences: 1, data: new Float32Array(256 * 16) }), null]);
+  const [moved, still] = [1, 2].map((texture) => new Layer(renderer({ blend_frames: true, motion: { texture, reach: [0.5, -0.25] } }), up));
+  const u = uniforms(moved);
+  assert.deepEqual([u.motion.value.colorSpace, u.hasMotionSheet.value], [THREE.NoColorSpace, true]);
+  const params = { ...Object.fromEntries(PARAMS.map((p) => [p, 0])), motionU: 2, motionV: 4 };
+  for (const l of [moved, still]) l.show({ renderer: 0, params, textures: new Float32Array(8), layout: SPRITE, strip: null, count: 0, floats: new Float32Array(), bytes: new Uint8Array() });
+  assert.deepEqual(u.motionReach.value.toArray(), [1, -1]);
+  assert.match(moved.mesh.material.fragmentShader, /motionReach/);
+  assert.doesNotMatch(still.mesh.material.fragmentShader + still.mesh.material.vertexShader, /motion/);
 });
 
 test("all that bend the picture share one copy of it, as it is before the first that draws", () => {
@@ -264,10 +276,11 @@ test("a hero stands as the effect has it", () => {
 });
 
 const surface = (over = {}) => ({
-  name: "m", textures: [0, null, null, null], mean: [0.5, 0.5, 0.5], alpha: "none", additive: false, both_sides: false, keeps_depth: false, depth_first: false, lit: true, glows: false,
+  name: "m", textures: [0, null, null, null], second_uv: Array(8).fill(false), mean: [0.5, 0.5, 0.5], alpha: "none", additive: false, both_sides: false, keeps_depth: false, depth_first: false, lit: true, glows: false,
   two_alphas: null, masks_tint: true, masks_particle: true, particle_first: false, painted: false, levels: false, details: null, outline: null, jitter: null, left_out: [], ...over,
 });
-const piece = { places: new Float32Array(9), normals: new Float32Array(9), uvs: new Float32Array(6), colors: new Uint8Array(12), held: null, faces: new Uint32Array([0, 1, 2]) };
+const uvs = new Float32Array(6);
+const piece = { places: new Float32Array(9), normals: new Float32Array(9), uvs, seconds: uvs, colors: new Uint8Array(12), held: null, faces: new Uint32Array([0, 1, 2]) };
 const still = new Float32Array(0);
 const item = (surface, x, over = {}) => ({
   model: 0, piece: 0, surface, bones: 0, matrix: new Float32Array([1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0]), tint: new Float32Array([1, 1, 1, 1]), around: new Float32Array([x, 0, 0, 1]), values: new Float32Array(65), ...over,
@@ -329,6 +342,11 @@ test("a whole effect counts as being where the game says, with its bias", () => 
   assert.deepEqual([[3, 4, 7, 0], [3, 4, 7, 2.5], [3, 4, 7, -50]].map((sort) => farOff(new Float32Array(sort), eye)), [7, 9.5, 0]);
 });
 
+test("what shows only behind something solid is tested the other way round", () => {
+  const drawn = (over) => new Layer(renderer(over), new Uploads([picture()])).mesh.material;
+  assert.deepEqual([drawn({}), drawn({ behind: true })].map((m) => [m.depthTest, m.depthFunc]), [[true, THREE.LessEqualDepth], [true, THREE.GreaterDepth]]);
+});
+
 test("a surface names only what it needs", () => {
   const plain = surfaceFragment(surface({ lit: false }), [true, false, false, false]);
   assert.ok(!plain.includes("light *") && !plain.includes("lamps(") && !plain.includes("map3,") && plain.includes("1.0);"));
@@ -359,6 +377,26 @@ test("details, shaking and outlines are there only when the surface has them", (
   const wide = modelVertex(surface({ outline: rim(false) }), all, true);
   assert.match(wide, /at \+= normalize\(faces\) \* float\(0\.1\) \* textureLod\(map4/);
   for (const f of [rich(0), rich(1), rich(2), wide, modelVertex(surface({ jitter: jitter(true) }), all)]) assert.equal(f.split("{").length, f.split("}").length);
+});
+
+test("textures lie by the second set of coordinates where the surface says so", () => {
+  const all = Array(8).fill(true);
+  const full = { alpha: "cut", two_alphas: 0, glows: true, details: 0, outline: rim(false), jitter: jitter(false) };
+  const lines = (code, what) => code.split("\n").filter((l) => what.test(l));
+  for (const [i, what] of [[0, /float a = /], [1, /float second = /], [3, /float where = /], [5, /vec3 detail = /]]) {
+    const own = surfaceFragment(surface({ ...full, second_uv: all.map((_, k) => k === i) }), all);
+    assert.ok(own.includes("in vec2 uv, second_uv;"));
+    assert.equal(lines(own, /vec3\(second_uv, 1\.0\)/).length, 1, "nothing else does");
+    assert.match(lines(own, what)[0], /vec3\(second_uv, 1\.0\).+vec3\(second_uv, 1\.0\)/);
+  }
+  assert.doesNotMatch(surfaceFragment(surface(full), all), /second_uv/, "a cable has none to give");
+  const by = (i, outline) => modelVertex(surface({ ...full, second_uv: all.map((_, k) => k === i) }), all, outline);
+  assert.match(by(4, true), /textureLod\(map4, uv1, 0\.0\)/);
+  assert.match(by(4, true), /textureLod\(map7, uv0/);
+  assert.match(by(7, true), /textureLod\(map7, uv1/);
+  const solid = surfaceFragment(surface({ ...full, outline: rim(true), second_uv: all.map((_, k) => k === 4) }), all, { outline: true });
+  assert.match(solid, /texture\(map4, second_uv\)/);
+  for (const code of [solid, by(4, true), by(7, true), surfaceFragment(surface({ ...full, second_uv: all }), all)]) assert.ok(!code.includes("${"), "every place is filled in");
 });
 
 test("the outline of a model comes after all that hides others and hides nothing", () => {
@@ -405,12 +443,25 @@ test("a standard light is drawn as one that fades with the square of the distanc
 
 test("only what reaches the floor is laid on it", () => {
   const floor = new Floor(lampUniforms());
-  const decal = { name: "d", textures: [null, null], upright: false, multiplies: false, left_out: [] };
+  const decal = { name: "d", textures: [null, null], upright: false, multiplies: false, tile: [0, 0], left_out: [] };
   floor.load([decal], () => null);
   const mark = (z, reach) => ({ decal: 0, values: Float32Array.from({ length: 28 }, (_, i) => ({ 2: z, 3: reach })[i] ?? 0) });
   floor.show([mark(0, 10), mark(9, 10), mark(11, 10), mark(-11, 10)]);
   floor.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() });
   assert.equal(floor.group.children.filter((m) => m.visible).length, 2);
+});
+
+test("a picture on the floor repeats by its size in the world", () => {
+  const floor = new Floor(lampUniforms());
+  const of = (tile) => {
+    floor.load([{ name: "d", textures: [null, null], upright: false, multiplies: false, tile, left_out: [] }], () => null);
+    floor.show([{ decal: 0, values: Float32Array.from({ length: 28 }, (_, i) => (i === 3 ? 10 : 0)) }]);
+    floor.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() });
+    return floor.group.children.find((m) => m.visible && m.material.fragmentShader.includes("rows")).material.fragmentShader;
+  };
+  assert.match(of([400, 0]), /uv\[0\] = \(uv\[0\] - 0\.5\) \/ \(length\(rows\[0\]\.xyz\) \* 400\.0000\) \+ 0\.5;/);
+  assert.doesNotMatch(of([400, 0]), /uv\[1\] =/);
+  assert.doesNotMatch(of([0, 0]), /uv\[/);
 });
 
 /** How often the graphics card gives something back. */

@@ -1,9 +1,10 @@
 // The viewport of the Effects page with the controls below it.
 import { useEffect, useRef, useState } from "react";
 import { Crosshair, Dices, Grid3x3, MapPin, Moon, Pause, Play, RotateCcw, Square, StepBack, StepForward, User, X } from "lucide-react";
+import CastField, { LAST_CAST } from "./CastField";
 import { changeEffect, fetchFrames, fetchModel, fetchMotion, fetchParts, fetchTexture, stopEffect, type Change, type Ending, type Off } from "./api";
 import { enter, follow, momentOf, type Moment } from "./change";
-import { brokenText, farText, needsBackdrop, tinyText, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
+import { brokenText, farText, needsBackdrop, quietText, tinyText, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
 import type { Live } from "./live";
 import { drawnIn } from "./packet";
 import { Player, sliderEnd } from "./player";
@@ -11,6 +12,7 @@ import { placedPoints, pointRows, pointSource, type Hand } from "./points";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { farthest, type Fit } from "./fit";
 import { BACKDROPS, EffectScene, type Backdrop, type Light } from "./scene";
+import { grouped } from "../lib/numbers";
 
 const RATES = [30, 60, 144, 240, 360, 600];
 const SPEEDS = [0.1, 0.25, 0.5, 1, 2];
@@ -18,11 +20,15 @@ const SPEEDS = [0.1, 0.25, 0.5, 1, 2];
 const HUD = 0.1;
 /** Seconds between two changes while a control point is dragged, and how long the page says that it starts over. */
 const [SETTLE, SAID] = [0.25, 3];
+/** Seconds without a picture before a word is said about it. */
+const QUIET = 1;
+/** Frames a second of the first look at an effect. */
+const PROBED = 60;
 /** Seconds after the end at which the page stops waiting: some effects never finish. */
 const PATIENCE = 10;
 
-type Hud = { tick: number; seconds: number; alive: number; drawn: number; slow: boolean; broken: boolean; fault: string | null; playing: boolean; reached: number; over: number };
-const EMPTY: Hud = { tick: 0, seconds: 0, alive: 0, drawn: 0, slow: false, broken: false, fault: null, playing: true, reached: 0, over: Infinity };
+type Hud = { tick: number; seconds: number; alive: number; drawn: number; slow: boolean; broken: boolean; fault: string | null; playing: boolean; reached: number; over: number; stale: boolean; quiet: boolean };
+const EMPTY: Hud = { tick: 0, seconds: 0, alive: 0, drawn: 0, slow: false, broken: false, fault: null, playing: true, reached: 0, over: Infinity, stale: false, quiet: false };
 
 const text = (e: unknown) => String(e instanceof Error ? e.message : e);
 
@@ -40,6 +46,8 @@ type Props = {
   gone: string | null;
   /** Why there is nothing to see. */
   none: string | null;
+  /** Some of what the game draws in it is not drawn here. */
+  lacks: boolean;
   /** Whether a renderer is drawn. */
   seen: (renderer: number) => boolean;
   off: Off[];
@@ -57,7 +65,7 @@ type Props = {
   onBroken: () => void;
 };
 
-export default function EffectStage({ info, alone, active, busy, again: kept, fit, gone, none, seen, off: without, hand, place, ends, setEnds, seeded, setSeeded, live: alive, onBroken }: Props) {
+export default function EffectStage({ info, alone, active, busy, again: kept, fit, gone, none, lacks, seen, off: without, hand, place, ends, setEnds, seeded, setSeeded, live: alive, onBroken }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<EffectScene | null>(null);
   const player = useRef<Player | null>(null);
@@ -109,8 +117,8 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
       s.dispose();
     };
   }, []);
-  useEffect(() => scene.current?.backdrop(backdrop), [backdrop]);
-  useEffect(() => scene.current?.floor(grid), [grid]);
+  useEffect(() => void scene.current?.backdrop(backdrop), [backdrop]);
+  useEffect(() => void scene.current?.floor(grid), [grid]);
   // Only effects that look at a hero show one.
   const model = info.on_hero && info.hero && !info.hero.fault ? info.hero.model : null;
   const [person, setPerson] = useState(true);
@@ -146,12 +154,12 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
       scene.current?.moves(null);
     };
   }, [session, model, person]);
-  useEffect(() => scene.current?.exposure(exposure), [exposure]);
-  useEffect(() => scene.current?.lit(light), [light]);
+  useEffect(() => void scene.current?.exposure(exposure), [exposure]);
+  useEffect(() => void scene.current?.lit(light), [light]);
   useEffect(() => {
     if (player.current) player.current.speed = speed;
   }, [speed, info]);
-  useEffect(() => scene.current?.only(seen), [seen, info]);
+  useEffect(() => void scene.current?.only(seen), [seen, info]);
 
   // Changes go one at a time, each seen before the next; of those that wait only the newest counts.
   const now = useRef({ session, cast, seeded, without, hand, ends, how, speed });
@@ -211,7 +219,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
       scene.current?.clear();
       setLoading(session != null);
     }
-    if (session == null) return scene.current?.clear();
+    if (session == null) return void scene.current?.clear();
     const missed: string[] = [];
     const lost = (e: unknown) => (missed.push(text(e)), null);
     // The frame that shows the most tells which background it needs.
@@ -231,9 +239,11 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
     void Promise.all([load, models, full]).then(async ([textures, models, full]) => {
       const s = scene.current;
       if (!live || !s) return;
-      const p = new Player((from, count) => {
-        const camera = s.view();
-        asked.current = String(Object.values(camera));
+      let camera = s.view();
+      const p = new Player((from, count, again) => {
+        if (!again) camera = s.view();
+        // Frames ahead of a paused one do not count: the one shown was not asked for with this camera.
+        if (p.playing || from <= p.tick) asked.current = String(Object.values(camera));
         return fetchFrames(session, from, count, camera);
       });
       const stage = { load: () => s.load(info, textures, models), show: s.show.bind(s), aim: s.aim.bind(s) };
@@ -260,7 +270,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
     });
     return () => {
       live = false;
-      if (player.current) moment.current = momentOf(player.current);
+      if (player.current) moment.current = momentOf(player.current, info.probe, was);
       player.current = wish.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -275,7 +285,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
     if (!changed.current && !without.length && !Object.keys(hand).length) return;
     changed.current = true;
     const go = () => send({ off: without, points: placedPoints(hand) });
-    if (!dragged) return go();
+    if (!dragged) return void go();
     // While a point is dragged the old one plays on, or one that starts over would show only its first frame.
     const timer = setTimeout(go, SETTLE * 1000);
     return () => clearTimeout(timer);
@@ -285,7 +295,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
   // The clock runs only while the page is seen.
   useEffect(() => {
     if (!active) return;
-    let [frame, last, since] = [0, performance.now(), HUD];
+    let [frame, last, since, quiet] = [0, performance.now(), HUD, 0];
     const run = (now: number) => {
       frame = requestAnimationFrame(run);
       // After a pause of the window the effect goes on where it was.
@@ -309,8 +319,9 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
         if (pin && at) pin.style.transform = `translate(${at[0]}px, ${at[1]}px)`;
       }
       if (!p || closing.current || since < HUD) return;
-      since = 0;
       const f = p.frame;
+      quiet = f && !drawnIn(f) && !f.lights.length ? quiet + since : 0;
+      since = 0;
       const w = waiting.current;
       if (w && f && f.tick >= w.until && !f.finished && p.playing) {
         // Once: who plays on wants to see more.
@@ -331,6 +342,8 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
         playing: p.playing,
         reached: p.reached,
         over: p.over,
+        stale: p.stale,
+        quiet: quiet >= QUIET,
       };
       setHud((old) => ((Object.keys(next) as (keyof Hud)[]).every((k) => old[k] === next[k]) ? old : next));
     };
@@ -417,7 +430,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
                   ref={(el) => void (el ? pins.current.set(r.point, el) : pins.current.delete(r.point))}
                   className={"efx-pin" + (r.byHand ? " hand" : "")}
                   aria-label={`Control point ${r.point}. Drag to move it, or type its place on the right.`}
-                  title={`Control point ${r.point}. ${pointSource(r, !!model)} Drag to move it.`}
+                  title={`Control point ${r.point}. ${pointSource(r, !!model, info.unstarted)} Drag to move it.`}
                   onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
                   onPointerMove={(e) => drag(e, r.point)}
                 >
@@ -435,6 +448,8 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
             {again > 0 && !fault && <div className="efx-note">Your change is in. It plays from the start, as going on from here would take too long.</div>}
             {loading && <div className="efx-note">Loading its textures and models…</div>}
             {hud.slow && hud.playing && !hud.fault && <div className="efx-note bad">Slower than real time. No step is skipped.</div>}
+            {hud.quiet && !none && !gone && !fault && !hud.fault && !loading && <div className="efx-note">{quietText({ best: info.probe?.most_drawn ? info.probe.best / PROBED : null, playing: hud.playing, lacks, changed: !!without.length || !!Object.keys(hand).length })}</div>}
+            {hud.stale && !hud.fault && <div className="efx-note">The view was turned, but this effect is too heavy to play again up to this moment. Its particles still go by the earlier view: play it from the start to see it from here.</div>}
             {unseen && <div className="efx-note">The effect plays on the hero, but the hero cannot be shown: {unseen}.</div>}
             {stuck && (
               <div className="efx-note">
@@ -534,7 +549,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
         </span>
         {runsOn && session != null && <span className="efx-num muted">of {Math.round(end / rate)} s and on</span>}
         <span className="efx-num muted" title={`${hud.drawn} sprites, strips and models drawn`}>
-          {hud.alive.toLocaleString("en")} {hud.alive === 1 ? "particle" : "particles"}
+          {grouped(hud.alive)} {hud.alive === 1 ? "particle" : "particles"}
         </span>
       </div>
       <div className="efx-bar efx-more">
@@ -567,19 +582,9 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
         </label>
         <label className="efx-field" title="The game picks other random values for every cast. The same number always gives the same one here.">
           {seeded ? "Seed" : "Cast"}
-          <input
-            type="number"
-            min={1}
-            max={9999}
-            disabled={off}
-            value={cast}
-            onChange={(e) => {
-              const n = Math.round(Number(e.target.value));
-              if (n >= 1 && n <= 9999) change({ cast: n });
-            }}
-          />
+          <CastField disabled={off} value={cast} set={(cast) => change({ cast })} />
         </label>
-        <button className="small-btn efx-dice" disabled={off} onClick={() => change({ cast: (cast % 9999) + 1 })}>
+        <button className="small-btn efx-dice" disabled={off} onClick={() => change({ cast: (cast % LAST_CAST) + 1 })}>
           <Dices size={14} /> {seeded ? "Next seed" : "New cast"}
         </button>
       </div>

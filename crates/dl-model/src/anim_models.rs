@@ -62,6 +62,13 @@ impl AnimModels {
         hero.as_deref().and_then(plays).or_else(|| plays(&graph)).or_else(|| self.of_skeleton(&skeleton))
     }
 
+    /// The model that names a hero's main graph, when the graph itself cannot say its skeleton.
+    pub fn naming(&self, graph: &str) -> Option<&str> {
+        let graph = graph.trim_end_matches("_c").to_lowercase();
+        let name = graph.split_once(".vnmgraph+").map_or("", |(_, v)| stem(v));
+        self.best(name, |m| m.graphs.contains(&graph))
+    }
+
     /// The graphs a model names.
     pub fn graphs(&self, model: &str) -> &[String] {
         self.0.iter().find(|m| m.model == model).map_or(&[], |m| &m.graphs)
@@ -108,6 +115,8 @@ mod tests {
         // A helper's graph that no model names goes by its skeleton.
         assert_eq!(of("hero_aim.vnmgraph+bird", "m/cat/cat.vnmskel"), Some("m/cat/cat.vmdl_c"));
         assert_eq!(all.of_skeleton("m/none.vnmskel"), None);
+        let naming = |g: &str| all.naming(&format!("animgraphs/animgraph2/hero/{g}.vnmgraph_c"));
+        assert_eq!((naming("hero.vnmgraph+cat"), naming("hero.vnmgraph+none")), (Some("m/cat/cat.vmdl_c"), None));
         assert_eq!(all.skeletons("m/goo/goo.vmdl_c"), ["m/ice/maya/ice.vnmskel"]);
     }
 }

@@ -1,8 +1,8 @@
-import { BackSide, Color, CustomBlending, Material, Matrix3, Mesh, MeshBasicMaterial, MeshStandardMaterial, NoColorSpace, OneFactor, ShaderChunk, SkinnedMesh, SRGBColorSpace, Texture, Vector3, Vector4, ZeroFactor } from "three";
+import { BackSide, Color, CustomBlending, DoubleSide, Material, Matrix3, Mesh, MeshBasicMaterial, MeshStandardMaterial, NoColorSpace, NotEqualStencilFunc, OneFactor, OneMinusSrcAlphaFactor, ReplaceStencilOp, ShaderChunk, SkinnedMesh, SrcColorFactor, SRGBColorSpace, Texture, Vector3, Vector4, ZeroFactor } from "three";
 import type { MeshPhysicalMaterial } from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { changes, moves, place, valueAt, type Code, type Flow } from "./materialMotion.ts";
-import { around, cover, depth, DEPTH_LAYER, GLASS_LAYER, screen } from "./gameLight.ts";
+import { around, cover, cuts, depth, DEPTH_LAYER, GLASS_LAYER, screen } from "./gameLight.ts";
 
 type Glow = {
   /** The texture of its mask, and of the colour without the glow when the shown one has it mixed in. */
@@ -14,6 +14,27 @@ type Glow = {
   albedo: number;
   scale: Code;
   fresnel?: { tint: [number, number, number]; range: [number, number]; power: number };
+};
+
+type Detail = {
+  map: number;
+  /** The texture whose red says how much of it shows, lying as the colour does. */
+  mask?: number;
+  /** 0 adds to the colour, 1 to the glow's, 2 darkens and brightens. */
+  mode: number;
+  much: Code;
+  /** Linear. */
+  tint: [number, number, number];
+  flow?: Flow;
+};
+
+/** The colour's alpha and a second texture, each lying in its own way. */
+type Veil = {
+  map?: number;
+  /** 0 multiplies, 1 adds, 2 takes away. */
+  mode: number;
+  first?: Flow;
+  second?: Flow;
 };
 
 type SourceMaterial = {
@@ -29,16 +50,25 @@ type SourceMaterial = {
   /** What the colour has above 1, which its own picture leaves out. */
   over?: { map: number; scale: number };
   glow?: Glow;
+  detail?: Detail;
+  veil?: Veil;
   /** The colour texture's, and that of the normals and the roughness. */
   flow?: { color?: Flow; normal?: Flow };
   /** The power of the angle of view that thins it out. */
   thin?: Code;
   opacity?: Code;
   cutoff?: Code;
+  /** The uses that lie by the model's second set of coordinates. */
+  second?: string[];
 };
 
+// Three hands on the second set only where one of its own textures lies by it.
+const UV1 = "#if !defined(USE_UV1) && !defined(DF_UV1)\n#define DF_UV1\nattribute vec2 uv1;\n#endif\n";
+const uvOf = ({ second }: SourceMaterial, use: string) => second?.includes(use) ? { head: UV1, uv: "uv1" } : { head: "", uv: "uv" };
+
 const slots = ["g_tNprOutlineMask", "g_tTintMaskRimLightMask", "g_tNprTransmissiveColor", "g_tGlass"] as const;
-type Maps = Partial<Record<typeof slots[number] | "mask" | "color" | "over", Texture>>;
+const COLORS: (keyof Maps)[] = ["color", "over", "detail"], NUMBERS: (keyof Maps)[] = ["mask", "detailMask", "veil"];
+type Maps = Partial<Record<typeof slots[number] | "mask" | "color" | "over" | "detail" | "detailMask" | "veil", Texture>>;
 
 ShaderChunk.tonemapping_fragment = `#ifdef DF_ADDS
   gl_FragColor.rgb *= gl_FragColor.a;
@@ -46,10 +76,12 @@ ShaderChunk.tonemapping_fragment = `#ifdef DF_ADDS
 ${ShaderChunk.tonemapping_fragment}`;
 
 // What a glTF material has no place for, whatever the shader switch says.
-function complete(mat: Shaded, { additive, gain, hides }: SourceMaterial) {
+function complete(mat: Shaded, params: SourceMaterial) {
+  const { additive, gain, hides } = params;
   // The game draws both sides at once, in the order of the file.
   if (hides) Object.assign(mat, { depthWrite: true, forceSinglePass: true });
   if (gain != null) mat.color.multiplyScalar(gain);
+  if (isGlass(mat)) clear(mat, params);
   if (!additive) return;
   // The page behind the canvas stays as it is: only the light goes on top, thinned out before the curve and not after.
   Object.assign(mat, {
@@ -67,8 +99,38 @@ type Part = { uniforms: Record<string, { value: unknown }>; vertex?: [string, st
 const facing = (mat: Shaded) =>
   mat instanceof MeshStandardMaterial ? { normal: "normal", view: "normalize(vViewPosition)" } : { normal: "dfNormal", view: "normalize(dfView)" };
 
+// A second texture over the colour. The glow takes the colour without it, and is what the second way adds to.
+function details(mat: Shaded, params: SourceMaterial, detail: Detail, { detail: map, detailMask: mask }: Maps): Part {
+  const { head, uv } = uvOf(params, "detail");
+  const at = { value: new Matrix3() };
+  const much = { value: 0 };
+  const own = mask && !mat.map ? "varying vec2 dfPlainUv;\n" : "";
+  const by = mask ? ` * texture2D(dfDetailMask, ${own ? "dfPlainUv" : "vMapUv"}).r` : "";
+  return {
+    uniforms: { dfDetailAt: at, dfDetailMuch: much, dfDetail: { value: map }, dfDetailMask: { value: mask }, dfDetailTint: { value: new Vector3(...detail.tint) } },
+    vertex: [`${head}${own}uniform mat3 dfDetailAt;\nvarying vec2 dfDetailUv;\n`, `dfDetailUv = (dfDetailAt * vec3(${uv}, 1.0)).xy;${own && "\ndfPlainUv = uv;"}`],
+    head: `
+      ${own}varying vec2 dfDetailUv;
+      uniform sampler2D dfDetail, dfDetailMask;
+      uniform vec3 dfDetailTint;
+      uniform float dfDetailMuch;
+    `,
+    body: `
+      vec3 dfPlain = diffuseColor.rgb, dfHot = vec3(0.0);
+      vec3 dfFine = texture2D(dfDetail, dfDetailUv).rgb * dfDetailTint;
+      float dfFineBy = dfDetailMuch${by};
+      ${["diffuseColor.rgb += dfFine * dfFineBy;", "dfHot = dfFine * dfFineBy;", "diffuseColor.rgb *= 1.0 + dfFineBy * (2.0 * dfFine - 1.0);"][detail.mode] ?? ""}
+    `,
+    tick(time) {
+      place(detail.flow ?? {}, time, at.value);
+      much.value = valueAt(detail.much, time);
+    },
+  };
+}
+
 // The game's glow: its own tint over the colour, by a mask that may scroll, and a tint towards the edges.
-function glows(mat: Shaded, glow: Glow, mask: Texture): Part {
+function glows(mat: Shaded, params: SourceMaterial, glow: Glow, mask: Texture, detailed = false): Part {
+  const { head, uv } = uvOf(params, "glow");
   const at = { value: new Matrix3() };
   const scale = { value: 0 };
   const { normal, view } = facing(mat);
@@ -80,7 +142,7 @@ function glows(mat: Shaded, glow: Glow, mask: Texture): Part {
       dfGlowTint: { value: new Vector3(...glow.tint) }, dfGlowShare: { value: glow.albedo },
       ...(turn && { dfTurnTint: { value: new Vector3(...turn.tint) }, dfTurnCurve: { value: new Vector3(turn.power, lo, 1 / (hi - lo || 1e-6)) } }),
     },
-    vertex: ["uniform mat3 dfGlowAt;\nvarying vec2 dfGlowUv;\n", "dfGlowUv = (dfGlowAt * vec3(uv, 1.0)).xy;"],
+    vertex: [head + "uniform mat3 dfGlowAt;\nvarying vec2 dfGlowUv;\n", `dfGlowUv = (dfGlowAt * vec3(${uv}, 1.0)).xy;`],
     head: `
       varying vec2 dfGlowUv;
       uniform sampler2D dfGlowMask;
@@ -89,7 +151,7 @@ function glows(mat: Shaded, glow: Glow, mask: Texture): Part {
     `,
     body: `
       float dfMask = texture2D(dfGlowMask, dfGlowUv).r;
-      vec3 dfHeat = dfGlowTint * mix(vec3(1.0), diffuseColor.rgb, dfGlowShare);
+      vec3 dfHeat = dfGlowTint * mix(vec3(1.0), ${detailed ? "dfPlain" : "diffuseColor.rgb"}, dfGlowShare)${detailed ? " + dfHot" : ""};
       ${turn ? `
       float dfFront = pow(max(dot(${normal}, ${view}), 1e-6), dfTurnCurve.x);
       vec3 dfTurn = mix(dfTurnTint, vec3(1.0), clamp((dfFront - dfTurnCurve.y) * dfTurnCurve.z, 0.0, 1.0));
@@ -112,6 +174,29 @@ const exceeds = (over: Texture, scale: number): Part => ({
   color: "diffuseColor.rgb += diffuse * texture2D(dfOver, vMapUv).rgb * dfOverScale;",
   body: "",
 });
+
+// The colour's alpha lies and scrolls apart from the colour, and mixes with a second texture.
+function veils(mat: Shaded, params: SourceMaterial, veil: Veil, second?: Texture): Part {
+  const [one, two] = [uvOf(params, "opacity"), uvOf(params, "veil")];
+  const at = { value: new Matrix3() }, at2 = { value: new Matrix3() };
+  const a = mat.map ? "texture2D(map, dfAlphaUv).a" : "1.0";
+  const b = "texture2D(dfVeil, dfVeilUv).r";
+  const both = [`${a} * ${b}`, `clamp(${a} + ${b}, 0.0, 1.0)`, `clamp(${a} - ${b}, 0.0, 1.0)`][veil.mode] ?? a;
+  return {
+    uniforms: { dfAlphaAt: at, dfVeilAt: at2, dfVeil: { value: second } },
+    vertex: [
+      (one.head || two.head) + "uniform mat3 dfAlphaAt, dfVeilAt;\nvarying vec2 dfAlphaUv, dfVeilUv;\n",
+      `dfAlphaUv = (dfAlphaAt * vec3(${one.uv}, 1.0)).xy;\ndfVeilUv = (dfVeilAt * vec3(${two.uv}, 1.0)).xy;`,
+    ],
+    head: "varying vec2 dfAlphaUv, dfVeilUv;\nuniform sampler2D dfVeil;\n",
+    color: `diffuseColor.a = opacity * (${second ? both : a});`,
+    body: "",
+    tick(time) {
+      place(veil.first ?? {}, time, at.value);
+      place(veil.second ?? {}, time, at2.value);
+    },
+  };
+}
 
 // Opacity by the angle between the surface and the camera's direction: a power below 0 thins out what faces it.
 function thins(mat: Shaded, power: Code): Part {
@@ -158,10 +243,11 @@ function join(mat: Shaded, parts: Part[]) {
   const { onBeforeCompile, customProgramCacheKey } = mat;
   const key = customProgramCacheKey.call(mat);
   const all = (pick: (p: Part) => string | undefined) => parts.map(p => pick(p) ?? "").join("\n");
+  const own = all(p => p.vertex?.join("\n"));
   const head = (basic ? FACE.head : "") + all(p => p.head);
   const body = (basic ? FACE.body : "") + all(p => p.body);
   const color = all(p => p.color);
-  mat.customProgramCacheKey = () => key + "|" + head + color + body;
+  mat.customProgramCacheKey = () => key + "|" + own + head + color + body;
   mat.onBeforeCompile = (shader, renderer) => {
     onBeforeCompile.call(mat, shader, renderer);
     Object.assign(shader.uniforms, ...parts.map(p => p.uniforms));
@@ -260,10 +346,11 @@ function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
   const throughMap = maps.g_tNprTransmissiveColor;
   const glass = isGlass(mat);
   const glassMap = maps.g_tGlass;
-  mat.customProgramCacheKey = () => 'deadlock-v5-' + [rimMap, throughMap, matte, glass, glassMap].map(v => Number(!!v)).join("");
+  const reflects = vectors.g_flGlassReflectance1?.[0] ?? 0.04;
+  mat.customProgramCacheKey = () => 'deadlock-v6-' + [rimMap, throughMap, matte, glass, glassMap].map(v => Number(!!v)).join("");
   mat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, depth, cover, screen, around, {
-      dfRim: { value: rim }, dfRimMap: { value: rimMap }, dfThroughMap: { value: throughMap }, dfGlassMap: { value: glassMap },
+      dfRim: { value: rim }, dfRimMap: { value: rimMap }, dfThroughMap: { value: throughMap }, dfGlassMap: { value: glassMap }, dfReflects: { value: reflects },
       dfSeen: { value: new Vector4(...(vectors["seen through"] ?? [0, 0, 0, 0])) },
     });
     // How long a unit of the game is here.
@@ -279,7 +366,7 @@ function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
     shader.fragmentShader = `
       varying vec2 dfUv;
       varying float dfUnit;
-      uniform float dfRim;
+      uniform float dfRim, dfReflects;
       uniform sampler2D dfRimMap, dfThroughMap, dfGlassMap;
       uniform highp sampler2D dfDepth, dfCover;
       uniform mat4 dfLens;
@@ -288,6 +375,7 @@ function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
     ` + tone(shader.fragmentShader).replace('#include <lights_physical_fragment>', `
       vec3 dfBase = diffuseColor.rgb;
       #include <lights_physical_fragment>
+      ${glass ? "material.specularColor = mix(vec3(dfReflects), dfBase, metalnessFactor);" : ""}
       ${matte ? `
       // What is fully rough has no shine at all, and its metal takes light as cloth does: the game's step from 254 to 255.
       float dfShine = clamp(255.0 - 255.0 * roughnessFactor, 0.0, 1.0);
@@ -314,7 +402,7 @@ function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
 // Glass takes no light of its own: it shows the picture behind it, bent and blurred, through its colour, deeper towards its
 // edges. A back wall is in that picture already: in play two walls tint twice. Only what glass covers counts, and where
 // nothing is behind there is only light, as in an empty room.
-const GLASS = (map: boolean) => `
+const GLASS = (map: boolean, lit = true) => `
   #ifdef USE_TRANSMISSION
     material.transmissionAlpha = 1.0;
     float dfNear = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
@@ -336,36 +424,70 @@ const GLASS = (map: boolean) => `
     dfSum = dfHits > 0.0 ? dfSum / dfHits : textureLod(transmissionSamplerMap, gl_FragCoord.xy / dfScreen, 0.0);
     // What is empty is half white here.
     float dfEmpty = 2.0 * (1.0 - dfSum.a);
-    vec3 dfBehind = dfSum.rgb - 0.5 * dfEmpty + dfEmpty * dfAll;
-    totalDiffuse = mix(totalDiffuse, dfBehind * (1.0 - metalnessFactor) * min(pow(max(dfBase, vec3(0.01)), vec3(1.0 / max(dfNear, 0.01))), vec3(1.0)),
-      ${map ? "texture2D(dfGlassMap, dfUv).r" : "1.0"});
+    vec3 dfBehind = dfSum.rgb - 0.5 * dfEmpty${lit ? " + dfEmpty * dfAll" : ""};
+    vec3 dfThrough = (1.0 - metalnessFactor) * min(pow(max(dfBase, vec3(0.01)), vec3(1.0 / max(dfNear, 0.01))), vec3(1.0));
+    float dfGlass = ${map ? "texture2D(dfGlassMap, dfUv).r" : "1.0"};
+    totalDiffuse = mix(totalDiffuse, dfBehind * dfThrough, dfGlass);
+    ${lit ? "" : `float dfOpenTo = dfEmpty * dfGlass * dot(dfThrough, vec3(1.0 / 3.0));
+    #ifdef FLIP_SIDED
+      // A back wall goes into the picture that the front shows, where what is empty is half white.
+      totalDiffuse += 0.5 * dfOpenTo;
+      dfOpenTo *= 0.5;
+    #endif
+    material.transmissionAlpha = 1.0 - dfOpenTo;`}
   #endif
 `;
 
+// Glass that is not lit as a character is, or not yet: where nothing is behind, the page shows through.
+function clear(mat: Shaded, { vectors = {} }: SourceMaterial, map?: Texture) {
+  mat.customProgramCacheKey = () => "deadlock-glass-" + Number(!!map);
+  mat.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, cover, screen, {
+      dfGlassMap: { value: map }, dfReflects: { value: vectors.g_flGlassReflectance1?.[0] ?? 0.04 },
+      dfSeen: { value: new Vector4(...(vectors["seen through"] ?? [0, 0, 0, 0])) },
+    });
+    shader.vertexShader = "varying vec2 dfUv;\n" + shader.vertexShader.replace("#include <uv_vertex>", "#include <uv_vertex>\n dfUv = uv;");
+    shader.fragmentShader = `
+      varying vec2 dfUv;
+      uniform float dfReflects;
+      uniform sampler2D dfGlassMap;
+      uniform highp sampler2D dfCover;
+      uniform vec4 dfSeen;
+      uniform vec2 dfScreen;
+    ` + shader.fragmentShader.replace("#include <lights_physical_fragment>", `
+      vec3 dfBase = diffuseColor.rgb;
+      #include <lights_physical_fragment>
+      material.specularColor = mix(vec3(dfReflects), dfBase, metalnessFactor);
+    `).replace("#include <transmission_fragment>", GLASS(!!map, false));
+  };
+}
+
 const outlined = (mat: Shaded, { ints, vectors }: SourceMaterial) =>
-  !!ints?.F_USE_NPR_LIGHTING && !ints.F_DISABLE_NPR_OUTLINE && !mat.transparent && !isGlass(mat) && thickness(vectors) > 0;
+  !!ints?.F_USE_NPR_LIGHTING && !ints.F_DISABLE_NPR_OUTLINE && !ints.F_CLOAK && !mat.transparent && !isGlass(mat) && thickness(vectors) > 0;
 const thickness = (vectors: SourceMaterial["vectors"]) => vectors?.g_flOverrideNprOutlineThickness1?.[0] ?? 0.1;
 
-// What the game sets for every outline. Whether a solid one shows its own tint is unsettled until seen in the game.
+// What the game sets for every outline but a solid one.
 const INK = new Color().setRGB(10 / 255, 1 / 255, 1 / 255, SRGBColorSpace);
 
 // The game's outline: the model once more, blown up along its normals by a mask, of which only the inside is seen.
-function outline(mat: Shaded, { ints, vectors, glow }: SourceMaterial, { g_tNprOutlineMask: mask, mask: lit }: Maps) {
+function outline(mat: Shaded, params: SourceMaterial, { g_tNprOutlineMask: mask, mask: lit, veil: second }: Maps) {
+  const { ints, vectors, glow, veil } = params;
+  const { head, uv } = uvOf(params, "outline");
   const matte = !!ints?.F_NO_SPECULAR_AT_FULL_ROUGHNESS;
   const ink = new MeshStandardMaterial({
     side: BackSide, roughness: 1, map: mat.map, color: mat.color, alphaTest: mat.alphaTest, vertexColors: mat.vertexColors,
     ...(mat instanceof MeshStandardMaterial && { aoMap: mat.aoMap, emissive: mat.emissive, emissiveMap: mat.emissiveMap, emissiveIntensity: mat.emissiveIntensity }),
   });
   const share = vectors?.g_flSelfIllumAlbedoFactor1?.[0] ?? 1;
-  ink.customProgramCacheKey = () => "deadlock-ink-v2-" + [mask, matte].map(v => Number(!!v)).join("");
+  ink.customProgramCacheKey = () => "deadlock-ink-v3-" + uv + [mask, matte].map(v => Number(!!v)).join("");
   ink.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, {
       dfInk: { value: INK }, dfMask: { value: mask }, dfShare: { value: share },
       dfThick: { value: thickness(vectors) * (mask ? 1 : vectors?.TextureNprOutlineMask1?.[0] ?? 0.85) },
     });
-    shader.vertexShader = "uniform float dfThick;\nuniform sampler2D dfMask;\n" + shader.vertexShader
+    shader.vertexShader = head + "uniform float dfThick;\nuniform sampler2D dfMask;\n" + shader.vertexShader
       .replace("#include <project_vertex>", `
-        transformed += normalize(objectNormal) * dfThick${mask ? " * texture2D(dfMask, uv).r" : ""};
+        transformed += normalize(objectNormal) * dfThick${mask ? ` * texture2D(dfMask, ${uv}).r` : ""};
         #include <project_vertex>`);
     // Light falls on it as on what faces the camera, and it glows as what it goes round, in its own colour.
     shader.fragmentShader = "uniform vec3 dfInk;\nuniform float dfShare;\n" + tone(shader.fragmentShader)
@@ -375,11 +497,69 @@ function outline(mat: Shaded, { ints, vectors, glow }: SourceMaterial, { g_tNprO
       .replace("#include <lights_physical_fragment>", "vec3 dfBase = diffuseColor.rgb;\n#include <lights_physical_fragment>\n const float dfShine = 0.0;")
       .replace("#include <aomap_fragment>", "#include <aomap_fragment>\n" + lights(matte, "vec3(0.0)"));
   };
-  const parts = glow && lit ? [glows(ink, glow, lit)] : [];
+  const parts = [...(veil ? [veils(ink, params, veil, second)] : []), ...(glow && lit ? [glows(ink, params, glow, lit)] : [])];
   join(ink, parts);
   // A picture put in its place, a cut that moves and the wires are shared.
   ink.onBeforeRender = () => { ink.map = mat.map; ink.alphaTest = mat.alphaTest; ink.wireframe = mat.wireframe; };
   return { ink, tick: (time: number) => parts.forEach(p => p.tick?.(time)) };
+}
+
+// A solid outline darkens the picture by its tint, each point once. Unsettled until seen in the game.
+function solidOutline(mat: Shaded, params: SourceMaterial, { g_tNprOutlineMask: mask, veil: second }: Maps) {
+  const { vectors, veil } = params;
+  const { head: more, uv } = uvOf(params, "outline");
+  const [r, g, b] = vectors?.g_vSolidOutlineTint1 ?? [0.1, 0.1, 0.1];
+  const flat = vectors?.TextureNprOutlineMask1?.[0] ?? 0.85;
+  const paint = vectors?.g_fSolidOutlineVertexColorTint1?.[0] ?? 0;
+  const ink = new MeshBasicMaterial({
+    side: BackSide, map: mat.map, alphaTest: mat.alphaTest, vertexColors: mat.vertexColors, toneMapped: false, depthWrite: false,
+    // Where nothing is drawn the page behind the canvas darkens, by the tint's brightness.
+    blending: CustomBlending, blendSrc: ZeroFactor, blendDst: SrcColorFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneMinusSrcAlphaFactor,
+    stencilWrite: true, stencilRef: 16, stencilFuncMask: 16, stencilWriteMask: 16, stencilFunc: NotEqualStencilFunc, stencilZPass: ReplaceStencilOp,
+  });
+  ink.userData.solid = true;
+  ink.customProgramCacheKey = () => "deadlock-solid-v3-" + uv + [mask, paint].map(v => Number(!!v)).join("");
+  ink.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, {
+      dfTint: { value: new Color().setRGB(r, g, b, SRGBColorSpace) }, dfPaint: { value: paint },
+      dfMask: { value: mask }, dfFlat: { value: flat }, dfThick: { value: thickness(vectors) },
+    });
+    const masked = mask ? "texture2D(dfMask, dfUv).r" : "dfFlat";
+    const head = "uniform sampler2D dfMask;\nuniform float dfFlat;\nvarying vec2 dfUv;\n" + (paint ? "varying vec4 dfPainted;\n" : "");
+    shader.vertexShader = more + head + (paint ? "attribute vec4 color_1;\n" : "") + "uniform float dfThick;\n" + shader.vertexShader.replace("#include <project_vertex>", `
+      dfUv = ${uv};
+      ${paint ? "dfPainted = color_1;" : ""}
+      #ifdef USE_SKINNING
+        vec3 dfWay = objectNormal;
+      #else
+        vec3 dfWay = normal;
+      #endif
+      transformed += normalize(dfWay) * dfThick * ${masked};
+      #include <project_vertex>`);
+    shader.fragmentShader = head + "uniform vec3 dfTint;\nuniform float dfPaint;\n" + shader.fragmentShader
+      .replace("#include <opaque_fragment>", `
+        vec4 dfShade = vec4(dfTint, ${masked});
+        ${paint ? "dfShade *= mix(vec4(1.0), dfPainted, dfPaint);" : ""}
+        gl_FragColor = vec4(mix(vec3(1.0), dfShade.rgb, dfShade.a), 1.0);`)
+      .replace("#include <colorspace_fragment>", "#include <colorspace_fragment>\n gl_FragColor.a = 1.0 - dot(gl_FragColor.rgb, vec3(0.2125, 0.7154, 0.0721));");
+  };
+  ink.onBeforeRender = () => { ink.map = mat.map; ink.alphaTest = mat.alphaTest; ink.wireframe = mat.wireframe; };
+  const parts = veil ? [veils(ink, params, veil, second)] : [];
+  join(ink, parts);
+  return { ink, tick: (time: number) => parts.forEach(p => p.tick?.(time)) };
+}
+
+// What the measuring picture takes in place of a material whose opacity is more than the colour's alpha.
+function cutOut(mat: Shaded, params: SourceMaterial, { veil: second }: Maps) {
+  const { map, alphaTest, vertexColors } = mat;
+  const own = { map, alphaTest, vertexColors, side: DoubleSide, colorWrite: false };
+  // The angle of view counts the bumps.
+  const cut = params.thin && mat instanceof MeshStandardMaterial
+    ? new MeshStandardMaterial({ ...own, normalMap: mat.normalMap, normalScale: mat.normalScale })
+    : new MeshBasicMaterial(own);
+  const parts = [...(params.veil ? [veils(cut, params, params.veil, second)] : []), ...(params.thin ? [thins(cut, params.thin)] : [])];
+  join(cut, parts);
+  return { cut, tick: (time: number) => parts.forEach(p => p.tick?.(time)) };
 }
 
 const all = (mesh: Mesh, is: (m: Shaded) => boolean) => (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).every(m => is(m as Shaded));
@@ -387,7 +567,10 @@ const all = (mesh: Mesh, is: (m: Shaded) => boolean) => (Array.isArray(mesh.mate
 function shell(mesh: Mesh, inks: Map<Shaded, Material>) {
   const none = () => { const m = new Material(); m.visible = false; return m; };
   const of = (m: Material) => inks.get(m as Shaded) ?? none();
-  return twin(mesh, Array.isArray(mesh.material) ? mesh.material.map(of) : of(mesh.material));
+  const out = twin(mesh, Array.isArray(mesh.material) ? mesh.material.map(of) : of(mesh.material));
+  // Solid outlines come after all that is opaque.
+  out.renderOrder = Number([out.material].flat().some(m => m.userData.solid));
+  return out;
 }
 
 // See-through parts keep the order of the file. One that writes its depth first is drawn twice, the first time unseen: with
@@ -441,13 +624,20 @@ function enter(mat: Shaded, { params, maps }: Entry) {
     placed.push({ flow, tex });
   }
   if (params.ints?.F_USE_NPR_LIGHTING && mat instanceof MeshStandardMaterial) shade(mat, params, maps);
+  else if (isGlass(mat)) clear(mat, params, maps.g_tGlass);
   const parts: Part[] = [];
+  if (params.veil) parts.push(veils(mat, params, params.veil, maps.veil));
   if (params.over && maps.over && mat.map) parts.push(exceeds(maps.over, params.over.scale));
-  if (params.glow && maps.mask) parts.push(glows(mat, params.glow, maps.mask));
+  const detailed = !!(params.detail && maps.detail);
+  if (detailed) parts.push(details(mat, params, params.detail!, maps));
+  if (params.glow && maps.mask) parts.push(glows(mat, params, params.glow, maps.mask, detailed));
   if (params.thin) parts.push(thins(mat, params.thin));
   join(mat, parts);
+  const measured = alphaTest > 0 && (params.veil || params.thin) ? cutOut(mat, params, maps) : undefined;
+  if (measured) cuts.set(mat, measured.cut);
   return {
     tick(time: number) {
+      measured?.tick(time);
       for (const { flow, tex } of placed) place(flow, time, tex.matrix);
       for (const p of parts) p.tick?.(time);
       if (params.opacity) mat.opacity = valueAt(params.opacity, time);
@@ -455,6 +645,8 @@ function enter(mat: Shaded, { params, maps }: Entry) {
       if (params.cutoff) mat.alphaTest = Math.max(valueAt(params.cutoff, time), 1e-4);
     },
     restore() {
+      cuts.delete(mat);
+      measured?.cut.dispose();
       FLOWS.forEach(([slot], i) => { if (slot in mat) own[slot] = before[i]; });
       placed.forEach(({ tex }) => tex.dispose());
       Object.assign(mat, { onBeforeCompile, customProgramCacheKey, opacity, alphaTest });
@@ -463,7 +655,8 @@ function enter(mat: Shaded, { params, maps }: Entry) {
 }
 
 const lively = (p: SourceMaterial) =>
-  moves(p.flow?.color) || moves(p.flow?.normal) || moves(p.glow?.flow) || [p.glow?.scale, p.thin, p.opacity, p.cutoff].some(changes);
+  moves(p.flow?.color) || moves(p.flow?.normal) || moves(p.glow?.flow) || moves(p.detail?.flow) || moves(p.veil?.first) || moves(p.veil?.second)
+  || [p.detail?.much, p.glow?.scale, p.thin, p.opacity, p.cutoff].some(changes);
 
 // A controller belongs to one parsed scene. Resolve non-PBR maps only on demand.
 // Reuse materials so toggling never replaces skeleton bindings or restarts playback.
@@ -485,7 +678,7 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
       const params: SourceMaterial = mat.userData.source2 ?? {};
       complete(mat, params);
       for (const value of Object.values(mat)) if (value instanceof Texture) standard.add(value);
-      if (!(params.ints?.F_USE_NPR_LIGHTING || params.over || params.glow || params.flow || params.thin || params.opacity || params.cutoff)) continue;
+      if (!(params.ints?.F_USE_NPR_LIGHTING || isGlass(mat) || params.over || params.glow || params.detail || params.veil || params.flow || params.thin || params.opacity || params.cutoff || params.second)) continue;
       materials.set(mat, { params, maps: {}, restore() {}, tick() {} });
     }
   });
@@ -496,15 +689,16 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
   let disposed = false;
   let clock = 0;
   let ready: Promise<void> | undefined;
+  let masked: Promise<void> | undefined;
   function draw() {
     for (const [mat, { params, maps }] of materials) if (outlined(mat, params)) {
-      const { ink, tick } = outline(mat, params, maps);
+      const { ink, tick } = params.ints?.F_SOLID_COLOR_OUTLINE ? solidOutline(mat, params, maps) : outline(mat, params, maps);
       tick(clock);
       glowing.push(tick);
       inks.set(mat, ink);
     }
     meshes.forEach(m => { if (all(m, x => materials.has(x) && !x.transparent)) m.layers.enable(DEPTH_LAYER); });
-    meshes.forEach(m => { if ([m.material].flat().some(x => materials.get(x as Shaded)?.params.ints?.F_USE_NPR_LIGHTING && isGlass(x))) m.layers.enable(GLASS_LAYER); });
+    meshes.forEach(m => { if ([m.material].flat().some(isGlass)) m.layers.enable(GLASS_LAYER); });
     shells = meshes.filter(m => !all(m, x => !inks.has(x))).map(m => shell(m, inks));
   }
   function wipe() {
@@ -523,13 +717,25 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
     extra.add(copy);
     return copy;
   }
-  async function load() {
+  // What is glass and what is not holds without the switch too.
+  const masking = () => [...materials].filter(([mat, { params }]) => isGlass(mat) && params.textures?.g_tGlass != null);
+  async function masks(named: [Shaded, Entry][]) {
+    await load(named.map(([, entry]) => entry), ["g_tGlass"]);
+    if (disposed) return;
+    for (const [mat, { params, maps }] of named) if (maps.g_tGlass) {
+      clear(mat, params, maps.g_tGlass);
+      mat.needsUpdate = true;
+    }
+    invalidate();
+  }
+  async function load(entries: Iterable<Entry>, only?: (keyof Maps)[]) {
     const pending = new Map<number, Array<{ maps: Maps; slot: keyof Maps }>>();
-    for (const { params, maps } of materials.values()) {
+    for (const { params, maps } of entries) {
       const want: [keyof Maps, number | undefined][] = slots.map(slot => [slot, params.textures?.[slot]]);
-      want.push(["mask", params.glow?.mask], ["color", params.glow?.color], ["over", params.over?.map]);
+      want.push(["mask", params.glow?.mask], ["color", params.glow?.color], ["over", params.over?.map],
+        ["detail", params.detail?.map], ["detailMask", params.detail?.mask], ["veil", params.veil?.map]);
       for (const [slot, index] of want) {
-        if (index == null || !gltf.parser.json.textures?.[index]) continue;
+        if (index == null || (only && !only.includes(slot)) || !gltf.parser.json.textures?.[index]) continue;
         if (!pending.has(index)) pending.set(index, []);
         pending.get(index)!.push({ maps, slot });
       }
@@ -542,14 +748,19 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
         if (disposed) tex.dispose();
       }
       if (disposed) return;
-      for (const { maps, slot } of targets) maps[slot] = slot === "color" || slot === "over" ? as(tex, SRGBColorSpace) : slot === "mask" ? as(tex, NoColorSpace) : tex;
+      for (const { maps, slot } of targets) maps[slot] = COLORS.includes(slot) ? as(tex, SRGBColorSpace) : NUMBERS.includes(slot) ? as(tex, NoColorSpace) : tex;
     }));
   }
   return {
     async set(on: boolean) {
-      if (disposed || active === on) return;
+      if (disposed) return;
+      const same = active === on;
       active = on;
-      if (on) await (ready ??= load());
+      // First, for these stay when the switch goes off again.
+      const named = masking();
+      if (named.length) await (masked ??= masks(named));
+      if (same) return;
+      if (on) await (ready ??= load(materials.values()));
       if (disposed || on !== active || shown === on) return;
       shown = on;
       for (const [mat, entry] of materials) {
