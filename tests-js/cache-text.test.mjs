@@ -110,12 +110,15 @@ test("a range of minutes is told by both ends, or by its least when they are far
 test("the card always says something of the time while it runs", () => {
   const says = (time, more) => speedText(running(time, more));
   assert.equal(says(null), "Working out how long it takes…");
-  const rate = (n, of, left) => ({ a_minute: { n, of, left } });
+  const rate = (n, of, left, minutes = 1) => ({ a_minute: { n, minutes, of, left } });
   assert.equal(says(null, rate(5388, "pictures", 14040)), "Working out how long it takes… 14,040 pictures left to prepare, 5,388 a minute.");
   assert.equal(says([11, false], rate(258, "drawings", 2850)), "About 11 minutes left. 2,850 models left to draw, 258 a minute.");
   assert.equal(says([1, false], rate(1, "models", 1)), "About a minute left. 1 model left to prepare, 1 a minute.");
   assert.equal(says([482, true], { ...rate(35, "pictures", 16891), busy: true }), "More than 8 hours left at this speed. 16,891 pictures left to prepare, 35 a minute. Other programs are using most of the processor, so it is slower.");
   assert.equal(says(null, rate(0, "drawings", 20)), "Working out how long it takes… 20 models left to draw, none done in the last minute.");
+  assert.equal(says([300, false], rate(3, "drawings", 100, 9)), "About 5 hours left. 100 models left to draw, 3 in the last 9 minutes.");
+  assert.equal(says(null, rate(1, "drawings", 100, 30)), "Too slow to tell how long it takes. 100 models left to draw, 1 in the last 30 minutes.");
+  assert.equal(says(null, rate(0, "pictures", 100, 5)), "Too slow to tell how long it takes. 100 pictures left to prepare, none done in the last 5 minutes.");
   // `null` until a whole minute was watched: then nothing is said of one.
   assert.doesNotMatch(says(null, { a_minute: null }), /minute|none/);
   assert.equal(speedText(info(half)), "");

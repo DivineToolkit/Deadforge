@@ -779,7 +779,7 @@ export type Probe = {
 };
 export type ProblemView = { said: string; detail: string; part: [string, number] | null; is_error: boolean };
 export type Quick = "on" | "off" | "not_instant" | "not_confirm";
-export type Rate = { n: number; of: Making; left: number };
+export type Rate = { n: number; minutes: number; of: Making; left: number };
 export type Recolor =
   | { mode: "shift"; t: Shift }
   | { mode: "pick"; color: [number, number, number]; keepBrightness: boolean }

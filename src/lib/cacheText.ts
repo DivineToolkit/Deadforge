@@ -57,20 +57,24 @@ export function timeLeft(i: CacheInfo): string {
   return more ? `more than ${span(minutes)} left at this speed` : rangeLeft({ least: minutes, most: minutes });
 }
 
-/** "2,850 models left to draw, 258 a minute." */
-function rateText({ n, of, left }: Rate): string {
+/** "2,850 models left to draw, 258 a minute.", or "3 in the last 9 minutes" when it is slow. */
+function rateText({ n, minutes, of, left }: Rate): string {
   const what = of === "pictures" ? "picture" : "model";
   const how = of === "drawings" ? "draw" : "prepare";
-  return `${grouped(left)} ${what}${left === 1 ? "" : "s"} left to ${how}, ${n ? `${grouped(n)} a minute` : "none done in the last minute"}.`;
+  const last = `in the last ${minutes === 1 ? "minute" : `${minutes} minutes`}`;
+  const speed = n === 0 ? `none done ${last}` : minutes === 1 ? `${grouped(n)} a minute` : `${grouped(n)} ${last}`;
+  return `${grouped(left)} ${what}${left === 1 ? "" : "s"} left to ${how}, ${speed}.`;
 }
+
+const unknownTime = (i: CacheInfo) => ((i.a_minute?.minutes ?? 1) > 1 ? "too slow to tell how long it takes" : "working out how long it takes");
 
 /** What the card says of the time for as long as it runs. */
 export function speedText(i: CacheInfo): string {
   if (!i.running || i.total === 0) return "";
-  const left = timeLeft(i);
+  const left = timeLeft(i) || unknownTime(i);
   const rate = i.a_minute ? rateText(i.a_minute) : "";
   const busy = i.busy ? "Other programs are using most of the processor, so it is slower." : "";
-  return [left ? `${left[0].toUpperCase()}${left.slice(1)}.` : "Working out how long it takes…", rate, busy].filter(Boolean).join(" ");
+  return [`${left[0].toUpperCase()}${left.slice(1)}${left.startsWith("working") ? "…" : "."}`, rate, busy].filter(Boolean).join(" ");
 }
 
 export function cardTitle(i: CacheInfo, doing: Doing): string {
@@ -92,6 +96,6 @@ export function sidebarLine(i: CacheInfo | null, doing: Doing): { label: string;
   if (!i || !isOn(i) || !isLeft(i)) return null;
   const label = i.running ? "Preloading game" : i.error ? "Preload stopped" : "Preload paused";
   const next = i.running ? "Click for settings." : "Click to continue it in Settings.";
-  const time = doing || !i.running ? "" : timeLeft(i) || "working out how long it takes";
+  const time = doing || !i.running ? "" : timeLeft(i) || unknownTime(i);
   return { label, percent: percent(i), title: `${label}: ${grouped(i.done)} of ${grouped(i.total)} done${time && `, ${time}`}. ${next}` };
 }
