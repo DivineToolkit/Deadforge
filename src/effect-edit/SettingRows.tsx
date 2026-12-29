@@ -116,7 +116,7 @@ export function SettingRow({ edit, on, marks, path, setting: s, name = fieldName
           <Items edit={edit} on={on} marks={marks} path={path} setting={s} items={value?.kind === "list" ? value.items : []} put={(ops) => send(ops, null)} />
         ) : s.takes === "object" ? (
           s.state === "stored" || value ? (
-            <Group title="Its settings" edit={edit} on={on} marks={marks} path={path} />
+            <Group title={`Settings of “${name}”`} edit={edit} on={on} marks={marks} path={path} />
           ) : (
             <span className="muted">not set</span>
           )

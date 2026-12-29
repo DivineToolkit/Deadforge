@@ -97,6 +97,8 @@ body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-w
 @media (max-width: 1100px) {
   .efx-list { width: 220px; }
   .efx-filters .efx-wide { padding: 3px 0; font-size: 11px; }
+  /* The folder says more than the hero where both do not fit. */
+  .efx-where .tag + .tag + b { display: none; }
   .efx-report { width: 290px; }
 }
 /* A small window: the picture stays free, its controls stand below it, and what has no room is scrolled to. */

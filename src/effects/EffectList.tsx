@@ -205,7 +205,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
       {grades.fault && <p className="efx-none small vfx-err">The effects could not be graded: {grades.fault}</p>}
       {indexFault && <p className="efx-none small vfx-err">{indexFault}</p>}
       <div className="efx-count muted small">
-        <span>{found.length === listed.length ? `${grouped(listed.length)} effects` : `${grouped(found.length)} of ${grouped(listed.length)} effects`}</span>
+        <span>{search.trim() ? `${grouped(found.length)} ${found.length === 1 ? "effect" : "effects"} found` : found.length === listed.length ? `${grouped(listed.length)} effects` : `${grouped(found.length)} of ${grouped(listed.length)} effects`}</span>
         {!known && !indexFault && files.length > 0 && (
           <span className="efx-reading" title="The filters below the search, class names and “Started by” work once this is done">
             <Loader2 size={11} className="spin" /> reading parts…{readText(read)}
@@ -263,7 +263,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
               <span className="efx-name">{effectName(f.path)}</span>
               <span className="efx-where">
                 {f.mod && <span className="tag warn">mod</span>}
-                {known?.get(f.path)?.unnamed && (
+                {known?.get(f.path)?.unnamed && !onlyUnnamed && (
                   <span className="tag" title={UNNAMED_WHY}>
                     not named
                   </span>
