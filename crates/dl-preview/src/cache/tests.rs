@@ -621,6 +621,35 @@ fn a_folder_that_takes_no_files_costs_nothing() {
 }
 
 #[test]
+fn a_move_takes_the_empty_folder_it_made_along() {
+    let settings: fn() -> PathBuf = || settings_in().with_extension("emptied");
+    let d = scratch("df_cache_emptied");
+    let (c, dir) = filled(&d, settings);
+    let old = dir.parent().unwrap();
+    let to = |name: &str| {
+        let new = d.join(name);
+        std::fs::create_dir_all(&new).unwrap();
+        c.move_to(Some(&new)).unwrap();
+        c.open_writer().unwrap();
+        *held(&c.writer) = None;
+        new.join("Deadforge")
+    };
+    let second = to("second");
+    assert_eq!((old.exists(), d.join("old").exists()), (false, true), "only what was made for it goes");
+    // Something else is in it.
+    std::fs::write(second.join("mine.txt"), "").unwrap();
+    let theirs = d.join("third").join("Deadforge");
+    std::fs::create_dir_all(&theirs).unwrap();
+    assert_eq!(to("third"), theirs);
+    assert!(second.join("mine.txt").exists());
+    // The user had this one before.
+    to("fourth");
+    assert_eq!((theirs.exists(), theirs.join("game cache").exists()), (true, false));
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::remove_dir_all(settings()).unwrap();
+}
+
+#[test]
 fn old_files_that_stay_do_not_keep_the_old_folder() {
     use std::os::windows::fs::OpenOptionsExt;
     let settings: fn() -> PathBuf = || settings_in().with_extension("left");

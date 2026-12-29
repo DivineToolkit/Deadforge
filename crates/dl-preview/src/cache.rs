@@ -157,6 +157,9 @@ struct Config {
     mode: Option<CacheMode>,
     /// The folder it is in, when the user picked one.
     folder: Option<PathBuf>,
+    /// That folder was not there before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    ours: bool,
     /// The user paused it: it goes on only when asked.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     paused: bool,
@@ -797,12 +800,19 @@ impl Cache {
         self.check(&home.join("game cache"), needed(self.config().mode))?;
         self.halt();
         let (_, total) = self.counts();
+        let before = self.config();
+        let made = new.is_some() && !home.exists();
         let ours = self.seize(&old)?;
         self.set_config(|c| {
             c.folder = new;
+            c.ours = made;
             c.counted = c.counted.map(|(_, total)| (0, total));
         })?;
         let cleared = self.clear(&old, ours);
+        // Only when it is empty; one the user had stays.
+        if let (true, Some(up)) = (before.ours || before.folder.is_none(), old.parent()) {
+            let _ = std::fs::remove_dir(up);
+        }
         // All of it is to be made again there.
         if !*held(&self.running) {
             self.done.store(0, Relaxed);
