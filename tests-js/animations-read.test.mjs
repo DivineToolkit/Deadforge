@@ -182,3 +182,23 @@ test("a hero whose graphs cannot be read is marked in the list, and the page nam
   await act(() => event(p.id, "done"));
   await p.end();
 });
+
+test("a hero that plays another's menu graph is shown on its own model, a helper on the graph's", async () => {
+  const graph = { path: "g/ui.vnmgraph+wizard", name: "hero_ui", edited: 0, roles: ["Menu"], helper: false, shared: [] };
+  const seen = [];
+  const read = async (skeleton) => {
+    answers = {
+      anim_heroes: () => [{ variation: "man", skeleton: "m/man.vnmskel", model: "m/man.vmdl_c", in_mod: false }],
+      anim_graphs: () => [graph],
+      anim_graph: () => ({ info: { skeleton, slots: [], nodes: 0 }, swaps: [], loops: [], own_pose: [], model: "m/wizard.vmdl_c" }),
+      anim_clips: (asked) => (seen.push(asked), []),
+    };
+    const p = await start();
+    answers = {};
+    await act(() => event(p.id, "done"));
+    await p.end();
+  };
+  await read("m/man.vnmskel");
+  await read("m/bird.vnmskel");
+  assert.deepEqual(seen, [{ skeleton: "m/man.vnmskel", model: "m/man.vmdl_c" }, { skeleton: "m/bird.vnmskel", model: "m/wizard.vmdl_c" }]);
+});
