@@ -9,8 +9,8 @@ export type Plays = "alike" | "fully" | "partly" | "nothing";
 export type Node = Child & { counts: Counts & { before_end: number; after_end: number }; draws: string[]; look: Look; plays: Plays; children: Node[] };
 /** `classes`, `uses`, `children`, `alike` and `homes` are places in the lists of `EffectIndex`. `alike`: the first file that holds
  *  the same. The names its look uses are in `uses`. `named`: a script of the game names it. `homes`: those the game starts it
- *  from when none does, the likeliest first. */
-export type IndexRow = { path: string; classes: number[]; children: number[]; plays: Plays; look: Look; uses: number[]; alike: number; named: boolean; homes: number[] };
+ *  from when none does, the likeliest first. `unnamed`: no file of the game names it, nor any effect that starts it. */
+export type IndexRow = { path: string; classes: number[]; children: number[]; plays: Plays; look: Look; uses: number[]; alike: number; named: boolean; homes: number[]; unnamed: boolean };
 export type EffectIndex = { classes: string[]; uses: string[]; files: IndexRow[] };
 export type Ability = { code: string; name: string | null; heroes: string[]; effects: string[] };
 
@@ -98,11 +98,11 @@ export function isKind(classes: string[], kind: Kind): boolean {
 /** " 4,200 of 18,022", or nothing before the first word. */
 export const readText = (read: [number, number] | null) => (read ? ` ${grouped(read[0])} of ${grouped(read[1])}` : "");
 
-/** `alike`: the first file that holds the same. `named` and `homes` as in `IndexRow`. */
-export type Known = { classes: string[]; plays: Plays; parents: string[]; look: Look; alike: string; named: boolean; homes: string[]; /** Itself, or the first below it that draws. */ shows?: string };
+/** `alike`: the first file that holds the same. `named`, `homes` and `unnamed` as in `IndexRow`. */
+export type Known = { classes: string[]; plays: Plays; parents: string[]; look: Look; alike: string; named: boolean; homes: string[]; unnamed: boolean; /** Itself, or the first below it that draws. */ shows?: string };
 /** What the index says about each effect, by path. */
 export function readIndex(index: EffectIndex): Map<string, Known> {
-  const known = new Map<string, Known>(index.files.map((f) => [f.path, { classes: f.classes.map((c) => index.classes[c]), plays: f.plays, parents: [], look: { ...f.look, uses: f.uses.map((u) => index.uses[u]) }, alike: index.files[f.alike].path, named: f.named, homes: f.homes.map((h) => index.files[h].path) }]));
+  const known = new Map<string, Known>(index.files.map((f) => [f.path, { classes: f.classes.map((c) => index.classes[c]), plays: f.plays, parents: [], look: { ...f.look, uses: f.uses.map((u) => index.uses[u]) }, alike: index.files[f.alike].path, named: f.named, homes: f.homes.map((h) => index.files[h].path), unnamed: f.unnamed }]));
   for (const f of index.files)
     for (const c of new Set(f.children)) {
       const child = index.files[c];

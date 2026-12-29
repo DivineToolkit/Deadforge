@@ -831,6 +831,7 @@ export type Row = {
   alike: number;
   named: boolean;
   homes: number[];
+  unnamed: boolean;
 };
 export type Runs = "always" | "before" | "after";
 export type SavedNow = { set_aside?: string } & EditState;

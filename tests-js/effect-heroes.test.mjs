@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { effectFiles, effectHeroes, filterEffects, otherNames, realHeroes, withoutTests } from "../src/effects/list.ts";
+import { countUnnamed, effectFiles, effectHeroes, filterEffects, otherNames, realHeroes, withoutTests } from "../src/effects/list.ts";
 import { codeOf } from "../src/lib/heroCode.ts";
 
 // Recolor's list is held to the same file, in crates/dl-vfx/src/owner.rs.
@@ -25,6 +25,14 @@ test("an effect belongs to the hero its folder is called after, else to the one 
   // A mod's new name is shown; the folders keep the game's.
   const now = Object.fromEntries(Object.entries(renamed).map(([code, name]) => [names[code], name]));
   assert.deepEqual(said({ ...names, ...renamed }), Object.fromEntries(Object.entries(of).map(([path, hero]) => [path, now[hero] ?? hero])));
+});
+
+test("the list narrows to what nothing in the game's files names", () => {
+  const files = ["a", "b", "c"].map((path) => ({ path, mod: false }));
+  const known = new Map([["a", { classes: [], plays: "alike", unnamed: true }], ["b", { classes: [], plays: "alike", unnamed: false }]]);
+  const left = (more, about = known) => filterEffects(files, "", false, { unnamed: true, ...more }, about).map((f) => f.path);
+  assert.deepEqual([left({}), left({ plays: "partly" }), left({}, null)], [["a"], [], []], "one that is not read is not said to be so");
+  assert.deepEqual([countUnnamed(["a", "b", "c"], known), countUnnamed(["a"], null)], [1, 0]);
 });
 
 test("a search finds all effects of a hero by the game's name, its code name and the one a mod gave it", () => {

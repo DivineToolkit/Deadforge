@@ -30,12 +30,12 @@ test("the index says who starts an effect and what it is made of", () => {
     classes: ["C_OP_RenderSprites", "C_OP_PositionLock", "C_OP_RenderRopes"],
     uses: ["a.vtex", "b.vtex"],
     files: [
-      { path: "p", classes: [], children: [1, 1, 2], plays: "partly", look: { kinds: [] }, uses: [], alike: 0, named: true, homes: [] },
-      { path: "x", classes: [0, 1], children: [], plays: "fully", look: { kinds: ["sprites"], uses: [] }, uses: [1], alike: 1, named: false, homes: [0] },
-      { path: "y", classes: [0, 2], children: [2], plays: "partly", look: { kinds: ["ropes"] }, uses: [], alike: 1, named: false, homes: [0] },
+      { path: "p", classes: [], children: [1, 1, 2], plays: "partly", look: { kinds: [] }, uses: [], alike: 0, named: true, homes: [], unnamed: false },
+      { path: "x", classes: [0, 1], children: [], plays: "fully", look: { kinds: ["sprites"], uses: [] }, uses: [1], alike: 1, named: false, homes: [0], unnamed: true },
+      { path: "y", classes: [0, 2], children: [2], plays: "partly", look: { kinds: ["ropes"] }, uses: [], alike: 1, named: false, homes: [0], unnamed: false },
     ],
   });
-  assert.deepEqual(known.get("x"), { classes: ["C_OP_RenderSprites", "C_OP_PositionLock"], plays: "fully", parents: ["p"], look: { kinds: ["sprites"], uses: ["b.vtex"] }, alike: "x", named: false, homes: ["p"], shows: "x" });
+  assert.deepEqual(known.get("x"), { classes: ["C_OP_RenderSprites", "C_OP_PositionLock"], plays: "fully", parents: ["p"], look: { kinds: ["sprites"], uses: ["b.vtex"] }, alike: "x", named: false, homes: ["p"], unnamed: true, shows: "x" });
   assert.equal(known.get("p").shows, "x");
   assert.deepEqual([known.get("y").parents, known.get("y").alike], [["p"], "x"], "not itself");
   const kinds = (p) => ["sprites", "ropes", "trails", "models", "starts"].filter((k) => isKind(known.get(p).classes, k));

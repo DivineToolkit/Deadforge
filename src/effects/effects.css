@@ -16,6 +16,7 @@ body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-w
 .efx-name { font-size: 13px; line-height: 18px; }
 .efx-where { display: flex; align-items: center; gap: 6px; font-size: 11px; line-height: 15px; color: var(--muted); min-width: 0; }
 .efx-where b { color: var(--lilac, var(--accent)); flex: none; }
+.efx-where .tag { flex: none; white-space: nowrap; }
 .efx-none { padding: 12px; margin: 0; }
 
 .efx-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -111,7 +112,7 @@ body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-w
 
 /* Filters, the way down, and what plays. */
 .efx-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px 10px 0; }
-.efx-filters .efx-grade { grid-column: 1 / -1; }
+.efx-filters .efx-wide { grid-column: 1 / -1; }
 .efx-filters select { min-width: 0; padding: 3px 4px; font-size: 12px; text-overflow: ellipsis; }
 .efx-way { display: flex; flex-wrap: wrap; align-items: center; flex-basis: 100%; }
 .efx-way > span { display: inline-flex; align-items: center; color: var(--muted); }

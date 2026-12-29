@@ -264,3 +264,22 @@ test("the list says how many tests of the developers it leaves out", async () =>
   assert.equal([button.children].flat(2).join(""), "Show internal (2)");
   await act(() => at.unmount());
 });
+
+test("the list marks what nothing in the game's files names, beside its grade", async () => {
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  const files = ["particles/a.vpcf_c", "particles/b.vpcf_c"].map((path) => ({ path, mod: false }));
+  const known = new Map(files.map(({ path }, i) => [path, { classes: [], plays: "alike", parents: [], homes: [], unnamed: !i }]));
+  const grades = { of: new Map(files.map((f) => [f.path, "exact"])), step: 0, isRunning: false, fault: null, subscribe: () => () => {}, time: () => null };
+  const at = root();
+  drawn = [];
+  await act(() => at.render(React.createElement(EffectList, { files, picked: null, onPick() {}, search: "", setSearch() {}, known, indexFault: null, read: null, abilities: [], heroes: {}, grades, grade: null, library() {}, make() {} })));
+  const text = (d) => [d.props.children].flat(9).join("");
+  const tags = drawn.filter((d) => d.type === "span" && d.props.className === "tag");
+  assert.deepEqual([...new Set(tags.map(text))], ["not named"]);
+  assert.match(tags[0].props.title, /^Nothing in the game's files names it: .* does not prove/);
+  const options = drawn.filter((d) => d.type === "option").map(text);
+  assert.ok(options.includes("Exact (2)"), "the grades count it as before");
+  assert.ok(options.includes("Nothing in the game's files names it (1)"), options.join());
+  assert.ok(drawn.some((d) => d.type === "span" && text(d) === "1 not named"));
+  await act(() => at.unmount());
+});

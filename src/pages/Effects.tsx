@@ -518,6 +518,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
               ended={ends != null}
               seeded={seeded}
               edited={edited}
+              unnamed={!!path && !!known?.get(path)?.unnamed}
               cut={off.length > 0}
               busy={busy}
               playAnyway={() => {

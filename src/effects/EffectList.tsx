@@ -2,8 +2,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { LayoutGrid, Loader2, Plus } from "lucide-react";
 import { rangeLeft } from "../lib/cacheText";
-import { abilityLabels, effectName, filterEffects, isTest, joinNamed, shownFolder, visibleRows, withoutTests, type EffectFile } from "./list";
+import { abilityLabels, countUnnamed, effectName, filterEffects, isTest, joinNamed, shownFolder, visibleRows, withoutTests, type EffectFile } from "./list";
 import { countGrades, GRADES, type Grade, type Grades } from "./grades";
+import { UNNAMED, UNNAMED_WHY } from "./remarks";
 import { KINDS, readText, type Ability, type Kind, type Known, type Plays } from "./tree";
 import { grouped } from "../lib/numbers";
 
@@ -41,6 +42,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
   const [kind, setKind] = useState<Kind | "">("");
   const [plays, setPlays] = useState<Plays | "">("");
   const [graded, setGraded] = useState<Grade | "">("");
+  const [onlyUnnamed, setOnlyUnnamed] = useState(false);
   useSyncExternalStore(grades.subscribe, () => grades.step);
   const gradeOf = grades.of;
   const [onlyMod, setOnlyMod] = useState(false);
@@ -70,12 +72,13 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
   const found = useMemo(() => {
     const one = offered.find((a) => a.code === ability);
     // An ability may start effects of another hero's folder.
-    const narrow = { hero: one ? undefined : hero || undefined, paths: one && new Set(one.effects), kind: kind || undefined, plays: plays || undefined };
+    const narrow = { hero: one ? undefined : hero || undefined, paths: one && new Set(one.effects), kind: kind || undefined, plays: plays || undefined, unnamed: onlyUnnamed };
     const all = filterEffects(listed, search, mine, narrow, known);
     return graded ? all.filter((f) => gradeOf.get(f.path) === graded) : all;
-  }, [listed, search, mine, offered, ability, hero, kind, plays, known, graded, gradeOf]);
+  }, [listed, search, mine, offered, ability, hero, kind, plays, onlyUnnamed, known, graded, gradeOf]);
   // As many as the list shows with nothing else chosen.
   const counts = useMemo(() => countGrades(listed.map((f) => f.path), gradeOf), [listed, gradeOf]);
+  const leftOver = useMemo(() => countUnnamed(listed.map((f) => f.path), known), [listed, known]);
   const done = useMemo(() => countGrades(files.map((f) => f.path), gradeOf).all, [files, gradeOf]);
   const time = grades.time();
   const left = !grades.isRunning ? "" : time ? rangeLeft(time) : "working out how long it takes";
@@ -83,7 +86,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
     const one = offered.find((a) => a.code === ability);
     return one && abilities.filter((a) => a.code === one.code || (!!a.name && a.name === one.name)).map((a) => a.code);
   }, [offered, abilities, ability]);
-  const isNarrow = !!(hero || ability || kind || plays || graded);
+  const isNarrow = !!(hero || ability || kind || plays || graded || onlyUnnamed);
   const at = cursor ?? picked;
 
   useLayoutEffect(() => {
@@ -94,7 +97,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
   }, []);
   useEffect(() => () => clearTimeout(timer.current), []);
   // Another search starts at its first result.
-  useEffect(() => void box.current?.scrollTo({ top: 0 }), [search, mine, hero, ability, kind, plays, graded]);
+  useEffect(() => void box.current?.scrollTo({ top: 0 }), [search, mine, hero, ability, kind, plays, graded, onlyUnnamed]);
 
   // An effect opened from elsewhere, such as the one of the last time, is brought into view.
   const mineNow = useRef<string | null>(null);
@@ -172,8 +175,14 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
           <option value="partly">Some parts missing</option>
           <option value="nothing">Nothing to see yet</option>
         </select>
+        <select className="efx-wide" aria-label="Whether the game names it" disabled={!known} title={known ? UNNAMED_WHY : "Reading what the effects are made of…"} value={onlyUnnamed ? "unnamed" : ""} onChange={(e) => setOnlyUnnamed(e.target.value === "unnamed")}>
+          <option value="">Named by the game or not</option>
+          <option value="unnamed">
+            {UNNAMED} ({grouped(leftOver)})
+          </option>
+        </select>
         {done > 0 && (
-          <select className="efx-grade" aria-label="How alike the game it plays" title="How the whole effect plays, with everything it starts" value={graded} onChange={(e) => setGraded(e.target.value as Grade | "")}>
+          <select className="efx-wide" aria-label="How alike the game it plays" title="How the whole effect plays, with everything it starts" value={graded} onChange={(e) => setGraded(e.target.value as Grade | "")}>
             <option value="">Any grade</option>
             {(Object.keys(GRADES) as Grade[]).map((g) => (
               <option key={g} value={g}>
@@ -200,6 +209,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
             <Loader2 size={11} className="spin" /> reading parts…{readText(read)}
           </span>
         )}
+        {leftOver > 0 && <span title={UNNAMED_WHY}>{grouped(leftOver)} not named</span>}
         {isNarrow && (
           <button
             className="chip"
@@ -209,6 +219,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
               setKind("");
               setPlays("");
               setGraded("");
+              setOnlyUnnamed(false);
             }}
           >
             Clear filters
@@ -250,6 +261,11 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
               <span className="efx-name">{effectName(f.path)}</span>
               <span className="efx-where">
                 {f.mod && <span className="tag warn">mod</span>}
+                {known?.get(f.path)?.unnamed && (
+                  <span className="tag" title={UNNAMED_WHY}>
+                    not named
+                  </span>
+                )}
                 {f.hero && <b>{f.hero}</b>}
                 <span>{shownFolder(f.path)}</span>
               </span>

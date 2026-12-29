@@ -93,23 +93,28 @@ export type Narrow = {
   paths?: Set<string>;
   kind?: Kind;
   plays?: Plays;
+  /** Only what nothing in the game's files names. */
+  unnamed?: boolean;
 };
 
 /** Files whose path, hero or classes hold every word of the search, in any order. `known` is what the index says. */
 export function filterEffects(files: EffectFile[], search: string, onlyMod = false, narrow: Narrow = {}, known: Map<string, Known> | null = null): EffectFile[] {
   // A pasted name may end in `.vpcf`, `.vpcf_c` or use spaces for underscores.
   const words = search.toLowerCase().replace(/\\/g, "/").split(/\s+/).filter(Boolean);
-  const { hero, paths, kind, plays } = narrow;
-  if (!words.length && !onlyMod && !hero && !paths && !kind && !plays) return files;
+  const { hero, paths, kind, plays, unnamed } = narrow;
+  if (!words.length && !onlyMod && !hero && !paths && !kind && !plays && !unnamed) return files;
   return files.filter((f) => {
     if (onlyMod && !f.mod) return false;
     if ((hero && f.hero !== hero) || (paths && !paths.has(f.path))) return false;
     const about = known?.get(f.path);
-    if ((kind && !(about && isKind(about.classes, kind))) || (plays && about?.plays !== plays)) return false;
+    if ((kind && !(about && isKind(about.classes, kind))) || (plays && about?.plays !== plays) || (unnamed && !about?.unnamed)) return false;
     const text = `${f.path} ${f.hero ?? ""} ${f.also ?? ""}`.toLowerCase();
     return words.every((w) => text.includes(w) || (about != null && namesClass(w, about.classes)));
   });
 }
+
+/** How many of `paths` nothing in the game's files names. Each has its grade all the same. */
+export const countUnnamed = (paths: string[], known: Map<string, Pick<Known, "unnamed">> | null) => paths.filter((p) => known?.get(p)?.unnamed).length;
 
 /** The name of a file in words; one that would read as an opinion stays as the file has it. */
 export const inWords = (name: string) => (/_(bad|wrong|broken)$/.test(name) ? name : name.replace(/_/g, " "));
