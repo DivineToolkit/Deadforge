@@ -382,7 +382,7 @@ fn a_tidy_that_fails_leaves_the_cache_as_it_was() {
         std::fs::create_dir(folder.join(blocked)).unwrap();
         let c = cache_in(&d);
         let e = c.open_writer().unwrap_err().to_string();
-        assert!(e.starts_with("could not tidy the cache"), "{e}");
+        assert!(e.starts_with("The preload could not be tidied"), "{e}");
         assert_eq!(get(&c).unwrap(), b"hello");
         std::fs::remove_dir(folder.join(blocked)).unwrap();
         assert!(!folder.join("data.new").exists() && !folder.join("index.new").exists());
@@ -410,7 +410,7 @@ fn nothing_is_written_after_a_failed_write() {
     // The bytes go in, the line of the index does not.
     held(&c.writer).as_mut().unwrap().index = File::open(d.join("game cache/index.txt")).unwrap();
     let e = c.put("cut".into(), b"half", vec![]).unwrap_err().to_string();
-    assert!(e.starts_with("could not write the cache"), "{e}");
+    assert!(e.starts_with("The preload could not be written"), "{e}");
     assert_eq!(c.put("after".into(), b"lost", vec![]).unwrap_err().to_string(), "stopped");
     assert_eq!(held(&c.error).as_ref(), Some(&e), "the reason stays");
     let c = cache_in(&d);
@@ -540,7 +540,7 @@ fn a_filling_ends_as_done_failed_or_stopped() {
     c.wipe().unwrap();
     let filling = start(&c).unwrap();
     held(&c.writer).as_mut().unwrap().index = File::open(d.join("game cache/index.txt")).unwrap();
-    assert!(matches!(filling.run(&go_on), Ended::Failed(e) if e.starts_with("could not write the cache")));
+    assert!(matches!(filling.run(&go_on), Ended::Failed(e) if e.starts_with("The preload could not be written")));
 
     c.wipe().unwrap();
     assert_eq!(start(&c).unwrap().run(&|_, _| ControlFlow::Break(())), Ended::Stopped);
@@ -560,7 +560,7 @@ fn the_choice_and_the_folder_are_kept() {
     assert!(c.start(|| -> Result<_, CacheError> { panic!("not asked for") }).unwrap().is_none());
     c.choose(CacheMode::Pictures).unwrap();
     assert_eq!(Cache::new(HOST).info(true).mode, Some(CacheMode::Pictures));
-    assert_eq!(c.move_to(Some(&settings_in().join("gone"))).unwrap_err().to_string(), "that folder is not there");
+    assert_eq!(c.move_to(Some(&settings_in().join("gone"))).unwrap_err().to_string(), "That folder is not there.");
     let d = scratch("df_cache_moved");
     c.move_to(Some(&d)).unwrap();
     assert_eq!(c.dir(), d.join("Deadforge").join("game cache"));
@@ -606,7 +606,7 @@ fn a_folder_that_takes_no_files_costs_nothing() {
     std::fs::remove_file(new.join("Deadforge")).unwrap();
     // Too small a drive.
     let small = c.check(&new.join("Deadforge").join("game cache"), u64::MAX).unwrap_err().to_string();
-    assert!(small.starts_with("there is not enough space on that drive, so nothing was changed: the preload needs "), "{small}");
+    assert!(small.starts_with("There is not enough space on that drive, so nothing was changed: the preload needs "), "{small}");
     assert_eq!(std::fs::read_dir(&new).unwrap().count(), 0, "a look leaves nothing behind");
     // The choice cannot be saved.
     let part = settings().join("cache.json.part");
@@ -697,7 +697,7 @@ fn old_files_that_stay_do_not_keep_the_old_folder() {
     let (c, dir) = filled(&d, settings);
     let open = File::options().read(true).share_mode(1).open(dir.join("index.txt")).unwrap();
     let left = c.move_to(Some(&d)).unwrap_err().to_string();
-    assert!(left.starts_with("the folder is changed, but the old files could not be deleted: "), "{left}");
+    assert!(left.starts_with("The folder is changed, but the old files could not be deleted: "), "{left}");
     assert_eq!(c.dir(), d.join("Deadforge").join("game cache"));
     drop((open, c));
     std::fs::remove_dir_all(&d).unwrap();

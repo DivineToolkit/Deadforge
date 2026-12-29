@@ -4,7 +4,7 @@ const NOT_HELD = "is not in the mod or in the game's files. Open the mod that ha
 const GONE = "it is not there any more. Check that it was not moved or deleted.";
 const IN_USE = "another program is using it. Close that program and try again.";
 const FULL = "the disk is full. Free some space and try again.";
-const SYSTEM: Record<number, string> = { 2: GONE, 3: GONE, 5: "Windows did not allow it. Check that the file is not read-only or open in another program.", 32: IN_USE, 33: IN_USE, 39: FULL, 112: FULL };
+const SYSTEM: Record<number, string> = { 2: GONE, 3: GONE, 5: "Windows did not allow it. Check that it is not read-only or open in another program.", 32: IN_USE, 33: IN_USE, 39: FULL, 112: FULL };
 
 const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
 

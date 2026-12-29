@@ -71,20 +71,20 @@ impl CacheError {
 impl fmt::Display for CacheError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CacheError::Write(e) => write!(f, "could not write the cache: {e}"),
-            CacheError::Tidy(e) => write!(f, "could not tidy the cache: {e}"),
+            CacheError::Write(e) => write!(f, "The preload could not be written: {e}"),
+            CacheError::Tidy(e) => write!(f, "The preload could not be tidied: {e}"),
             CacheError::File(what, e) => write!(f, "{what}: {e}"),
             CacheError::Io(e) => write!(f, "{e}"),
             CacheError::Json(e) => write!(f, "{e}"),
-            CacheError::Busy => write!(f, "another Deadforge window is already doing this"),
+            CacheError::Busy => write!(f, "Another Deadforge window is already doing this"),
             CacheError::Stopped => write!(f, "stopped"),
-            CacheError::NoFolder => write!(f, "that folder is not there"),
+            CacheError::NoFolder => write!(f, "That folder is not there."),
             CacheError::NoWriting(e) => write!(f, "Deadforge cannot write to that folder, so nothing was changed: {e}"),
             CacheError::NoRoom(needed, free) => {
                 let gb = |b: &u64| *b as f64 / 1e9;
-                write!(f, "there is not enough space on that drive, so nothing was changed: the preload needs {:.1} GB there with some to spare, and there are {:.1} GB", gb(needed), gb(free))
+                write!(f, "There is not enough space on that drive, so nothing was changed: the preload needs {:.1} GB there with some to spare, and there are {:.1} GB", gb(needed), gb(free))
             }
-            CacheError::Left(e) => write!(f, "the folder is changed, but the old files could not be deleted: {e}"),
+            CacheError::Left(e) => write!(f, "The folder is changed, but the old files could not be deleted: {e}"),
         }
     }
 }

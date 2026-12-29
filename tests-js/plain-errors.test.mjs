@@ -30,19 +30,19 @@ const CASES = {
   "old_backup.vpk (The process cannot access the file because it is being used by another process. (os error 32))":
     "old_backup.vpk (another program is using it. Close that program and try again)",
   "The ability data cannot be read (Access is denied. (os error 5)). So your abilities play the game's own effects again, not your copies.":
-    "The ability data cannot be read (Windows did not allow it. Check that the file is not read-only or open in another program). So your abilities play the game's own effects again, not your copies.",
+    "The ability data cannot be read (Windows did not allow it. Check that it is not read-only or open in another program). So your abilities play the game's own effects again, not your copies.",
   "Deadforge cannot write here safely, because this drive does not let it lock a file (Incorrect function. (os error 1)). Choose a folder on another drive":
     "Deadforge cannot write here safely, because this drive does not let it lock a file (Windows refused it (error 1)). Choose a folder on another drive",
   "D:/x/pak02_000.vpk was found, but could not be read (io error: Access is denied. (os error 5))":
-    "D:/x/pak02_000.vpk was found, but could not be read (Windows did not allow it. Check that the file is not read-only or open in another program)",
-  "my mod (old).vpk: Access is denied. (os error 5)": "my mod (old).vpk: Windows did not allow it. Check that the file is not read-only or open in another program.",
+    "D:/x/pak02_000.vpk was found, but could not be read (Windows did not allow it. Check that it is not read-only or open in another program)",
+  "my mod (old).vpk: Access is denied. (os error 5)": "my mod (old).vpk: Windows did not allow it. Check that it is not read-only or open in another program.",
   "Nothing was written. There is not enough space on the disk. (os error 112)": "Nothing was written. The disk is full. Free some space and try again.",
   "a (1).vpk could not be opened (os error 2)": "a (1).vpk could not be opened (error 2)",
   [OS]: "It is not there any more. Check that it was not moved or deleted.",
   [`C:/x.vpk: ${OS}`]: `C:/x.vpk: ${GONE}`,
   [`The mod was not saved: ${OS}.`]: `The mod was not saved: ${GONE}`,
   [`io error: ${OS}`]: "It is not there any more. Check that it was not moved or deleted.",
-  "a.vpk: Zugriff verweigert (os error 5)": "a.vpk: Windows did not allow it. Check that the file is not read-only or open in another program.",
+  "a.vpk: Zugriff verweigert (os error 5)": "a.vpk: Windows did not allow it. Check that it is not read-only or open in another program.",
   "a.vpk: Something odd. (os error 1234)": "a.vpk: Windows refused it (error 1234).",
   "a.vpk: io error: failed to fill whole buffer": "a.vpk: the file could not be read: failed to fill whole buffer",
   "No archive is open.": "No archive is open.",

@@ -262,10 +262,10 @@ mod tests {
         assert_eq!(of(PreviewError::Picture("x".into()).into()), ("Could not read this picture: x".into(), ErrorKind::UserMistake));
         assert_eq!(of(dl_voice::VoiceError("no voice".into()).into()), ("no voice".into(), ErrorKind::Refused));
         use dl_preview::cache::CacheError;
-        assert_eq!(of(CacheError::Busy.into()), ("another Deadforge window is already doing this".into(), ErrorKind::Refused));
-        assert_eq!(of(CacheError::NoFolder.into()), ("that folder is not there".into(), ErrorKind::UserMistake));
+        assert_eq!(of(CacheError::Busy.into()), ("Another Deadforge window is already doing this".into(), ErrorKind::Refused));
+        assert_eq!(of(CacheError::NoFolder.into()), ("That folder is not there.".into(), ErrorKind::UserMistake));
         let full = std::io::Error::other("full");
-        assert_eq!(of(CacheError::Write(full).into()), ("could not write the cache: full".into(), ErrorKind::Internal));
+        assert_eq!(of(CacheError::Write(full).into()), ("The preload could not be written: full".into(), ErrorKind::Internal));
         let r = dl_effect_edit::Refusal { said: "Nothing was changed.".into(), detail: Some("m_x".into()), reopen: false };
         let e = AppError::from(r);
         assert_eq!((e.to_string().as_str(), e.cause()), ("Nothing was changed.", Some("m_x")));
