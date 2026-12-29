@@ -124,23 +124,31 @@ pub fn picture_has_alpha(png: &[u8]) -> bool {
     image::load_from_memory(png).is_ok_and(|src| src.color().has_alpha() && src.to_rgba8().pixels().any(|p| p.0[3] < 250))
 }
 
-/// A see-through `png` of another shape than the texture, with clear space around it so that it is fitted whole and
-/// not stretched. None when it needs none.
+/// A see-through `png` of another shape than the texture, fitted whole into a clear picture of the texture's own size
+/// and so not stretched. None when it needs none.
 pub fn fit_picture(vtex_c: &[u8], png: &[u8]) -> Result<Option<Fitted>, PreviewError> {
-    if !picture_has_alpha(png) {
+    // What cannot be read is told by the replacement.
+    let Ok(src) = image::load_from_memory(png) else { return Ok(None) };
+    if !src.color().has_alpha() {
+        return Ok(None);
+    }
+    let src = src.into_rgba8();
+    if !src.pixels().any(|p| p.0[3] < 250) {
         return Ok(None);
     }
     let (w, h) = crate::shown_size(&parsed(vtex_c, "HDR textures cannot take a PNG")?);
-    let src = image::load_from_memory(png).map_err(|e| PreviewError::Picture(e.to_string()))?.to_rgba8();
     let (pw, ph) = src.dimensions();
     let (wide, tall) = (u64::from(pw) * u64::from(h), u64::from(ph) * u64::from(w));
     // A flat texture grows to the picture's size; within a hundredth the shape is the same.
     if w.max(h) <= FLAT || wide.abs_diff(tall) * 100 <= wide.max(tall) {
         return Ok(None);
     }
-    let (cw, ch) = if wide > tall { (pw, wide.div_ceil(u64::from(w)) as u32) } else { (tall.div_ceil(u64::from(h)) as u32, ph) };
-    let mut canvas = image::RgbaImage::new(cw, ch);
-    image::imageops::replace(&mut canvas, &src, i64::from((cw - pw) / 2), i64::from((ch - ph) / 2));
+    // Made small first: a clear picture at the picked one's scale could take gigabytes.
+    let part = |of: u32, by: u32, over: u32| ((u64::from(of) * u64::from(by) + u64::from(over) / 2) / u64::from(over)).max(1) as u32;
+    let (nw, nh) = if wide > tall { (w, part(ph, w, pw).min(h)) } else { (part(pw, h, ph).min(w), h) };
+    let small = image::imageops::resize(&src, nw, nh, FilterType::Lanczos3);
+    let mut canvas = image::RgbaImage::new(w, h);
+    image::imageops::replace(&mut canvas, &small, i64::from((w - nw) / 2), i64::from((h - nh) / 2));
     let mut out = Cursor::new(Vec::new());
     canvas.write_to(&mut out, image::ImageFormat::Png).map_err(|e| PreviewError::Picture(e.to_string()))?;
     Ok(Some((out.into_inner(), (pw, ph))))
@@ -803,17 +811,32 @@ mod shape_tests {
 
     #[test]
     fn a_see_through_picture_of_another_shape_is_fitted_and_not_stretched() {
-        let card = crate::tests::vtex(28, 0, (28, 38), 1, &[(1, &[0, 0, 0, 255].repeat(28 * 38))], &[]);
+        let card = crate::tests::vtex(28, 0, (28, 38), 1, &[], &[0, 0, 0, 255].repeat(28 * 38));
         let icon = |w, h, a| encoded(&image::RgbaImage::from_pixel(w, h, image::Rgba([255, 0, 0, a])));
         let (out, picked) = fit_picture(&card, &icon(56, 56, 200)).unwrap().unwrap();
         assert_eq!(picked, (56, 56));
         let out = image::load_from_memory(&out).unwrap().to_rgba8();
-        // As wide as it was, as tall as the card's shape asks, in the middle.
-        assert_eq!(out.dimensions(), (56, 76));
-        assert_eq!((out.get_pixel(0, 9).0[3], out.get_pixel(0, 10).0[3], out.get_pixel(55, 65).0[3], out.get_pixel(0, 66).0[3]), (0, 200, 200, 0));
+        // The card's size, with the picture across it in the middle.
+        assert_eq!(out.dimensions(), (28, 38));
+        assert_eq!((out.get_pixel(0, 4).0[3], out.get_pixel(0, 5).0[3], out.get_pixel(27, 32).0[3], out.get_pixel(0, 33).0[3]), (0, 200, 200, 0));
         // The card's own shape and an opaque picture stay as they are.
         assert!(fit_picture(&card, &icon(56, 76, 200)).unwrap().is_none());
         assert!(fit_picture(&card, &icon(56, 56, 255)).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_large_picture_into_a_long_thin_texture_is_made_small_before_it_is_padded() {
+        let line = crate::tests::vtex(28, 0, (1024, 64), 1, &[], &vec![255; 1024 * 64 * 4]);
+        let square = |side| encoded(&image::RgbaImage::from_fn(side, side, |x, _| image::Rgba([255, 0, 0, if x < side / 2 { 0 } else { 255 }])));
+        // Padded at their own scale these took 0.3 GB and 1 GB, and the larger was refused.
+        let (two, four) = (square(2048), square(4096));
+        let began = std::time::Instant::now();
+        for png in [&two, &four] {
+            let (padded, _) = fit_picture(&line, png).unwrap().unwrap();
+            assert_eq!(replace_image(&line, &padded).map(|p| (p.width, p.height)).unwrap(), (1024, 64));
+            assert_eq!(image::load_from_memory(&padded).unwrap().to_rgba8().dimensions(), (1024, 64));
+        }
+        assert!(began.elapsed().as_secs() < 30, "{:?}", began.elapsed());
     }
 
     // The text of a refusal, or what came instead.
