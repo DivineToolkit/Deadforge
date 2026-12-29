@@ -5,7 +5,10 @@ import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { through } from "../src/lib/call.ts";
-import { plain, plainReply, QUIET, TELLS } from "../src/lib/plain.ts";
+import { plain, plainReply, QUIET } from "../src/lib/plain.ts";
+
+// The names a reply gives to words of a failure. A reply that is not walked may hold none of them.
+const TELLS = new Set(["error", "fault", "uses_fault", "notes", "skipped", "unread", "lost", "left", "why", "said", "refused", "torn"]);
 
 // The backend reaches a page in two ways: a command's answer or failure, through lib/call.ts, and an event, through
 // lib/listen.ts. Both rewrite. The one other listener, of effects/api.ts, hears two numbers. Tests below hold this.
@@ -123,7 +126,7 @@ test("the replies that are not walked can hold no words of a failure", () => {
     const command = all.find((p) => p.name === name);
     assert.ok(command, `${name} is a command`);
     const reply = of(of(command).getProperty("reply"));
-    assert.deepEqual(names(reply).filter((n) => TELLS.has(n) || n === "torn"), [], name);
+    assert.deepEqual(names(reply).filter((n) => TELLS.has(n)), [], name);
   }
   // The check does see such a field where there is one.
   assert.ok(names(of(of(all.find((p) => p.name === "effect_tree")).getProperty("reply"))).includes("uses_fault"));
@@ -134,6 +137,13 @@ test("a reply's other words stay, and a torn mod's and an unread graph's are mad
   const got = plainReply({ rows: [{ text: "os error 5 is what I say", why: raw }], paks: [{ torn: { text: raw, ready: false } }], lost: [{ why: { said: raw } }] });
   assert.equal(got.rows[0].text, "os error 5 is what I say");
   assert.doesNotMatch(got.rows[0].why + got.paks[0].torn.text + got.lost[0].why.said, RAW);
+});
+
+test("a raw text is rewritten in whatever field it comes", async () => {
+  const sound = "gone_sound.mp3: The system cannot find the file specified. (os error 2)";
+  const got = await through(async () => ({ added: 0, refused: [sound], any: { other_name: sound, sizes: [1, 2] } }))("sounds_import");
+  const said = `gone_sound.mp3: ${GONE}`;
+  assert.deepEqual(got, { added: 0, refused: [said], any: { other_name: said, sizes: [1, 2] } });
 });
 
 test("the page and the backend say the same of a file that is not held", () => {

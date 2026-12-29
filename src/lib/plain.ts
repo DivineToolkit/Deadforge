@@ -32,30 +32,22 @@ export function plain(text: string): string {
   );
 }
 
-/** The fields of a reply that say what went wrong. */
-export const TELLS = new Set(["error", "fault", "uses_fault", "notes", "skipped", "unread", "lost", "left", "why", "said"]);
+/** Whether a text holds words a creator is not to read. */
+const RAW = /io error: |\(os error \d+\)/;
 
-/** Commands whose replies are long lists with no such field: they are not walked. A test holds them to that. */
+/** Commands whose replies are long lists with no words of a failure: they are not walked. A test holds them to that. */
 export const QUIET = new Set(["effect_index", "effect_list", "list_dir", "search_vpk", "open_vpk", "dir_samples", "extractor_models", "image_list", "voice_search", "voice_tree"]);
 
-/** `reply`, with the words in those fields made plain where it stands. */
+const word = (v: unknown) => (typeof v === "string" ? (RAW.test(v) ? plain(v) : v) : plainReply(v));
+
+/** `reply`, with such words made plain where it stands, in whatever field they are. */
 export function plainReply<T>(reply: T): T {
   if (Array.isArray(reply)) {
-    // A list of numbers or of texts holds no field.
-    if (typeof reply[0] === "object") for (const x of reply) plainReply(x);
+    // A list of numbers holds no text.
+    if (typeof reply[0] !== "number") for (let i = 0; i < reply.length; i++) reply[i] = word(reply[i]);
   } else if (reply && Object.getPrototypeOf(reply) === Object.prototype) {
     const fields = reply as Record<string, unknown>;
-    for (const name in fields) {
-      const v = fields[name];
-      if (TELLS.has(name) && typeof v === "string") fields[name] = plain(v);
-      else if (TELLS.has(name) && Array.isArray(v)) fields[name] = v.map((x) => (typeof x === "string" ? plain(x) : plainReply(x)));
-      else if (typeof v === "object") {
-        // A torn mod of the library says it in its `text`.
-        const torn = name === "torn" ? (v as { text?: unknown } | null) : null;
-        if (torn && typeof torn.text === "string") torn.text = plain(torn.text);
-        plainReply(v);
-      }
-    }
+    for (const name in fields) fields[name] = word(fields[name]);
   }
   return reply;
 }
