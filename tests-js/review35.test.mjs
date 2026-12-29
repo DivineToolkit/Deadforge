@@ -280,6 +280,25 @@ test("the list marks what nothing in the game's files names, beside its grade", 
   const options = drawn.filter((d) => d.type === "option").map(text);
   assert.ok(options.includes("Exact (2)"), "the grades count it as before");
   assert.ok(options.includes("Nothing in the game's files names it (1)"), options.join());
-  assert.ok(drawn.some((d) => d.type === "span" && text(d) === "1 not named"));
+  assert.ok(drawn.some((d) => d.type === "span" && text(d) === "1 of them not named"));
   await act(() => at.unmount());
+});
+
+test("every count of the list is of what it shows, with a search too", async () => {
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  const files = ["particles/a.vpcf_c", "particles/b.vpcf_c", "particles/b_two.vpcf_c", "particles/b_test.vpcf_c"].map((path) => ({ path, mod: false }));
+  const known = new Map(files.map(({ path }) => [path, { classes: [], plays: "alike", parents: [], homes: [], unnamed: path !== "particles/b.vpcf_c" }]));
+  const grades = { of: new Map(files.map((f) => [f.path, "exact"])), step: 0, isRunning: false, fault: null, subscribe: () => () => {}, time: () => null };
+  const text = (d) => [d.props.children].flat(9).join("");
+  const said = async (search) => {
+    const at = root();
+    drawn = [];
+    await act(() => at.render(React.createElement(EffectList, { files, picked: null, onPick() {}, search, setSearch() {}, known, indexFault: null, read: null, abilities: [], heroes: {}, grades, grade: null, library() {}, make() {} })));
+    const all = drawn.filter((d) => ["span", "option"].includes(d.type)).map(text).filter((s) => /effects$|of them|^Exact|^Nothing in/.test(s));
+    await act(() => at.unmount());
+    return [...new Set(all)];
+  };
+  assert.deepEqual(await said(""), ["Nothing in the game's files names it (2)", "Exact (3)", "3 effects", "2 of them not named"], "without the test of the developers");
+  assert.deepEqual(await said("b"), ["Nothing in the game's files names it (2)", "Exact (3)", "3 of 4 effects", "2 of them not named"]);
+  assert.deepEqual(await said("b_test"), ["Nothing in the game's files names it (1)", "Exact (1)", "1 of 4 effects", "1 of them not named"]);
 });

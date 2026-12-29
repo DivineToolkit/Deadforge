@@ -69,16 +69,18 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
         {label} ({many.get(code)})
       </option>
     ));
+  const matches = useMemo(() => filterEffects(listed, search, mine, {}, known), [listed, search, mine, known]);
   const found = useMemo(() => {
     const one = offered.find((a) => a.code === ability);
     // An ability may start effects of another hero's folder.
     const narrow = { hero: one ? undefined : hero || undefined, paths: one && new Set(one.effects), kind: kind || undefined, plays: plays || undefined, unnamed: onlyUnnamed };
-    const all = filterEffects(listed, search, mine, narrow, known);
+    const all = filterEffects(matches, "", false, narrow, known);
     return graded ? all.filter((f) => gradeOf.get(f.path) === graded) : all;
-  }, [listed, search, mine, offered, ability, hero, kind, plays, onlyUnnamed, known, graded, gradeOf]);
+  }, [matches, offered, ability, hero, kind, plays, onlyUnnamed, known, graded, gradeOf]);
   // As many as the list shows with nothing else chosen.
-  const counts = useMemo(() => countGrades(listed.map((f) => f.path), gradeOf), [listed, gradeOf]);
-  const leftOver = useMemo(() => countUnnamed(listed.map((f) => f.path), known), [listed, known]);
+  const counts = useMemo(() => countGrades(matches.map((f) => f.path), gradeOf), [matches, gradeOf]);
+  const leftOver = useMemo(() => countUnnamed(matches.map((f) => f.path), known), [matches, known]);
+  const shownLeftOver = useMemo(() => countUnnamed(found.map((f) => f.path), known), [found, known]);
   const done = useMemo(() => countGrades(files.map((f) => f.path), gradeOf).all, [files, gradeOf]);
   const time = grades.time();
   const left = !grades.isRunning ? "" : time ? rangeLeft(time) : "working out how long it takes";
@@ -203,13 +205,13 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
       {grades.fault && <p className="efx-none small vfx-err">The effects could not be graded: {grades.fault}</p>}
       {indexFault && <p className="efx-none small vfx-err">{indexFault}</p>}
       <div className="efx-count muted small">
-        <span>{found.length === files.length ? `${grouped(files.length)} effects` : `${grouped(found.length)} of ${grouped(files.length)} effects`}</span>
+        <span>{found.length === listed.length ? `${grouped(listed.length)} effects` : `${grouped(found.length)} of ${grouped(listed.length)} effects`}</span>
         {!known && !indexFault && files.length > 0 && (
           <span className="efx-reading" title="The filters below the search, class names and “Started by” work once this is done">
             <Loader2 size={11} className="spin" /> reading parts…{readText(read)}
           </span>
         )}
-        {leftOver > 0 && <span title={UNNAMED_WHY}>{grouped(leftOver)} not named</span>}
+        {shownLeftOver > 0 && !onlyUnnamed && <span title={UNNAMED_WHY}>{grouped(shownLeftOver)} of them not named</span>}
         {isNarrow && (
           <button
             className="chip"
