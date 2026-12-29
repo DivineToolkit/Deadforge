@@ -100,4 +100,4 @@ export const stopCache = () => during("pausing", run(call("cache_stop")));
 /** What is made stays, and is still used. */
 export const turnOffCache = () => during("turning off", startCache("off"));
 export const deleteCache = () => during("deleting", run(call("cache_delete")));
-export const moveCache = (folder: string | null) => run(call("cache_folder", { folder }));
+export const moveCache = (folder: string | null) => during("moving", run(call("cache_folder", { folder })));

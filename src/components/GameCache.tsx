@@ -2,7 +2,8 @@ import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, Images, Rocket, X, Zap } from "lucide-react";
 import { deleteCache, moveCache, NEEDS, size, startCache, stopCache, turnOffCache, useCache, useDoing, type CacheInfo } from "../lib/gameCache";
-import { canContinue, canDelete, cardTitle, isChecking, isLeft, isOn, percent, sidebarLine, speedText } from "../lib/cacheText";
+import { canContinue, canDelete, cardTitle, isChecking, isLeft, isOn, moveQuestion, percent, sidebarLine, speedText } from "../lib/cacheText";
+import { ask } from "../lib/ask";
 import { grouped } from "../lib/numbers";
 
 /** Some room has to stay on the drive. */
@@ -25,18 +26,27 @@ function Choices({ info, held, pick }: { info: CacheInfo; held?: boolean; pick: 
   );
 }
 
-function Where({ info }: { info: CacheInfo }) {
+function ChangeFolder({ info }: { info: CacheInfo }) {
+  const doing = useDoing();
   const change = async () => {
+    const question = moveQuestion(info, size);
+    if (question && (await ask(question)) !== "yes") return;
     const d = await open({ directory: true, title: "Where to keep the preloaded game files" });
     if (typeof d === "string") await moveCache(d);
   };
   return (
+    <button className="small-btn ghost" disabled={info.running || doing !== null} onClick={() => void change()}>
+      <FolderOpen size={13} /> {doing === "moving" ? "Changing…" : "Change folder…"}
+    </button>
+  );
+}
+
+function Where({ info }: { info: CacheInfo }) {
+  return (
     <p className="gc-where muted small">
       {info.free != null && <b>{size(info.free)} free in</b>}
       <span title={info.folder}>{info.folder}</span>
-      <button className="small-btn ghost" onClick={() => void change()}>
-        <FolderOpen size={13} /> Change folder…
-      </button>
+      <ChangeFolder info={info} />
     </p>
   );
 }
@@ -169,6 +179,14 @@ export function CacheSettings() {
               </button>
             </div>
           )}
+          <div className="set-row">
+            <div className="set-text">
+              <b>Folder</b>
+              <span>{info.folder}</span>
+              {info.running && <span>Pause the preload to change it.</span>}
+            </div>
+            <ChangeFolder info={info} />
+          </div>
           <div className="set-row">
             <div className="set-text">
               <b>Turn off preloading</b>

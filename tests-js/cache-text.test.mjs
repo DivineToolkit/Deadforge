@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { canContinue, canDelete, cardTitle, rangeLeft, sidebarLine, speedText, timeLeft } from "../src/lib/cacheText.ts";
+import { canContinue, canDelete, cardTitle, moveQuestion, rangeLeft, sidebarLine, speedText, timeLeft } from "../src/lib/cacheText.ts";
 
 const info = (more) => ({ mode: "all", folder: "C:\\x", bytes: 5, free: null, game: true, running: false, done: 0, total: 0, time: null, a_minute: null, busy: false, error: null, ...more });
 const source = (file) => readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
@@ -65,6 +65,21 @@ test("a preload can be turned off at any time, and that deletes nothing", () => 
   assert.match(card, /held = busy \|\| \(doing !== null && doing !== "checking"\);/);
   assert.match(source("lib/gameCache.ts"), /turnOffCache = \(\) => during\("turning off", startCache\("off"\)\)/);
   assert.equal(cardTitle(info({ running: true, ...half }), "turning off"), "Turning off…");
+});
+
+test("the folder can be changed while a preload is there, but not while it runs", () => {
+  assert.match(card, /<b>Folder<\/b>[^]*?<ChangeFolder info=\{info\} \/>\s*<\/div>\s*<div className="set-row">\s*<div className="set-text">\s*<b>Turn off/);
+  assert.match(card, /disabled=\{info\.running \|\| doing !== null\} onClick=\{\(\) => void change\(\)\}/);
+  assert.match(source("lib/gameCache.ts"), /moveCache = .*during\("moving", run\(call\("cache_folder"/);
+  assert.equal(cardTitle(info(half), "moving"), "Changing the folder…");
+});
+
+test("a change of the folder asks first when it deletes something", () => {
+  const asked = (more) => moveQuestion(info({ ...half, ...more }), (b) => `${b / 1e6} MB`);
+  assert.equal(asked({ bytes: 499_999 }), null);
+  assert.match(asked({ bytes: 2e6 }).text, /^The 2 MB in the folder used now are deleted, not moved\. .* once you press Continue\.$/);
+  assert.match(asked({ bytes: 2e6, mode: "off" }).text, /once you preload the game again\.$/);
+  assert.match(card, /if \(question && \(await ask\(question\)\) !== "yes"\) return;\s*const d = await open\(/);
 });
 
 const running = (time, more) => info({ running: true, ...half, time: time && { minutes: time[0], more: time[1] }, ...more });

@@ -1773,7 +1773,8 @@ html[data-layout="rail"] .side-tools .side-more { display: none; }
 .gc-ask .welcome-card { max-width: 640px; }
 .gc-where { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; max-width: 100%; }
 .gc-where > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gc-where button { flex: none; display: inline-flex; align-items: center; gap: 5px; }
+.gc-where button, #game-cache .set-row > .small-btn { flex: none; display: inline-flex; align-items: center; gap: 5px; }
+#game-cache .set-text { min-width: 0; overflow-wrap: anywhere; }
 .gc-bar { display: block; height: 4px; width: 100%; border-radius: 4px; background: rgba(var(--lilac-rgb), .2); overflow: hidden; }
 .gc-bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; transition: width .4s; }
 .gc-status { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; margin-bottom: 6px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); text-align: left; font-size: 12px; }

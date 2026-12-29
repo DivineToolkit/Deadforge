@@ -3,7 +3,7 @@ import type { CacheInfo, Rate } from "./commands.gen";
 import { grouped } from "./numbers.ts";
 
 /** What was asked for and is not over yet. */
-export type Doing = "checking" | "pausing" | "turning off" | "deleting" | null;
+export type Doing = "checking" | "pausing" | "turning off" | "moving" | "deleting" | null;
 
 export const percent = (i: CacheInfo) => (i.total ? Math.min(100, Math.floor((i.done / i.total) * 100)) : 0);
 export const isOn = (i: CacheInfo) => i.mode === "all" || i.mode === "pictures";
@@ -18,6 +18,19 @@ export const canContinue = (i: CacheInfo, doing: Doing) => !i.running && !isChec
 
 /** Less than half a megabyte would read as "Frees 0 MB". */
 export const canDelete = (i: CacheInfo, doing: Doing) => i.bytes >= 5e5 || doing === "deleting";
+
+/** Asked before the folder is changed, as that deletes what is there; null when nothing is lost. */
+export const moveQuestion = (i: CacheInfo, size: (bytes: number) => string) =>
+  canDelete(i, null)
+    ? {
+        title: "Keep the preloaded files in another folder?",
+        text: `The ${size(i.bytes)} in the folder used now are deleted, not moved. Deadforge makes them again in the new folder once you ${isOn(i) ? "press Continue" : "preload the game again"}.`,
+        choices: [
+          { id: "yes", label: "Choose a folder…", primary: true },
+          { id: "cancel", label: "Cancel" },
+        ],
+      }
+    : null;
 
 const hours = (n: number) => (n === 1 ? "an hour" : `${n} hours`);
 /** Never more than it is. */
@@ -64,6 +77,7 @@ export function cardTitle(i: CacheInfo, doing: Doing): string {
   if (doing === "deleting") return "Deleting the preloaded files…";
   if (doing === "pausing") return "Pausing…";
   if (doing === "turning off") return "Turning off…";
+  if (doing === "moving") return "Changing the folder…";
   if (isChecking(i, doing)) return "Checking what is preloaded…";
   if (i.running) return `Preloading the game: ${percent(i)}%`;
   if (i.error) return "Stopped";

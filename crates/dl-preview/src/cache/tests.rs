@@ -693,6 +693,8 @@ fn a_pause_holds_until_the_user_goes_on() {
     assert_eq!((counts(&c), counts(&open()), open().is_paused()), ((0, 2), (0, 2), true));
     // Neither paused nor running.
     run(&c, &|| c.halt());
+    c.move_to(Some(&other)).unwrap();
+    assert_eq!(counts(&c), (1, 2), "it is there already");
     c.move_to(None).unwrap();
     assert_eq!((counts(&c), c.is_paused()), ((0, 2), false));
     // Turned off: it ends and is not paused, and what is made stays.

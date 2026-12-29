@@ -729,6 +729,11 @@ impl Cache {
         if folder.is_some_and(|f| !f.is_dir()) {
             return Err(CacheError::NoFolder);
         }
+        let folder = folder.map(|f| f.join("Deadforge"));
+        let usual = self.host.folder;
+        if folder.clone().unwrap_or_else(usual) == self.config().folder.unwrap_or_else(usual) {
+            return Ok(()); // it is there already
+        }
         self.halt();
         let (_, total) = self.counts();
         self.wipe()?;
@@ -737,7 +742,7 @@ impl Cache {
             self.total.store(total, Relaxed);
         }
         self.set_config(|c| {
-            c.folder = folder.map(|f| f.join("Deadforge"));
+            c.folder = folder;
             c.counted = c.counted.map(|(_, total)| (0, total));
         })
     }
