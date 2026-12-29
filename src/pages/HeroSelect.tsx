@@ -4,6 +4,7 @@ import { FileUp, ImageUp, Type, Undo2 } from "lucide-react";
 import { useExternalEdits } from "../lib/edits";
 import { showError } from "../lib/call";
 import type { Font, Hero, HeroText, Picture } from "../lib/commands.gen";
+import { sizedTitle } from "../lib/titleSize";
 import { editCall } from "../lib/editCall";
 import { pickImage, recolorImages, replaceImages, stage } from "../lib/imageEdits";
 import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
@@ -260,7 +261,10 @@ function TitleTool({ name, busy, edited, onUse, onReset }: { name: string; busy:
   const [typed, setTyped] = useState<string | null>(null);
   const [color, setColor] = useState("#ffffff");
   const [spacing, setSpacing] = useState(0);
-  const [svg, setSvg] = useState("");
+  const [size, setSize] = useState(100);
+  const [height, setHeight] = useState(100);
+  const [drawn, setSvg] = useState("");
+  const svg = useMemo(() => sizedTitle(drawn, size, height), [drawn, size, height]);
   const [bad, setBad] = useState("");
   const words = typed ?? name.toUpperCase();
   useEffect(() => {
@@ -322,6 +326,16 @@ function TitleTool({ name, busy, edited, onUse, onReset }: { name: string; busy:
           ))}
         </select>
         <button className="ghost" onClick={() => void pickFont()}>Font file…</button>
+        <label className="ui-slide" title="100% fills the space the game has for the title. Double-click for 100%.">
+          <span>Size</span>
+          <input type="range" min={25} max={100} value={size} onChange={(e) => setSize(+e.target.value)} onDoubleClick={() => setSize(100)} />
+          <em>{size}%</em>
+        </label>
+        <label className="ui-slide" title="Stretches the letters. Taller letters make a long name look bigger. Double-click for 100%.">
+          <span>Height</span>
+          <input type="range" min={50} max={250} step={5} value={height} onChange={(e) => setHeight(+e.target.value)} onDoubleClick={() => setHeight(100)} />
+          <em>{height}%</em>
+        </label>
         <label className="ui-slide">
           <span>Spacing</span>
           <input type="range" min={-10} max={40} value={spacing} onChange={(e) => setSpacing(+e.target.value)} />
