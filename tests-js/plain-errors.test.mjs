@@ -95,6 +95,9 @@ test("the preload's own error is told once, and in plain words", async () => {
   event({ payload: { ...full } });
   await stopCache();
   assert.deepEqual(toasts, ["Preloading the game stopped: The disk is full. Free some space and try again."]);
+  // A message that begins with the preload is not told to be the preload a second time.
+  event({ payload: { ...info, error: "The preload could not be written: full" } });
+  assert.equal(toasts[1], "The preload could not be written: full");
 });
 
 test("a page hears events only where their words are made plain", () => {

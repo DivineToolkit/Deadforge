@@ -17,7 +17,7 @@ let info: CacheInfo | null = null;
 let worked = false;
 const subs = new Set<() => void>();
 const set = (i: CacheInfo) => {
-  if (i.error && i.error !== info?.error) toast(`Preloading the game stopped: ${i.error}`);
+  if (i.error && i.error !== info?.error) toast(/^The preload /.test(i.error) ? i.error : `Preloading the game stopped: ${i.error}`);
   // Only after it really made something, not at every start.
   if (i.running && i.done < i.total) worked = true;
   else if (!i.running && worked) {
