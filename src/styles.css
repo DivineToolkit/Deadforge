@@ -1661,6 +1661,8 @@ html[data-layout="topbar"] .side-foot { margin-left: 8px; }
 .vo-stats button { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 4px; font-size: 12.5px; }
 .vo-stats button.on { background: var(--sel); color: var(--lilac); }
 .vo-right .vo-pack > button { align-self: stretch; display: flex; justify-content: center; align-items: center; gap: 7px; }
+/* A path in a message has no place to break. */
+.vo-right p { overflow-wrap: anywhere; }
 @media (max-width: 1180px) { .vo { grid-template-columns: 236px minmax(0, 1fr) 230px; } .vo-vol, .vo-hint { display: none; } }
 .vo-right .gt-row { position: sticky; bottom: -12px; z-index: 1; margin: 0 -4px; padding: 6px 4px; background: var(--panel); }
 /* The smallest window: the panel goes under the list, never away. It is the only way to pack. */

@@ -40,3 +40,7 @@ test("the library's head wraps and the extractor's buttons stand above the pictu
   assert.ok(page.indexOf('className="ex2-actions"') < page.indexOf("<ModelPreview"));
   assert.match(source("styles.css"), /\.ex2-focus \.mp \{ height: 200px/);
 });
+
+test("a long path in a message of the voice panel wraps instead of scrolling it", () => {
+  assert.match(source("styles.css"), /\.vo-right p \{ overflow-wrap: anywhere; \}/);
+});
