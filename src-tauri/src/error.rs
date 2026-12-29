@@ -182,9 +182,9 @@ impl From<dl_preview::cache::CacheError> for AppError {
     fn from(e: dl_preview::cache::CacheError) -> AppError {
         use dl_preview::cache::CacheError as E;
         let kind = match &e {
-            E::NoFolder => ErrorKind::UserMistake,
+            E::NoFolder | E::NoWriting(_) | E::NoRoom(..) => ErrorKind::UserMistake,
             E::Busy | E::Stopped => ErrorKind::Refused,
-            E::Write(_) | E::Tidy(_) | E::File(..) | E::Io(_) | E::Json(_) => ErrorKind::Internal,
+            E::Write(_) | E::Tidy(_) | E::File(..) | E::Io(_) | E::Json(_) | E::Left(_) => ErrorKind::Internal,
         };
         AppError::new(kind, e.to_string()).because(format_args!("{e:?}"))
     }

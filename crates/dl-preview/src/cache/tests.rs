@@ -577,6 +577,94 @@ fn the_choice_and_the_folder_are_kept() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// A cache in the folder `old`, with something kept.
+fn filled(d: &Path, settings: fn() -> PathBuf) -> (Cache, PathBuf) {
+    let c = Cache::new(Host { settings, folder: settings, color_texture: |_| None });
+    let old = d.join("old");
+    std::fs::create_dir(&old).unwrap();
+    c.move_to(Some(&old)).unwrap();
+    c.open_writer().unwrap();
+    c.put("k".into(), b"hello", vec![]).unwrap();
+    *held(&c.writer) = None;
+    (c, old.join("Deadforge").join("game cache"))
+}
+
+#[test]
+fn a_folder_that_takes_no_files_costs_nothing() {
+    let settings: fn() -> PathBuf = || settings_in().with_extension("refused");
+    let d = scratch("df_cache_refused");
+    let (c, dir) = filled(&d, settings);
+    let kept = || (c.dir() == dir, store::size(&dir) > 0, reading(&c.store).bytes("k"));
+    let all = (true, true, Some(b"hello".to_vec()));
+    let new = d.join("new");
+    std::fs::create_dir(&new).unwrap();
+    // A file is where its folder would be.
+    std::fs::write(new.join("Deadforge"), "").unwrap();
+    let refused = c.move_to(Some(&new)).unwrap_err();
+    assert!(refused.to_string().starts_with("Deadforge cannot write to that folder, so nothing was changed: "), "{refused}");
+    assert_eq!(kept(), all);
+    std::fs::remove_file(new.join("Deadforge")).unwrap();
+    // Too small a drive.
+    let small = c.check(&new.join("Deadforge").join("game cache"), u64::MAX).unwrap_err().to_string();
+    assert!(small.starts_with("there is not enough space on that drive, so nothing was changed: the preload needs "), "{small}");
+    assert_eq!(std::fs::read_dir(&new).unwrap().count(), 0, "a look leaves nothing behind");
+    // The choice cannot be saved.
+    let part = settings().join("cache.json.part");
+    std::fs::create_dir(&part).unwrap();
+    assert!(c.move_to(Some(&new)).is_err());
+    assert_eq!(kept(), all);
+    std::fs::remove_dir(&part).unwrap();
+    c.move_to(Some(&new)).unwrap();
+    assert_eq!((c.dir(), dir.exists()), (new.join("Deadforge").join("game cache"), false));
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::remove_dir_all(settings()).unwrap();
+}
+
+#[test]
+fn old_files_that_stay_do_not_keep_the_old_folder() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let settings: fn() -> PathBuf = || settings_in().with_extension("left");
+    let d = scratch("df_cache_left");
+    let (c, dir) = filled(&d, settings);
+    let open = File::options().read(true).share_mode(1).open(dir.join("index.txt")).unwrap();
+    let left = c.move_to(Some(&d)).unwrap_err().to_string();
+    assert!(left.starts_with("the folder is changed, but the old files could not be deleted: "), "{left}");
+    assert_eq!(c.dir(), d.join("Deadforge").join("game cache"));
+    drop((open, c));
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::remove_dir_all(settings()).unwrap();
+}
+
+#[test]
+fn the_folder_it_is_in_can_be_picked_by_any_name() {
+    let settings: fn() -> PathBuf = || settings_in().with_extension("same");
+    let d = scratch("df_cache_same");
+    let (c, dir) = filled(&d, settings);
+    let spelled = |p: &Path| {
+        let p = p.display().to_string();
+        [p.clone(), format!("{p}\\"), p.to_uppercase(), p.to_lowercase(), p.replace('\\', "/"), format!("{p}\\.")]
+    };
+    for up in dir.ancestors().take(3) {
+        for name in spelled(up) {
+            c.move_to(Some(Path::new(&name))).unwrap();
+            assert_eq!((c.dir(), store::size(&dir) > 0), (dir.clone(), true), "{name}");
+        }
+    }
+    // Nor is one made for it elsewhere put into itself.
+    let other = d.join("Deadforge").join("game cache");
+    std::fs::create_dir_all(&other).unwrap();
+    c.move_to(Some(&other)).unwrap();
+    assert_eq!(c.dir(), other);
+    // The usual place, picked by hand.
+    c.move_to(None).unwrap();
+    let usual = c.dir();
+    std::fs::create_dir_all(&usual).unwrap();
+    c.move_to(Some(&settings())).unwrap();
+    assert_eq!((c.dir(), c.config().folder), (usual, None));
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::remove_dir_all(settings()).unwrap();
+}
+
 #[test]
 fn what_was_not_on_the_drive_is_forgotten() {
     let d = scratch("df_cache_power_cut");

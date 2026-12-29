@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -238,6 +238,32 @@ pub fn delete(dir: &Path) -> Result<(), CacheError> {
         }
     }
     Ok(())
+}
+
+/// Whether files can be made in `dir`, which need not be there yet. Leaves nothing behind.
+pub fn try_writing(dir: &Path) -> std::io::Result<()> {
+    let new: Vec<&Path> = dir.ancestors().take_while(|d| !d.is_dir()).collect();
+    let file = dir.join("can_write");
+    let write = || File::create(&file)?.write_all(b"yes");
+    let tried = std::fs::create_dir_all(dir).and_then(|()| write()).and_then(|()| std::fs::remove_file(&file));
+    // The innermost comes first.
+    for d in new {
+        let _ = std::fs::remove_dir(d);
+    }
+    tried
+}
+
+/// `p` spelled in one way, whether it is there or not.
+pub fn place(p: &Path) -> PathBuf {
+    let there = p.ancestors().find_map(|a| Some((a, a.canonicalize().ok()?)));
+    let full = there.map_or(p.to_owned(), |(a, full)| full.join(p.strip_prefix(a).unwrap_or(p)));
+    let one: PathBuf = full.components().collect();
+    one.to_string_lossy().to_lowercase().into()
+}
+
+/// The drive or share that `p` is on.
+pub fn drive(p: &Path) -> Option<std::ffi::OsString> {
+    place(p).components().next().map(|c| c.as_os_str().to_owned())
 }
 
 /// Bytes the files in `dir` take.

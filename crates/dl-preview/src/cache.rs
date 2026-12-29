@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
+use std::fs::File;
 use std::io::Write;
 use std::ops::ControlFlow;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -53,6 +54,12 @@ pub enum CacheError {
     Busy,
     Stopped,
     NoFolder,
+    /// The new folder takes no files.
+    NoWriting(std::io::Error),
+    /// Bytes needed on the drive of the new folder, and those that are there.
+    NoRoom(u64, u64),
+    /// The folder is changed, but the old files are still there.
+    Left(Box<CacheError>),
 }
 
 impl CacheError {
@@ -72,6 +79,12 @@ impl fmt::Display for CacheError {
             CacheError::Busy => write!(f, "another Deadforge window is already doing this"),
             CacheError::Stopped => write!(f, "stopped"),
             CacheError::NoFolder => write!(f, "that folder is not there"),
+            CacheError::NoWriting(e) => write!(f, "Deadforge cannot write to that folder, so nothing was changed: {e}"),
+            CacheError::NoRoom(needed, free) => {
+                let gb = |b: &u64| *b as f64 / 1e9;
+                write!(f, "there is not enough space on that drive, so nothing was changed: the preload needs {:.1} GB there with some to spare, and there are {:.1} GB", gb(needed), gb(free))
+            }
+            CacheError::Left(e) => write!(f, "the folder is changed, but the old files could not be deleted: {e}"),
         }
     }
 }
@@ -110,6 +123,25 @@ pub enum CacheMode {
     Off,
     Pictures,
     All,
+}
+
+/// The room to have for it, with some to spare: as the page asks for.
+fn needed(mode: Option<CacheMode>) -> u64 {
+    match mode {
+        Some(CacheMode::All) => 3_200_000_000,
+        Some(CacheMode::Pictures) => 1_210_000_000,
+        Some(CacheMode::Off) | None => 0,
+    }
+}
+
+/// Where it goes when the user picks `folder`, which can be one that was made for it.
+fn home_in(folder: &Path) -> PathBuf {
+    let named = |p: &Path, name: &str| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(name));
+    match folder.parent() {
+        _ if named(folder, "Deadforge") => folder.to_owned(),
+        Some(up) if named(folder, "game cache") && named(up, "Deadforge") => up.to_owned(),
+        _ => folder.join("Deadforge"),
+    }
 }
 
 /// A word this version does not know counts as not asked yet, and the folder stays.
@@ -694,19 +726,29 @@ impl Cache {
         }
     }
 
-    fn wipe(&self) -> Result<(), CacheError> {
-        let dir = self.dir();
-        let ours = match self.take_writer().and_then(Writer::abandon) {
-            None if dir.is_dir() => Some(store::lock(&dir)?),
-            lock => lock,
-        };
+    /// Stops the filling, and takes the lock of the files in `dir` when there is such a folder.
+    fn seize(&self, dir: &Path) -> Result<Option<File>, CacheError> {
+        match self.take_writer().and_then(Writer::abandon) {
+            None if dir.is_dir() => store::lock(dir).map(Some),
+            lock => Ok(lock),
+        }
+    }
+
+    /// Forgets what is kept, and deletes the files in `dir`, whose lock is `ours`.
+    fn clear(&self, dir: &Path, ours: Option<File>) -> Result<(), CacheError> {
         *writing(&self.store) = Store::default();
         *held(&self.loaded) = false;
-        store::delete(&dir)?;
+        store::delete(dir)?;
         drop(ours);
         let _ = std::fs::remove_file(dir.join("in_use"));
-        let _ = std::fs::remove_dir(&dir); // only when nothing else is in it
+        let _ = std::fs::remove_dir(dir); // only when nothing else is in it
+        Ok(())
+    }
 
+    fn wipe(&self) -> Result<(), CacheError> {
+        let dir = self.dir();
+        let ours = self.seize(&dir)?;
+        self.clear(&dir, ours)?;
         // A filling that still ends goes by them.
         if !*held(&self.running) {
             self.done.store(0, Relaxed);
@@ -724,27 +766,45 @@ impl Cache {
         })
     }
 
-    /// Keep it in another folder (nothing = the usual place). What was in the old one is deleted.
+    /// Whether `dir` takes files, and has room for `needed` bytes once the old ones are gone.
+    fn check(&self, dir: &Path, needed: u64) -> Result<(), CacheError> {
+        store::try_writing(dir).map_err(CacheError::NoWriting)?;
+        let old = self.dir();
+        let gone = if store::drive(&old) == store::drive(dir) { store::size(&old) } else { 0 };
+        match store::free_space(dir).map(|free| free + gone + store::size(dir)) {
+            Some(free) if free < needed => Err(CacheError::NoRoom(needed, free)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Keep it in another folder (nothing = the usual place). What was in the old one is deleted, once the new one is set.
     pub fn move_to(&self, folder: Option<&Path>) -> Result<(), CacheError> {
         if folder.is_some_and(|f| !f.is_dir()) {
             return Err(CacheError::NoFolder);
         }
-        let folder = folder.map(|f| f.join("Deadforge"));
-        let usual = self.host.folder;
-        if folder.clone().unwrap_or_else(usual) == self.config().folder.unwrap_or_else(usual) {
-            return Ok(()); // it is there already
+        let old = self.dir();
+        let new = folder.map(home_in);
+        let home = new.clone().unwrap_or_else(self.host.folder);
+        // The one it is in may be picked by any of the folders down to its files.
+        let picked = folder.map(|f| [f.to_owned(), f.join("game cache"), f.join("Deadforge").join("game cache")]);
+        if picked.into_iter().flatten().chain([home.join("game cache")]).any(|f| store::place(&f) == store::place(&old)) {
+            return Ok(());
         }
+        self.check(&home.join("game cache"), needed(self.config().mode))?;
         self.halt();
         let (_, total) = self.counts();
-        self.wipe()?;
+        let ours = self.seize(&old)?;
+        self.set_config(|c| {
+            c.folder = new;
+            c.counted = c.counted.map(|(_, total)| (0, total));
+        })?;
+        let cleared = self.clear(&old, ours);
         // All of it is to be made again there.
         if !*held(&self.running) {
+            self.done.store(0, Relaxed);
             self.total.store(total, Relaxed);
         }
-        self.set_config(|c| {
-            c.folder = folder;
-            c.counted = c.counted.map(|(_, total)| (0, total));
-        })
+        cleared.map_err(|e| CacheError::Left(Box::new(e)))
     }
 
     /// What is missing or old: pictures, models to draw, and models to keep ready.
