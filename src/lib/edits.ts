@@ -103,6 +103,23 @@ async function allSaved() {
   if (s?.dirty || hasPending()) throw "Save your changes first (the Save button at the top, or Ctrl+S).";
 }
 
+/** Before a place is asked for: offers to save what is not saved. False = the creator does not go on. */
+export async function savedFirst(): Promise<boolean> {
+  const s = await coreInvoke("edit_state").catch(() => null);
+  if (!s?.dirty && !hasPending() && !editsRunning()) return true;
+  const answer = await ask({
+    title: "Save your changes first?",
+    text: "A VPK is made from what is saved.",
+    choices: [
+      { id: "save", label: "Save and go on", primary: true },
+      { id: "cancel", label: "Cancel" },
+    ],
+  });
+  if (answer !== "save") return false;
+  await saveEdits();
+  return true;
+}
+
 /** One undo step on the mod that is open now; dropped, with a note, once another one is open. */
 function edit<T>(label: string, run: (call: typeof coreInvoke) => Promise<T>): Promise<T> {
   const still = onMod();

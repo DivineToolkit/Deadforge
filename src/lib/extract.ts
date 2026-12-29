@@ -2,6 +2,7 @@
 import { call, CallError } from "./call";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { fmtSize } from "../components/fileTypes";
+import { savedFirst } from "./edits";
 import { noted, sayFailed, wasCancelled } from "./jobs";
 import { packNotes } from "./pack";
 import { toast } from "./toast";
@@ -19,6 +20,15 @@ const empty = (e: unknown) => e instanceof CallError && e.kind === "empty";
 
 /** Ask for a name and write a VPK with `run`, a job of `kind`. */
 export async function toVpk(name: string, run: (output: string) => Promise<VpkOut>, kind: "extract" | "pack" = "extract"): Promise<string | null> {
+  // Only a pack holds the changes themselves.
+  if (kind === "pack") {
+    try {
+      if (!(await savedFirst())) return null;
+    } catch (e) {
+      toast(String(e));
+      return null;
+    }
+  }
   const output = await save({ title: "Extract to VPK", defaultPath: `${safeName(name)}_dir.vpk`, filters: [{ name: "VPK", extensions: ["vpk"] }] });
   if (!output) return null;
   try {
