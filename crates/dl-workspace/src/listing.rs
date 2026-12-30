@@ -57,18 +57,19 @@ pub struct SearchResult {
 
 /// Files whose path holds every word of `query`, of the types `exts`. `game` = the game's own files too, not only the opened mod's.
 pub fn search(layers: &Layers, query: &str, exts: Option<&[String]>, game: bool) -> SearchResult {
-    search_either(layers, query, None, exts, game)
+    search_either(layers, query, &[], exts, game)
 }
 
-/// [`search`], with the files that hold every word of `also` too. Each file is found and counted once; those of `query` come first.
-pub fn search_either(layers: &Layers, query: &str, also: Option<&str>, exts: Option<&[String]>, game: bool) -> SearchResult {
+/// [`search`], with the files that hold every word of one of `also` too. Each file is found and counted once, those of the
+/// texts in their order.
+pub fn search_either(layers: &Layers, query: &str, also: &[String], exts: Option<&[String]>, game: bool) -> SearchResult {
     let words_of = |query: &str| {
         let mut words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
         // The longest word finds the fewest files.
         words.sort_by_key(|w| Reverse(w.len()));
         words
     };
-    let texts: Vec<Vec<String>> = std::iter::once(query).chain(also).map(words_of).collect();
+    let texts: Vec<Vec<String>> = std::iter::once(query).chain(also.iter().map(String::as_str)).map(words_of).collect();
     let game = game && layers.has_base();
     let mut out = SearchResult { total_files: 0, matches: 0, exts: BTreeMap::new(), rows: Vec::new(), layers: LayerInfo::of(layers) };
     out.total_files = if game { layers.total() } else { layers.top().entries().len() };
@@ -78,7 +79,7 @@ pub fn search_either(layers: &Layers, query: &str, also: Option<&str>, exts: Opt
             if !rest.is_empty() || n > 0 {
                 let path = e.path().to_lowercase();
                 let holds = |words: &[String]| words.iter().all(|w| path.contains(w));
-                // The second time, not what the first text found already.
+                // Not what a text before this one found already.
                 if !holds(rest) || texts[..n].iter().any(|t| holds(t)) {
                     return;
                 }
@@ -212,10 +213,32 @@ mod tests {
         let path = d.0.join("mod_dir.vpk");
         s2_vpk::write_vpk(&path, &files).unwrap();
         let l = Layers::new(s2_vpk::VpkArchive::open(&path).unwrap(), None);
-        let found = search_either(&l, "abrams", Some("ATLAS"), None, false);
+        let atlas = ["ATLAS".to_string()];
+        let found = search_either(&l, "abrams", &atlas, None, false);
         assert_eq!((found.matches, found.rows.len()), (MAX_ROWS + 502, MAX_ROWS));
         assert_eq!((found.exts["txt"], found.exts["bin"]), (MAX_ROWS + 501, 1));
-        assert_eq!(search_either(&l, "abrams", Some("atlas"), Some(&["bin".to_string()]), false).matches, 1);
+        assert_eq!(search_either(&l, "abrams", &atlas, Some(&["bin".to_string()]), false).matches, 1);
+    }
+
+    #[test]
+    fn a_heros_new_name_finds_what_the_old_name_and_the_code_find() {
+        let d = Dir(std::env::temp_dir().join(format!("dl_workspace_renamed_{}", std::process::id())));
+        std::fs::create_dir_all(&d.0).unwrap();
+        let files = [
+            "models/heroes_wip/abrams/abrams.vmdl_c",
+            "models/heroes_wip/abrams/book.vtex_c",
+            "sounds/vo/atlas/a.vsnd_c",
+            "models/atlas/atlas_model.vmdl_c",
+            "models/haze/haze.vmdl_c",
+        ];
+        let path = d.0.join("mod_dir.vpk");
+        s2_vpk::write_vpk(&path, &files.map(|f| (f.to_string(), vec![1]))).unwrap();
+        let l = Layers::new(s2_vpk::VpkArchive::open(&path).unwrap(), None);
+        // The texts the page sends beside the typed one.
+        let count = |typed: &str, also: &[&str]| search_either(&l, typed, &also.iter().map(|t| t.to_string()).collect::<Vec<_>>(), None, false).matches;
+        assert_eq!((count("big abe", &["atlas", "abrams", "big_abe", "bigabe"]), count("abrams", &["atlas", "big_abe", "bigabe"])), (4, 4));
+        assert_eq!(count("big abe model", &["atlas model", "abrams model"]), count("abrams model", &["atlas model"]));
+        assert_eq!(count("heroes_wip/big abe", &["heroes_wip/atlas", "heroes_wip/abrams"]), 2);
     }
 
     #[test]

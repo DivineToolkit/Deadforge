@@ -1320,7 +1320,7 @@ export interface Commands {
   preview_texture: { args: { path: string; maxDim?: number | null; opaque?: boolean | null }; reply: TexturePreview };
   quit: { args: Record<string, never>; reply: null };
   redo: { args: Record<string, never>; reply: string | null };
-  search_vpk: { args: { query: string; also?: string | null; exts?: string[] | null; game?: boolean | null }; reply: SearchResult };
+  search_vpk: { args: { query: string; also?: string[] | null; exts?: string[] | null; game?: boolean | null }; reply: SearchResult };
   select_heroes: { args: Record<string, never>; reply: Hero[] };
   select_text: { args: { code: string }; reply: HeroText };
   set_game_vpk: { args: { path?: string | null }; reply: SearchResult };

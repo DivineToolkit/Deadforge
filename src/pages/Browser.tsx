@@ -10,7 +10,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import FolderTree, { folderLabel } from "../components/FolderTree";
 import { useHeroNames } from "../lib/heroes";
 import { isStretched } from "../lib/shapeNote";
-import { heroQuery } from "../lib/heroSearch";
+import { heroTexts } from "../lib/heroSearch";
 import GameTest from "../components/GameTest";
 import Preview from "../components/Preview";
 import { fileCount, fileKind, fmtSize, KIND_ORDER } from "../components/fileTypes";
@@ -353,8 +353,8 @@ export default function Browser({ mod, onChanged, onMoved, onCounted, request }:
 
   /** Files with every word of `q`; `only` = of one type. */
   const find = async (q: string, only: string | null) => {
-    const byCode = heroQuery(q, heroNames);
-    const search = async (exts?: string[]) => (await editCall("search_vpk", { query: q, also: byCode === q ? null : byCode, exts, game: gameRef.current })) as SearchResult;
+    const also = heroTexts(q, heroNames);
+    const search = async (exts?: string[]) => (await editCall("search_vpk", { query: q, also, exts, game: gameRef.current })) as SearchResult;
     const all = await search();
     const exts = only ? Object.keys(all.exts).filter((x) => fileKind(x).id === only) : [];
     return exts.length ? search(exts) : all;
