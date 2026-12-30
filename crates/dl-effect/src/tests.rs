@@ -561,6 +561,11 @@ fn a_change_starts_over_under_a_new_number() {
     // Larger bursts get their values in groups of four; a seeded effect one particle at a time.
     assert_eq!(s.change(Change { rate: None, cast: Some(Cast::Seeded(1)), ..Change::default() }).unwrap().generation, 4);
     assert!(s.frames(1, 1).unwrap()[8..] != before[8..]);
+    // The highest number of either.
+    for last in [Cast::Seeded(u32::MAX), Cast::Game(u32::MAX)] {
+        s.change(Change { cast: Some(last), ..Change::default() }).unwrap();
+        assert!(s.frames(1, 1).unwrap()[8..] != before[8..]);
+    }
     for bad in [0.0, f32::NAN, 1e9] {
         assert!(s.change(Change { rate: Some(bad), cast: None, ..Change::default() }).is_err());
     }

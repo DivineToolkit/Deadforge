@@ -8,6 +8,7 @@ export const TOUR: TourStep[] = [
   { target: "browser", title: "Start by opening a mod", text: "The VPK Browser opens a mod's .vpk file. You can look through every file, preview textures, models and sounds, and extract them." },
   { target: "voicelines", title: "Voicelines", text: "Listen to any hero's lines, replace them with your own audio or mute them." },
   { target: "vfx", title: "Recolor", text: "Change the colors of ability effects, with a before and after preview." },
+  { target: "effects", title: "Effects", text: "Watch any effect of the game and see what it is made of. Change its parts, or build a new effect of your own." },
   { target: "anims", title: "Animations", text: "Watch a hero's animations, pick which one plays where (like hero select), and soften awkward neck turns." },
   { target: "images", title: "Icons & HUD", text: "Change hero portraits, ability and item icons, and other pictures of the game's screens, or recolor many at once." },
   { target: "select", title: "Hero select", text: "Change how a hero looks on the select screen: the title, the name and the pictures." },

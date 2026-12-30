@@ -7,9 +7,14 @@ body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-w
 .efx-begin { display: flex; gap: 6px; }
 .efx-begin button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; white-space: nowrap; }
 .efx-count { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; padding: 0 12px; }
-.efx-count > span { white-space: nowrap; }
 .efx-reading { display: inline-flex; align-items: center; gap: 4px; }
 .efx-view:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.efx-where { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.efx-where b { flex: none; font-weight: inherit; }
+.efx-folder { flex: 1; min-width: 0; display: flex; }
+/* Cut at its start, as names of a kind differ at the end. */
+.efx-folder > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.efx-folder > span:last-child { flex: none; max-width: 100%; direction: rtl; }
 .efx-none { padding: 12px; margin: 0; }
 
 .efx-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -35,6 +40,8 @@ body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-w
 .efx-notes { position: absolute; left: 10px; top: 10px; max-width: calc(100% - 20px); display: grid; justify-items: start; gap: 6px; pointer-events: none; }
 .efx-note { padding: 3px 10px; border-radius: 6px; font-size: 12px; background: var(--panel); border: 1px solid var(--line); }
 .efx-note.bad { color: var(--bad); }
+.efx-ended { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.efx-ended button { display: inline-flex; align-items: center; gap: 4px; pointer-events: auto; }
 .efx-tools { position: absolute; right: 10px; bottom: 10px; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); }
 .efx .seg button { padding: 3px 9px; font-size: 12px; }
 .efx-icon { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; }
@@ -43,6 +50,7 @@ body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-w
 .efx-field { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .efx-field select, .efx-field input[inputmode="decimal"] { padding: 3px 6px; font-size: 12px; color: var(--text); }
 .efx-field input[inputmode="decimal"] { width: 64px; }
+.efx-field input.efx-cast { width: 92px; }
 .efx-field input[type="range"] { width: 90px; padding: 0; }
 .efx-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 14px 0; }
 .efx-more { padding-bottom: 10px; }
@@ -87,6 +95,7 @@ body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-w
 
 @media (max-width: 1100px) {
   .efx-list { width: 260px; }
+  .efx-filters .efx-wide { padding: 3px 0; font-size: 11px; }
   .efx-report { width: 290px; }
 }
 /* A small window: the picture stays free, its controls stand below it, and what has no room is scrolled to. */
@@ -106,7 +115,7 @@ body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-w
 .efx-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 0 10px; }
 .efx-filters button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 4px; }
 .efx-more-filters.on { color: var(--lilac); }
-.efx-internal, .efx-filters .efx-grade { grid-column: 1 / -1; }
+.efx-internal, .efx-filters .efx-wide { grid-column: 1 / -1; }
 .efx-filters select { min-width: 0; height: 30px; padding: 3px 6px; font-size: 12.5px; text-overflow: ellipsis; }
 .efx-way { display: flex; flex-wrap: wrap; align-items: center; flex-basis: 100%; }
 .efx-way > span { display: inline-flex; align-items: center; color: var(--muted); }

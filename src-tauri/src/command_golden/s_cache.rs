@@ -11,6 +11,12 @@ pub fn s14_game_cache(c: &Ctx) {
     s.call("cache_start", json!({ "mode": "pictures" }));
     s.call("cache_stop", json!({}));
     s.wait_for("game-cache", |p| p["running"] == false);
+    // Paused: another folder, the same one again, and the usual one.
+    for folder in [json!(c.sb.out()), json!(c.sb.out()), json!(null)] {
+        s.call("cache_folder", json!({ "folder": folder })).ok();
+    }
+    s.call("cache_start", json!({ "mode": "off" })).ok();
+    s.call("cache_info", json!({}));
     s.call("cache_delete", json!({}));
     s.call("cache_info", json!({}));
     s.close();

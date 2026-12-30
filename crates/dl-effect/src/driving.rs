@@ -154,9 +154,19 @@ pub fn unstarted(path: &str) -> bool {
     starters::of(path) == Some(&Starter::None)
 }
 
+/// Whether a starter of the effect at `path` was read outside the scripts.
+pub(crate) fn started(path: &str) -> bool {
+    starters::of(path).is_some_and(|s| !matches!(s, Starter::None | Starter::Unnamed))
+}
+
+/// Whether no file of the game names the effect at `path`, as far as the list knows.
+pub(crate) fn unnamed(path: &str) -> bool {
+    starters::of(path) == Some(&Starter::Unnamed)
+}
+
 /// The same for the part `part` that is shown inside the effect at `path`.
 pub(crate) fn part_unstarted(path: &str, part: Option<&str>) -> bool {
-    unstarted(path) && part.and_then(starters::of).is_none_or(|s| *s == Starter::None)
+    unstarted(path) && !part.is_some_and(started)
 }
 
 fn in_scripts(scripts: &[&Value], path: &str) -> Vec<Use> {

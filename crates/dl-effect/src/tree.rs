@@ -147,6 +147,8 @@ pub struct Row {
     pub named: bool,
     /// Those from which the game starts it when no script does, the likeliest first.
     pub homes: Vec<u32>,
+    /// No file of the game names it, nor any effect that starts it. That does not prove that the game never does.
+    pub unnamed: bool,
 }
 
 /// What effects are made of, to search in.
@@ -167,6 +169,8 @@ struct Read {
     classes: Vec<String>,
     plays: Option<Plays>,
     children: Vec<String>,
+    /// Those of them that wait for the end.
+    ends: Vec<bool>,
     look: Look,
     sets: BTreeSet<u8>,
     alike: [u8; 32],
@@ -174,8 +178,8 @@ struct Read {
 
 impl Read {
     fn new(g: Glance) -> Read {
-        let children = g.children.into_iter().filter(|c| !c.disabled).map(|c| c.path).collect();
-        Read { classes: g.classes, plays: g.plays, children, look: g.look, sets: g.sets, alike: g.alike }
+        let (children, ends) = g.children.into_iter().filter(|c| !c.disabled).map(|c| (c.path, c.end_cap)).unzip();
+        Read { classes: g.classes, plays: g.plays, children, ends, look: g.look, sets: g.sets, alike: g.alike }
     }
 }
 
@@ -229,6 +233,7 @@ impl Index {
                 alike: i as u32,
                 named: named.contains(path),
                 homes: Vec::new(),
+                unnamed: false,
             };
             own.push(e.as_ref().map_or(Some(Plays::Nothing), |r| r.plays));
             if let Some(r) = e {
@@ -249,7 +254,9 @@ impl Index {
             r.plays = p.unwrap_or(Plays::Nothing);
             r.look.points = n;
         }
-        crate::homes::fill(&mut rows);
+        let begun = |r: &Read| r.children.iter().zip(&r.ends).filter(|(_, end)| !**end).filter_map(|(k, _)| numbers.get(k.as_str()).copied()).collect();
+        let begun: Vec<Vec<u32>> = all.iter().map(|(_, e)| e.0.as_ref().map_or_else(Vec::new, begun)).collect();
+        crate::homes::fill(&mut rows, &begun);
         let owned = |all: Vec<&str>| all.into_iter().map(str::to_owned).collect();
         Index { classes: owned(classes), uses: owned(uses), files: rows }
     }

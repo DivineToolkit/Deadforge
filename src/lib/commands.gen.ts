@@ -779,7 +779,7 @@ export type Probe = {
 };
 export type ProblemView = { said: string; detail: string; part: [string, number] | null; is_error: boolean };
 export type Quick = "on" | "off" | "not_instant" | "not_confirm";
-export type Rate = { n: number; of: Making; left: number };
+export type Rate = { n: number; minutes: number; of: Making; left: number };
 export type Recolor =
   | { mode: "shift"; t: Shift }
   | { mode: "pick"; color: [number, number, number]; keepBrightness: boolean }
@@ -831,6 +831,7 @@ export type Row = {
   alike: number;
   named: boolean;
   homes: number[];
+  unnamed: boolean;
 };
 export type Runs = "always" | "before" | "after";
 export type SavedNow = { set_aside?: string } & EditState;
@@ -999,6 +1000,7 @@ export type TexImage = {
   png_height: number;
   png_alpha: boolean;
   transparent: number;
+  fitted?: boolean;
   material?: string;
   written?: string[];
 };
@@ -1029,7 +1031,7 @@ export type TextureUse = {
   by: [number, number, number, number, number, number, number];
   seeds: [number, number, number, number, number, number, number, number, number, number];
 };
-export type TimeLeft = { least: number; most: number | null };
+export type TimeLeft = { minutes: number; more: boolean };
 export type ToLook = { path: string; homes: string[] };
 export type Toggled = { id: string; moved: string };
 export type Torn = { text: string; ready: boolean };
@@ -1318,7 +1320,7 @@ export interface Commands {
   preview_texture: { args: { path: string; maxDim?: number | null; opaque?: boolean | null }; reply: TexturePreview };
   quit: { args: Record<string, never>; reply: null };
   redo: { args: Record<string, never>; reply: string | null };
-  search_vpk: { args: { query: string; exts?: string[] | null; game?: boolean | null }; reply: SearchResult };
+  search_vpk: { args: { query: string; also?: string | null; exts?: string[] | null; game?: boolean | null }; reply: SearchResult };
   select_heroes: { args: Record<string, never>; reply: Hero[] };
   select_text: { args: { code: string }; reply: HeroText };
   set_game_vpk: { args: { path?: string | null }; reply: SearchResult };

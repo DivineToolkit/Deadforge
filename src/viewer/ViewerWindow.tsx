@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { call } from "../lib/call";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../lib/listen";
 import ModelViewer, { type PlayState, type ViewerHandle } from "../components/ModelViewer";
 import { clearTextureCache, fetchClip, loadTexture } from "../lib/backend";
 import { useDeadlockShader } from "../components/ShaderToggle";

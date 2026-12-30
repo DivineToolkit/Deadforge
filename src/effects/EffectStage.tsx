@@ -1,10 +1,10 @@
 // The viewport of the Effects page with the controls below it.
 import { useEffect, useRef, useState } from "react";
-import { Crosshair, Dices, Grid3x3, MapPin, Moon, Pause, Play, RotateCcw, Square, StepBack, StepForward, User, X } from "lucide-react";
+import { Crosshair, Dices, Grid3x3, MapPin, Moon, Pause, Play, Repeat, RotateCcw, Square, StepBack, StepForward, User, X } from "lucide-react";
 import CastField, { LAST_CAST } from "./CastField";
 import { changeEffect, fetchFrames, fetchModel, fetchMotion, fetchParts, fetchTexture, stopEffect, type Change, type Ending, type Off } from "./api";
 import { enter, follow, momentOf, type Moment } from "./change";
-import { brokenText, farText, needsBackdrop, quietText, tinyText, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
+import { brokenText, endedText, farText, needsBackdrop, quietText, tinyText, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
 import type { Live } from "./live";
 import { drawnIn } from "./packet";
 import { Player, sliderEnd } from "./player";
@@ -27,8 +27,8 @@ const PROBED = 60;
 /** Seconds after the end at which the page stops waiting: some effects never finish. */
 const PATIENCE = 10;
 
-type Hud = { tick: number; seconds: number; alive: number; drawn: number; slow: boolean; broken: boolean; fault: string | null; playing: boolean; reached: number; over: number; stale: boolean; quiet: boolean };
-const EMPTY: Hud = { tick: 0, seconds: 0, alive: 0, drawn: 0, slow: false, broken: false, fault: null, playing: true, reached: 0, over: Infinity, stale: false, quiet: false };
+type Hud = { tick: number; seconds: number; alive: number; drawn: number; slow: boolean; broken: boolean; fault: string | null; playing: boolean; reached: number; over: number; stale: boolean; quiet: boolean; ended: boolean };
+const EMPTY: Hud = { tick: 0, seconds: 0, alive: 0, drawn: 0, slow: false, broken: false, fault: null, playing: true, reached: 0, over: Infinity, stale: false, quiet: false, ended: false };
 
 const text = (e: unknown) => String(e instanceof Error ? e.message : e);
 
@@ -48,6 +48,8 @@ type Props = {
   none: string | null;
   /** Some of what the game draws in it is not drawn here. */
   lacks: boolean;
+  /** Its end here says nothing of the game: it was changed by hand, or some of it does not run here. */
+  unsure: boolean;
   /** Whether a renderer is drawn. */
   seen: (renderer: number) => boolean;
   off: Off[];
@@ -65,7 +67,7 @@ type Props = {
   onBroken: () => void;
 };
 
-export default function EffectStage({ info, alone, active, busy, again: kept, fit, gone, none, lacks, seen, off: without, hand, place, ends, setEnds, seeded, setSeeded, live: alive, onBroken }: Props) {
+export default function EffectStage({ info, alone, active, busy, again: kept, fit, gone, none, lacks, unsure, seen, off: without, hand, place, ends, setEnds, seeded, setSeeded, live: alive, onBroken }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<EffectScene | null>(null);
   const player = useRef<Player | null>(null);
@@ -75,6 +77,8 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
   const [loading, setLoading] = useState(false);
   const [rate, setRate] = useState(60);
   const [speed, setSpeed] = useState(1);
+  /** An effect that has ended starts over by itself; the game plays it once. */
+  const [loop, setLoop] = useState(false);
   const [cast, setCast] = useState(1);
   /** Null: the one the effect shows best on. */
   const [chosen, setChosen] = useState<Backdrop | null>(null);
@@ -162,8 +166,8 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
   useEffect(() => void scene.current?.only(seen), [seen, info]);
 
   // Changes go one at a time, each seen before the next; of those that wait only the newest counts.
-  const now = useRef({ session, cast, seeded, without, hand, ends, how, speed });
-  now.current = { session, cast, seeded, without, hand, ends, how, speed };
+  const now = useRef({ session, cast, seeded, without, hand, ends, how, speed, loop });
+  now.current = { session, cast, seeded, without, hand, ends, how, speed, loop };
   /** The camera the last frames were asked for with. */
   const asked = useRef("");
   const next = useRef<Partial<Change> | null>(null);
@@ -265,6 +269,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
       }
       if (missed.length) setFault(missed[0]);
       p.speed = now.current.speed;
+      p.loop = now.current.loop;
       player.current = p;
       void drain();
     });
@@ -344,6 +349,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
         over: p.over,
         stale: p.stale,
         quiet: quiet >= QUIET,
+        ended: p.ended,
       };
       setHud((old) => ((Object.keys(next) as (keyof Hud)[]).every((k) => old[k] === next[k]) ? old : next));
     };
@@ -356,7 +362,8 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
     const p = player.current;
     if (!p) return;
     setStuck(null);
-    p.playing = !p.playing;
+    if (p.ended) p.restart();
+    else p.playing = !p.playing;
     setHud((h) => ({ ...h, playing: p.playing }));
   };
   const step = (by: number) => {
@@ -365,7 +372,14 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
   };
   const restart = () => {
     wish.current = null;
-    player.current?.seek(0);
+    player.current?.restart();
+  };
+  const repeat = () => {
+    setLoop(!loop);
+    const p = player.current;
+    if (!p) return;
+    if (p.ended) restart();
+    p.loop = !loop;
   };
   const change = (to: { rate?: number; cast?: number; seeded?: boolean }) => {
     if (!player.current || session == null) return;
@@ -448,7 +462,15 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
             {again > 0 && !fault && <div className="efx-note">Your change is in. It plays from the start, as going on from here would take too long.</div>}
             {loading && <div className="efx-note">Loading its textures and models…</div>}
             {hud.slow && hud.playing && !hud.fault && <div className="efx-note bad">Slower than real time. No step is skipped.</div>}
-            {hud.quiet && !none && !gone && !fault && !hud.fault && !loading && <div className="efx-note">{quietText({ best: info.probe?.most_drawn ? info.probe.best / PROBED : null, playing: hud.playing, lacks, changed: !!without.length || !!Object.keys(hand).length })}</div>}
+            {hud.ended && !none && !gone && !fault && !hud.fault && !loading && (
+              <div className="efx-note efx-ended">
+                {endedText({ seconds: hud.seconds, byYou: ends != null, unsure })}
+                <button className="small-btn" disabled={off} onClick={restart}>
+                  <RotateCcw size={12} /> Play it again
+                </button>
+              </div>
+            )}
+            {hud.quiet && !hud.ended && !none && !gone && !fault && !hud.fault && !loading && <div className="efx-note">{quietText({ best: info.probe?.most_drawn ? info.probe.best / PROBED : null, playing: hud.playing, lacks, changed: !!without.length || !!Object.keys(hand).length })}</div>}
             {hud.stale && !hud.fault && <div className="efx-note">The view was turned, but this effect is too heavy to play again up to this moment. Its particles still go by the earlier view: play it from the start to see it from here.</div>}
             {unseen && <div className="efx-note">The effect plays on the hero, but the hero cannot be shown: {unseen}.</div>}
             {stuck && (
@@ -513,6 +535,9 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
           </button>
           <button className="efx-icon" disabled={off} aria-label="One frame on" title="One frame on (.)" onClick={() => step(1)}>
             <StepForward size={15} />
+          </button>
+          <button className={"efx-icon" + (loop ? " on" : "")} disabled={off} aria-pressed={loop} aria-label="Repeat" title="Repeat: an effect that has ended starts over by itself. In the game it plays once" onClick={repeat}>
+            <Repeat size={15} />
           </button>
           <button className="small-btn efx-stop" disabled={off} title="Ends the effect now and plays its ending, if it has one. The ending was compared with the game. Abilities end what lasts this way, by the game's code." onClick={() => void stop(player.current?.tick ?? 0)}>
             <Square size={12} /> End it now
@@ -580,7 +605,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
             <option value="seeded">with a fixed seed</option>
           </select>
         </label>
-        <label className="efx-field" title="The game picks other random values for every cast. The same number always gives the same one here.">
+        <label className="efx-field" title="The game picks other random values for every cast. The same number, from 1 to 4,294,967,295, always gives the same one here.">
           {seeded ? "Seed" : "Cast"}
           <CastField disabled={off} value={cast} set={(cast) => change({ cast })} />
         </label>

@@ -19,7 +19,7 @@ import EffectStage from "../effects/EffectStage";
 import EffectTree from "../effects/EffectTree";
 import EffectUse from "../effects/EffectUse";
 import type { Fit } from "../effects/fit";
-import { lacksDrawing, madeAlike, nothingSeen, nothingTogether, shownMembers, verdict, type EffectInfo, type JointInfo, type Vec3 } from "../effects/info";
+import { lacksDrawing, mayGoOn, madeAlike, nothingSeen, nothingTogether, shownMembers, verdict, type EffectInfo, type JointInfo, type Vec3 } from "../effects/info";
 import { effectFiles, effectHeroes, effectName, otherNames, realHeroes, type EffectFile } from "../effects/list";
 import EmitterLibrary from "../effects/EmitterLibrary";
 import { Live } from "../effects/live";
@@ -471,7 +471,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
             </div>
           </div>
         ) : play ? (
-          <EffectStage info={play} alone={info} active={active && !library} busy={busy} again={!!open?.again} fit={fit} gone={fault} none={none} lacks={lacksDrawing(play)} seen={seen} off={off} hand={hand} place={setPlace} ends={ends} setEnds={setEnds} seeded={seeded} setSeeded={setSeeded} live={live} onBroken={() => setBroken(true)} />
+          <EffectStage info={play} alone={info} active={active && !library} busy={busy} again={!!open?.again} fit={fit} gone={fault} none={none} lacks={lacksDrawing(play)} unsure={edited || mayGoOn(play)} seen={seen} off={off} hand={hand} place={setPlace} ends={ends} setEnds={setEnds} seeded={seeded} setSeeded={setSeeded} live={live} onBroken={() => setBroken(true)} />
         ) : (
           !picked && (
             <div className="empty-page">
@@ -520,6 +520,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
               ended={ends != null}
               seeded={seeded}
               edited={edited}
+              unnamed={!!path && !!known?.get(path)?.unnamed}
               cut={off.length > 0}
               busy={busy}
               playAnyway={() => {

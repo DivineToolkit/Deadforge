@@ -40,7 +40,10 @@ pub fn prepare(bytes: &[u8]) -> Result<Prepared, VoiceError> {
 
 /// [`prepare`] for a file on disk.
 pub fn load_audio(path: &Path) -> Result<Prepared, VoiceError> {
-    let bytes = std::fs::read(path).map_err(|e| VoiceError(format!("{}: {e}", path.display())))?;
+    let bytes = std::fs::read(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => VoiceError(format!("{}: this sound file is not there any more. Pick it again from where it is now.", path.display())),
+        _ => VoiceError(format!("{}: {e}", path.display())),
+    })?;
     prepare(&bytes)
 }
 
@@ -93,6 +96,12 @@ mod tests {
 
     fn wire(sound: &Sound, key: &str) -> WireType {
         sound.ctrl().get(&Path::root().key("m_vSound").key(key)).unwrap().ty
+    }
+
+    #[test]
+    fn a_sound_file_that_is_gone_is_said_in_words() {
+        let said = load_audio(std::path::Path::new("no/such.mp3")).err().unwrap().to_string();
+        assert_eq!(said, "no/such.mp3: this sound file is not there any more. Pick it again from where it is now.");
     }
 
     #[test]

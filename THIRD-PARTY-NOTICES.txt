@@ -10,11 +10,11 @@ LAME and the two libraries that call it (mp3lame-sys, mp3lame-encoder) are cover
 Source code
 Deadforge: https://github.com/DivineToolkit/Deadforge
 The deadlock-toolkit libraries it is built with: https://github.com/DivineToolkit/deadlock-toolkit
-Each release is tagged in both repositories with its version number.
-This copy is Deadforge v0.2.0, built with deadlock-toolkit commit 2821297bbde3c9d4b5c3d441388327ad2b6eec8d.
+A Deadforge release is tagged v0.2.0 in the Deadforge repository. The toolkit has version numbers and tags of its own, so a toolkit tag never stands for a Deadforge version.
+This copy is Deadforge v0.2.0, built with deadlock-toolkit v0.1.0: commit 963a27de8663bd2a04dc9a42640a07593ee45b2c.
 
 To build Deadforge with a changed MP3 encoder (on Windows, with Rust, Node.js, pnpm and the Visual Studio C++ Build Tools):
-1. Clone both repositories at the release's tag, the toolkit as DTK/deadlock-toolkit beside the Deadforge folder.
+1. Clone Deadforge at the tag v0.2.0. Clone the toolkit as DTK/deadlock-toolkit beside the Deadforge folder, at the commit named above (the toolkit's own tag for that version is v0.1.0).
 2. Put the source of the library you change (mp3lame-sys, which contains LAME, or mp3lame-encoder) in a folder, with its name and version number as before.
 3. Add to Deadforge's Cargo.toml, naming that folder:
        [patch.crates-io]

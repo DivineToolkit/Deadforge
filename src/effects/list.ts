@@ -93,19 +93,21 @@ export type Narrow = {
   paths?: Set<string>;
   kind?: Kind;
   plays?: Plays;
+  /** Only what nothing in the game's files names. */
+  unnamed?: boolean;
 };
 
 /** Files whose path, hero or classes hold every word of the search, in any order. `known` is what the index says. */
 export function filterEffects(files: EffectFile[], search: string, onlyMod = false, narrow: Narrow = {}, known: Map<string, Known> | null = null): EffectFile[] {
   // A pasted name may end in `.vpcf`, `.vpcf_c` or use spaces for underscores.
   const words = search.toLowerCase().replace(/\\/g, "/").split(/\s+/).filter(Boolean);
-  const { hero, paths, kind, plays } = narrow;
-  if (!words.length && !onlyMod && !hero && !paths && !kind && !plays) return files;
+  const { hero, paths, kind, plays, unnamed } = narrow;
+  if (!words.length && !onlyMod && !hero && !paths && !kind && !plays && !unnamed) return files;
   return files.filter((f) => {
     if (onlyMod && !f.mod) return false;
     if ((hero && f.hero !== hero) || (paths && !paths.has(f.path))) return false;
     const about = known?.get(f.path);
-    if ((kind && !(about && isKind(about.classes, kind))) || (plays && about?.plays !== plays)) return false;
+    if ((kind && !(about && isKind(about.classes, kind))) || (plays && about?.plays !== plays) || (unnamed && !about?.unnamed)) return false;
     const text = `${f.path} ${f.hero ?? ""} ${f.also ?? ""}`.toLowerCase();
     return words.every((w) => text.includes(w) || (about != null && namesClass(w, about.classes)));
   });
@@ -122,6 +124,9 @@ export function effectGroup(f: EffectFile, within?: string): string {
   return `${top[0].toUpperCase()}${top.slice(1)}${SHARED}`;
 }
 
+/** How many of `paths` nothing in the game's files names. Each has its grade all the same. */
+export const countUnnamed = (paths: string[], known: Map<string, Pick<Known, "unnamed">> | null) => paths.filter((p) => known?.get(p)?.unnamed).length;
+
 /** The name of a file in words; one that would read as an opinion stays as the file has it. */
 export const inWords = (name: string) => (/_(bad|wrong|broken)$/.test(name) ? name : name.replace(/_/g, " "));
 export const effectName = (path: string) => inWords((path.split("/").pop() ?? path).replace(/\.vpcf(_c)?$/, ""));
@@ -129,6 +134,13 @@ export const effectFolder = (path: string) => path.split("/").slice(0, -1).join(
 
 /** The folder as the list says it: the app's own names say nothing. */
 export const shownFolder = (path: string) => (path.startsWith("particles/deadforge/") ? "made for your mod" : effectFolder(path));
+
+/** The same in two parts: the first gives way where both do not fit, so the last folder stays readable. */
+export function folderParts(path: string): [start: string, last: string] {
+  const folder = shownFolder(path);
+  const cut = folder.lastIndexOf("/");
+  return cut < 0 ? ["", folder] : [folder.slice(0, cut), folder.slice(cut)];
+}
 
 /** An ability or item without a name for players: "sprint" from "citadel_ability_sprint", "weapon" from "citadel_weapon_bull_set" */
 export const codeWords = (code: string) => (code.replace(/^citadel_(weapon)_\w+_set$/, "$1").replace(/^(citadel_)?(ability_|upgrade_)|^citadel_/, "") || code).replace(/_/g, " ");

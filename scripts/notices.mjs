@@ -107,13 +107,15 @@ function npm() {
 }
 
 /** The line that says what this copy was built from; `commit` is the toolkit's, null outside a git checkout. */
-export const builtFrom = (version, commit) =>
-  commit
-    ? `This copy is Deadforge v${version}, built with deadlock-toolkit commit ${commit}.`
-    : `This copy is Deadforge v${version}. It was built outside a git checkout, so the toolkit commit is not recorded here: use the toolkit's tag v${version}.`;
+export const builtFrom = (version, toolkit, commit) => {
+  const head = `This copy is Deadforge v${version}, built with deadlock-toolkit v${toolkit}`;
+  return commit
+    ? `${head}: commit ${commit}.`
+    : `${head}. It was built outside a git checkout, so the toolkit commit is not recorded here: use the toolkit's tag v${toolkit}.`;
+};
 
 /** `text` without the toolkit commit, which changes while the rest does not. */
-export const uncommitted = (text) => text.replace(/^(This copy is Deadforge v[\w.-]*\w).*$/m, "$1");
+export const uncommitted = (text) => text.replace(/^(This copy is Deadforge v[\w.-]*\w, built with deadlock-toolkit v[\w.-]*\w).*$/m, "$1");
 
 function headOf(dir) {
   if (!dir || !existsSync(join(dir, ".git"))) return null;
@@ -130,7 +132,10 @@ export function notices() {
   const all = [...crates(), ...npm()];
   const toolkit = all.find((p) => p.own && p.dir && relative(ROOT, p.dir).startsWith(".."));
   const { version } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-  const intro = handText("intro.txt").replace("{built-from}", builtFrom(version, headOf(toolkit && resolve(toolkit.dir, "../.."))));
+  const intro = handText("intro.txt")
+    .replace("{built-from}", builtFrom(version, toolkit?.version, headOf(toolkit && resolve(toolkit.dir, "../.."))))
+    .replaceAll("{app-tag}", `v${version}`)
+    .replaceAll("{toolkit-tag}", `v${toolkit?.version}`);
   // What the own crates of other folders ask to pass on.
   const passed = [...new Set(all.filter((p) => p.own && p.dir).map((p) => resolve(p.dir, "../../NOTICE")))].filter(existsSync);
   const parts = hand.parts.map((p) => ({ title: p.title, texts: p.texts.map(handText) }));

@@ -245,7 +245,7 @@ mod tests {
         // The extractor's way to a model asks no cache on disk.
         h.call("extractor_open", json!({ "path": f.game_vpk() })).ok();
         let v = View::new(extra::extractor(&h.state()).unwrap());
-        let gone = v.current("models/none.vmdl_c").unwrap_err().to_string();
+        let gone = crate::error::vpk_words(&v.current("models/none.vmdl_c").unwrap_err());
         let broken = ModelSession::open(b"no model", HAT, &VpkResolver(v)).err().unwrap().to_string();
         for (path, why) in [("models/none.vmdl_c", gone), (HAT, broken)] {
             assert_eq!(error(h.call("model_opening_glb", json!({ "path": path, "game": true }))), why);

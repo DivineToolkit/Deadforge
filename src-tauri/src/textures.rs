@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use dl_images::picture::TexturePreview;
 #[cfg(test)]
 pub(crate) use dl_images::retexture::opaque_users_refusal;
-use dl_images::retexture::{image, image_copies, material_alpha, material_picture, texture_alpha as plain_alpha, unpatched_copies};
+use dl_images::retexture::{fitted, image, image_copies, material_alpha, material_picture, texture_alpha as plain_alpha, unpatched_copies};
 use dl_images::retexture::{Copied, Imaged, Put, TexCards, TextureError};
 use dl_workspace::{Blob, View};
 use serde::Serialize;
@@ -21,6 +21,7 @@ impl From<TextureError> for AppError {
         match e {
             TextureError::Preview(e) => e.into(),
             TextureError::Unread(e) => e.into(),
+            TextureError::Texture { why, .. } if crate::error::not_held(&why).is_some() => why.into(),
             e => AppError::refused(e.to_string()),
         }
     }
@@ -28,7 +29,10 @@ impl From<TextureError> for AppError {
 
 /// The creator's image file at `path`.
 fn image_file(path: &str) -> Result<Blob, AppError> {
-    std::fs::read(path).map(Blob::from).map_err(|e| AppError::user(format!("{path}: {e}")))
+    std::fs::read(path).map(Blob::from).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => AppError::user(format!("{path}: this picture is not there any more. Pick it again from where it is now.")),
+        _ => AppError::user(format!("{path}: {e}")),
+    })
 }
 
 /// Shows the textures as they are now, here and in the viewer.
@@ -202,6 +206,9 @@ pub(crate) struct TexImage {
     png_height: u32,
     png_alpha: bool,
     pub(crate) transparent: f32,
+    /// The picture was of another shape and got clear space around it instead of being stretched.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    fitted: bool,
     /// The material made to show the picture's transparency, when it was opaque.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) material: Option<String>,
@@ -226,7 +233,12 @@ pub(crate) async fn texture_image<R: Runtime>(app: AppHandle<R>, path: String, p
 fn put_image(state: &AppState, path: String, png_path: &str, keep_shape: bool) -> Result<TexImage, AppError> {
     let (of, layers, e) = state.now()?;
     let v = view_of(layers, &e);
-    let png = image_file(png_path)?;
+    let mut png = image_file(png_path)?;
+    // What is kept is the padded one, so that it goes in the same way again.
+    let mut picked = None;
+    if let Some((padded, size)) = fitted(&v, &path, &png)? {
+        (png, picked) = (padded.into(), Some(size));
+    }
     let new = image(&v, &path, &png, keep_shape, e.mat_edits.get(&path).map(|x| &x.textures))?;
     let (copies, skipped) = (copy_edits(new.copies, &png), new.skipped);
     let also: Vec<String> = copies.iter().map(|(p, _)| p.clone()).collect();
@@ -237,10 +249,24 @@ fn put_image(state: &AppState, path: String, png_path: &str, keep_shape: bool) -
                 (mp.color_path.clone(), c.width, c.height, c.png_width, c.png_height, c.transparent);
             let written = put(state, of, |e| store_patch(e, &path, *mp, Some(png), copies))?;
             let material = written.contains(&path).then_some(path);
-            return Ok(TexImage { texture, also, skipped, width, height, png_width, png_height, png_alpha: true, transparent, material, written });
+            return Ok(TexImage {
+                texture,
+                also,
+                skipped,
+                width,
+                height,
+                png_width,
+                png_height,
+                png_alpha: true,
+                transparent,
+                fitted: false,
+                material,
+                written,
+            });
         }
         Imaged::Texture(texture, p) => (texture, p),
     };
+    let (png_width, png_height) = picked.unwrap_or((p.png_width, p.png_height));
     // The transparency put in before stays under an opaque picture.
     let alpha = !p.png_alpha && keep_shape && e.tex_edits.get(&texture).is_some_and(|x| x.alpha);
     let edit = TexEdit { picture: Some(png), alpha, ..TexEdit::new(p.vtex_c.into(), p.transparent) };
@@ -264,10 +290,11 @@ fn put_image(state: &AppState, path: String, png_path: &str, keep_shape: bool) -
         skipped,
         width: p.width,
         height: p.height,
-        png_width: p.png_width,
-        png_height: p.png_height,
+        png_width,
+        png_height,
         png_alpha: p.png_alpha,
         transparent: p.transparent,
+        fitted: picked.is_some(),
         material: None,
         written: vec![],
     })
@@ -450,12 +477,12 @@ mod tests {
         assert_eq!(h.call("texture_cards", json!({ "path": SKIN })).ok(), &none);
 
         let h = opened(&f);
-        let unread = |path: &str| crate::view(&h.state()).unwrap().current(path).unwrap_err().to_string();
+        let unread = |path: &str| crate::error::vpk_words(&crate::view(&h.state()).unwrap().current(path).unwrap_err());
         let (no_texture, no_material) = ("m/none.vtex_c", "m/none.vmat_c");
         for cmd in ["texture_alpha", "texture_image"] {
-            assert!(give(&h, cmd, SKIN, "gone.png").starts_with("gone.png: "), "{cmd}");
+            assert_eq!(give(&h, cmd, SKIN, "gone.png"), "gone.png: this picture is not there any more. Pick it again from where it is now.", "{cmd}");
             assert!(give(&h, cmd, SKIN, &junk).starts_with("Could not read this picture: "), "{cmd}");
-            assert_eq!(give(&h, cmd, no_texture, &whole), format!("{no_texture}: {}", unread(no_texture)), "{cmd}");
+            assert_eq!(give(&h, cmd, no_texture, &whole), unread(no_texture), "{cmd}");
             assert_eq!(give(&h, cmd, no_material, &whole), unread(no_material), "{cmd}");
         }
         assert_eq!(error(h.call("texture_cards", json!({ "path": no_material }))), unread(no_material));

@@ -1275,8 +1275,8 @@ fn off_identity(inv: &[f32; 12], p: [f64; 3], q: [f64; 4]) -> (f64, f64) {
     (rot, pos)
 }
 
-/// Every game model's bones, bind poses, skinned bones and hip balls for "Add physics". Counts and checksum are of the
-/// game build of 2026-12.
+/// Every game model's bones, bind poses, skinned bones and hip balls for "Add physics". Counts and checksum are of game
+/// build 27678042.
 #[test]
 #[ignore = "reads the installed game"]
 fn the_add_physics_page_reads_every_game_model_as_recorded() {
@@ -1325,8 +1325,8 @@ fn the_add_physics_page_reads_every_game_model_as_recorded() {
     }
     eprintln!("models {models}, bones {bones}, skinned {skinned} (all of them in {whole} models), hidden {hidden}, checksum {sum:#x}");
     eprintln!("{stored} mesh bones: the stored inverse bind pose off by {turned:.2e} in rotation, {moved:.2e} in position; hip balls {balls} in {hips} models, {size:.2}");
-    assert_eq!((models, bones, skinned, whole, hidden, stored, hips, balls), (258, 25_697, 18_564, 86, 16_288, 137_611, 31, 62));
-    assert_eq!(sum, 0x257b_cc41_142e_5fdb, "names, parents and what the list says of each bone");
+    assert_eq!((models, bones, skinned, whole, hidden, stored, hips, balls), (265, 25_781, 18_641, 92, 16_317, 137_706, 31, 62));
+    assert_eq!(sum, 0xefe4_ed2b_56aa_115b, "names, parents and what the list says of each bone");
     assert!(turned < 2e-4 && moved < 5e-3 && (size - 941.71).abs() < 0.5, "{turned} {moved} {size}");
 }
 

@@ -404,6 +404,10 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
           {pickFor && errLine}
           <input className="anim-search" placeholder="Search animations (idle, select, taunt…)" value={query} onChange={(e) => setQuery(e.target.value)} />
           <p className="muted small anim-note">{SOFTEN_HELP}</p>
+          <p className="muted small anim-note">
+            Only clips made for this hero's skeleton fit it. "Old format" ones are older animations kept inside the hero's model; picking
+            one turns it into a clip file in your mod. Clips marked additive only add motion on top of another pose.
+          </p>
           <div className="anim-clips">
             {groups.map((g) => (
               <Fragment key={g.title}>
@@ -460,16 +464,12 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
             ))}
             {!shown.length && <p className="muted small">{noClips ? "The game has no animation files made for this one, so there is nothing to pick here." : clips.length ? "No animation matches." : noGraphs && h?.unread?.length ? "Nothing to list: the hero's animation files could not be read." : "Reading the list of animations…"}</p>}
           </div>
-          <p className="muted small anim-note">
-            Only clips made for this hero's skeleton fit it. "Old format" ones are older animations kept inside the hero's model; picking
-            one turns it into a clip file in your mod. Clips marked additive only add motion on top of another pose.
-          </p>
         </div>
 
         <div className="vfx-card">
           <div className="step-head"><span className="step-n">5</span> Try it in the game</div>
           <p className="small" style={{ marginTop: 0 }}>
-            {edits ? `${edits} animation change${edits === 1 ? "" : "s"} waiting to be packed. ` : "Nothing changed yet. "}
+            {edits ? `${edits} animation change${edits === 1 ? "" : "s"} waiting to be packed. ` : "No animation changes yet. "}
             {edits > 0 && (
               <button className="link-btn" onClick={revertAll}>
                 <RotateCcw size={12} /> Undo all animation changes

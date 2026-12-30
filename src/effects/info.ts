@@ -342,6 +342,19 @@ export function lacksDrawing(info: EffectInfo | JointInfo): boolean {
   const lists = "members" in info ? shownMembers(info).flatMap((m) => m.lists) : info.lists;
   return lists.some((l) => l.name === "Renderers" && running([l], l.name).some((p) => p.state === "missing" && !sounds(p)));
 }
+/** After its end here the game may still show some of it: a part does not run here, or what it starts is not played. */
+export function mayGoOn(info: EffectInfo | JointInfo): boolean {
+  if (isLayer(info) || ("members" in info && info.missing.length > 0)) return true;
+  const lists = "members" in info ? shownMembers(info).flatMap((m) => m.lists) : info.lists;
+  return lists.some((l) => running([l], l.name).some((p) => p.state === "missing" && !sounds(p)));
+}
+/** What is said once it has ended. `byYou`: it was told to end. `unsure`: it was changed by hand or may go on in the game. */
+export function endedText({ seconds, byYou, unsure }: { seconds: number; byYou: boolean; unsure: boolean }): string {
+  const after = `after ${seconds.toFixed(2)} s`;
+  if (byYou) return `You ended it, and the preview is over ${after}.`;
+  return unsure ? `The preview has ended, ${after}.` : `It has ended, ${after}. The game shows nothing more of it either.`;
+}
+
 /** What is said while nothing of an effect is drawn that draws at other moments. `best`: the second that shows most, if known.
  *  `lacks`: the game may draw now what is missing here. `changed`: parts are off or points moved, so it may never show. */
 export function quietText({ best, playing, lacks, changed }: { best: number | null; playing: boolean; lacks: boolean; changed: boolean }): string {

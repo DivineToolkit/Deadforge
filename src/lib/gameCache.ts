@@ -1,7 +1,7 @@
 // The game cache: pictures and ready-made models of the whole game on disk (see cache.rs).
 import { call, showError } from "./call";
 import type { CacheInfo, CacheMode } from "./commands.gen";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "./listen";
 import { useSyncExternalStore } from "react";
 import { drawModel } from "../components/modelThumb";
 import { toast } from "./toast";
@@ -17,7 +17,7 @@ let info: CacheInfo | null = null;
 let worked = false;
 const subs = new Set<() => void>();
 const set = (i: CacheInfo) => {
-  if (i.error && i.error !== info?.error) toast(`Preloading the game stopped: ${i.error}`);
+  if (i.error && i.error !== info?.error) toast(/^The preload /.test(i.error) ? i.error : `Preloading the game stopped: ${i.error}`);
   // Only after it really made something, not at every start.
   if (i.running && i.done < i.total) worked = true;
   else if (!i.running && worked) {
@@ -35,17 +35,20 @@ const subscribe = (f: () => void) => {
 export const useCache = () => useSyncExternalStore(subscribe, () => info);
 
 let doing: Doing = null;
+let asked = 0;
 export const useDoing = () => useSyncExternalStore(subscribe, () => doing);
 const during = async (what: Doing, answer: Promise<void>) => {
   const say = (d: Doing) => {
     doing = d;
     subs.forEach((f) => f());
   };
+  const mine = ++asked;
   say(what);
   try {
     await answer;
   } finally {
-    say(null);
+    // Something else may have been asked for meanwhile.
+    if (mine === asked) say(null);
   }
 };
 
@@ -73,6 +76,8 @@ async function draw() {
   }
 }
 
+const later = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+
 /** Read how it stands, and go on with what is missing (after a game update, say), unless it was paused. */
 export async function beginCache() {
   await listen<CacheInfo>("game-cache", (e) => {
@@ -82,7 +87,7 @@ export async function beginCache() {
   });
   set(await call("cache_info"));
   // Not while the app is still starting.
-  if (info?.mode && info.mode !== "off" && info.game) setTimeout(() => void run(call("cache_start", { mode: null, launch: true })), 4000);
+  if (info?.mode && info.mode !== "off" && info.game) await during("checking", later(4000).then(() => (doing === "checking" ? run(call("cache_start", { mode: null, launch: true })) : undefined)));
 }
 
 const run = async (answer: Promise<CacheInfo>) => {
@@ -95,5 +100,7 @@ const run = async (answer: Promise<CacheInfo>) => {
 };
 export const startCache = (mode?: CacheMode) => run(call("cache_start", { mode: mode ?? null, launch: false }));
 export const stopCache = () => during("pausing", run(call("cache_stop")));
+/** What is made stays, and is still used. */
+export const turnOffCache = () => during("turning off", startCache("off"));
 export const deleteCache = () => during("deleting", run(call("cache_delete")));
-export const moveCache = (folder: string | null) => run(call("cache_folder", { folder }));
+export const moveCache = (folder: string | null) => during("moving", run(call("cache_folder", { folder })));

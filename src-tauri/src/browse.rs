@@ -119,13 +119,19 @@ fn set_game(state: &State<AppState>, path: Option<&Path>) -> Result<SearchResult
     Ok(result)
 }
 
-/// Files whose path holds every word of `query`, of the types `exts`; `game` = the game's files too.
+/// Files whose path holds every word of `query`, or of `also`, of the types `exts`; `game` = the game's files too.
 #[tauri::command]
-pub(crate) async fn search_vpk<R: Runtime>(app: AppHandle<R>, query: String, exts: Option<Vec<String>>, game: Option<bool>) -> Result<SearchResult, AppError> {
+pub(crate) async fn search_vpk<R: Runtime>(
+    app: AppHandle<R>,
+    query: String,
+    also: Option<String>,
+    exts: Option<Vec<String>>,
+    game: Option<bool>,
+) -> Result<SearchResult, AppError> {
     run_blocking(move || {
         let state = app.state::<AppState>();
         let layers = open_archive(&state)?;
-        let mut found = dl_workspace::search(&layers, &query, exts.as_deref(), game == Some(true));
+        let mut found = dl_workspace::search_either(&layers, &query, also.as_deref(), exts.as_deref(), game == Some(true));
         found.layers.mod_path = backups::opened_path(&state, &layers).display().to_string();
         Ok::<_, AppError>(found)
     })

@@ -222,7 +222,7 @@ test("a cast, a seed and a control point count once the typed number is done", a
 
 test("what is no cast is not taken, and neither is a text that Escape or another value ends", async () => {
   const f = await cast();
-  for (const text of ["", "0", "10000", "abc"]) {
+  for (const text of ["", " ", "abc"]) {
     await type(text);
     await leave();
     assert.deepEqual([f.put, String(field().value)], [[], "5"], text);
@@ -239,6 +239,20 @@ test("what is no cast is not taken, and neither is a text that Escape or another
   await f.done();
 });
 
+test("a cast takes every number of the game, and the nearest one of any other", async () => {
+  const f = await cast();
+  for (const [text, takes] of [["10,000", 10000], ["4294967295", 4294967295], ["0", 1], ["4,294,967,296", 4294967295], ["-3", 1], ["1e99", 4294967295]]) {
+    await type(text);
+    await leave();
+    assert.deepEqual([f.put.at(-1), String(field().value)], [takes, String(takes)], text);
+  }
+  await press("ArrowUp");
+  assert.deepEqual([f.put.length, String(field().value)], [6, "4294967295"], "there is none after the last");
+  await press("ArrowDown");
+  assert.equal(f.put.at(-1), 4294967294);
+  await f.done();
+});
+
 test("the list says how many tests of the developers it leaves out", async () => {
   globalThis.ResizeObserver = class { observe() {} disconnect() {} };
   const files = ["particles/a.vpcf_c", "particles/a_test.vpcf_c", "particles/b_test.vpcf_c"].map((path) => ({ path, mod: false }));
@@ -251,4 +265,46 @@ test("the list says how many tests of the developers it leaves out", async () =>
   assert.match(box.title, /^Also lists 2 tests/);
   assert.match([box.children].flat(2).join(""), /Show the developers' tests too \(2\)$/);
   await act(() => at.unmount());
+});
+
+test("the list marks what nothing in the game's files names, beside its grade", async () => {
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  const files = ["particles/a.vpcf_c", "particles/b.vpcf_c"].map((path) => ({ path, mod: false }));
+  const known = new Map(files.map(({ path }, i) => [path, { classes: [], plays: "alike", parents: [], homes: [], unnamed: !i }]));
+  const grades = { of: new Map(files.map((f) => [f.path, "exact"])), step: 0, isRunning: false, fault: null, subscribe: () => () => {}, time: () => null };
+  const at = root();
+  drawn = [];
+  await act(() => at.render(React.createElement(EffectList, { files, picked: null, onPick() {}, search: "", setSearch() {}, known, indexFault: null, read: null, abilities: [], heroes: {}, grades, grade: null, library() {}, make() {} })));
+  await act(() => drawn.findLast((d) => d.type === "button" && "aria-expanded" in d.props).props.onClick());
+  const text = (d) => [d.props.children].flat(9).join("");
+  const tags = drawn.filter((d) => d.type === "span" && d.props.className === "tag");
+  assert.deepEqual([...new Set(tags.map(text))], ["not named"]);
+  assert.match(tags[0].props.title, /^Nothing in the game's files names it: .* does not prove/);
+  const options = drawn.filter((d) => d.type === "option").map(text);
+  assert.ok(options.includes("Exact (2)"), "the grades count it as before");
+  assert.ok(options.includes("Not named by the game (1)"), options.join());
+  assert.ok(drawn.some((d) => d.type === "span" && text(d) === "1 of them not named"));
+  await act(() => at.unmount());
+});
+
+test("every count of the list is of what it shows, with a search too", async () => {
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  const files = ["particles/a.vpcf_c", "particles/b.vpcf_c", "particles/b_two.vpcf_c", "particles/b_test.vpcf_c"].map((path) => ({ path, mod: false }));
+  const known = new Map(files.map(({ path }) => [path, { classes: [], plays: "alike", parents: [], homes: [], unnamed: path !== "particles/b.vpcf_c" }]));
+  const grades = { of: new Map(files.map((f) => [f.path, "exact"])), step: 0, isRunning: false, fault: null, subscribe: () => () => {}, time: () => null };
+  const text = (d) => [d.props.children].flat(9).join("");
+  const said = async (search) => {
+    const at = root();
+    drawn = [];
+    await act(() => at.render(React.createElement(EffectList, { files, picked: null, onPick() {}, search, setSearch() {}, known, indexFault: null, read: null, abilities: [], heroes: {}, grades, grade: null, library() {}, make() {} })));
+    const { onClick } = drawn.findLast((d) => d.type === "button" && "aria-expanded" in d.props).props;
+    drawn = [];
+    await act(() => onClick());
+    const all = drawn.filter((d) => ["span", "option"].includes(d.type)).map(text).filter((s) => /effects?( found)?$|of them|^Exact|^Not named by/.test(s));
+    await act(() => at.unmount());
+    return [...new Set(all)];
+  };
+  assert.deepEqual(await said(""), ["Not named by the game (2)", "Exact (3)", "3 effects", "2 of them not named"], "without the test of the developers");
+  assert.deepEqual(await said("b"), ["Not named by the game (2)", "Exact (3)", "3 effects found", "2 of them not named"]);
+  assert.deepEqual(await said("b_test"), ["Not named by the game (1)", "Exact (1)", "1 effect found", "1 of them not named"]);
 });

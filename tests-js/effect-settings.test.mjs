@@ -9,7 +9,7 @@ test("a plain line is short and has no full stop", () => {
 });
 
 test("a field's name loses its prefix", () => {
-  const all = { m_flRadiusMin: "Radius min", m_nControlPointNumber: "Control point number", m_bNormalizedInput: "Normalized input", m_LocalVelocity: "Local velocity", m_flUVScale: "UV scale", m_vecCP1Pos: "CP1 pos", m_x: "X" };
+  const all = { m_flRadiusMin: "Radius min", m_nControlPointNumber: "Control point number", m_bNormalizedInput: "Normalized input", m_LocalVelocity: "Local velocity", m_flUVScale: "UV scale", m_vecCP1Pos: "Control point 1 pos", m_nOutputCP: "Output control point", m_nCPEndPnt: "Control point end point", m_nCPPnt: "Control point", m_bUseRandomCPs: "Use random control points", m_nCPSnapshot: "Snapshot at control point", m_x: "X" };
   for (const [field, name] of Object.entries(all)) assert.equal(fieldName(field), name);
   assert.equal(fieldName("m_nOutputField"), "Sets");
 });

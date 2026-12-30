@@ -5,12 +5,12 @@ import FindBox from "../components/FindBox";
 import { usePane } from "../components/PaneGrip";
 import GroupList, { type ListItem } from "../components/GroupList";
 import { toggleStar, useMarks } from "../lib/marks";
-import { timeLeft } from "../lib/cacheText";
-import type { CacheInfo } from "../lib/commands.gen";
+import { rangeLeft } from "../lib/cacheText";
 import { memory, remember } from "../lib/settings";
-import { abilityLabels, effectGroup, effectName, filterEffects, isTest, joinNamed, MY_MOD, OUTSIDE, SHARED, shownFolder, withoutTests, type EffectFile } from "./list";
+import { abilityLabels, countUnnamed, effectGroup, effectName, filterEffects, folderParts, isTest, joinNamed, MY_MOD, OUTSIDE, SHARED, shownFolder, withoutTests, type EffectFile } from "./list";
 import Still from "./Still";
 import { countGrades, GRADES, type Grade, type Grades } from "./grades";
+import { UNNAMED_WHY } from "./remarks";
 import { KINDS, readText, type Ability, type Kind, type Known, type Plays } from "./tree";
 import { grouped } from "../lib/numbers";
 
@@ -58,6 +58,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
   const [recent, setRecent] = useState(opened);
   const [pictures, setPictures] = useState(() => memory().effectPictures !== false);
   const [graded, setGraded] = useState<Grade | "">("");
+  const [onlyUnnamed, setOnlyUnnamed] = useState(false);
   useSyncExternalStore(grades.subscribe, () => grades.step);
   const gradeOf = grades.of;
   /** The developers' tries and what the game gives no name are listed too. */
@@ -80,27 +81,32 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
         {label} ({many.get(code)})
       </option>
     ));
+  const matches = useMemo(() => {
+    const all = filterEffects(listed, search, mine, {}, known);
+    if (shown !== "stars" && shown !== "recent") return all;
+    // In the order they were starred or opened.
+    const at = new Map((shown === "stars" ? stars : recent).map((p, i) => [p, i]));
+    return all.filter((f) => at.has(f.path)).sort((a, b) => at.get(a.path)! - at.get(b.path)!);
+  }, [listed, search, mine, known, shown, stars, recent]);
   const found = useMemo(() => {
     const one = offered.find((a) => a.code === ability);
     // An ability may start effects of another hero's folder.
-    const narrow = { hero: one ? undefined : hero || undefined, paths: one && new Set(one.effects), kind: kind || undefined, plays: plays || undefined };
-    const all = filterEffects(listed, search, mine, narrow, known);
-    const right = graded ? all.filter((f) => gradeOf.get(f.path) === graded) : all;
-    if (shown !== "stars" && shown !== "recent") return right;
-    // In the order they were starred or opened.
-    const at = new Map((shown === "stars" ? stars : recent).map((p, i) => [p, i]));
-    return right.filter((f) => at.has(f.path)).sort((a, b) => at.get(a.path)! - at.get(b.path)!);
-  }, [listed, search, mine, offered, ability, hero, kind, plays, known, shown, stars, recent, graded, gradeOf]);
+    const narrow = { hero: one ? undefined : hero || undefined, paths: one && new Set(one.effects), kind: kind || undefined, plays: plays || undefined, unnamed: onlyUnnamed };
+    const all = filterEffects(matches, "", false, narrow, known);
+    return graded ? all.filter((f) => gradeOf.get(f.path) === graded) : all;
+  }, [matches, offered, ability, hero, kind, plays, onlyUnnamed, known, graded, gradeOf]);
   // As many as the list shows with nothing else chosen.
-  const counts = useMemo(() => countGrades(listed.map((f) => f.path), gradeOf), [listed, gradeOf]);
+  const counts = useMemo(() => countGrades(matches.map((f) => f.path), gradeOf), [matches, gradeOf]);
+  const leftOver = useMemo(() => countUnnamed(matches.map((f) => f.path), known), [matches, known]);
+  const shownLeftOver = useMemo(() => countUnnamed(found.map((f) => f.path), known), [found, known]);
   const done = useMemo(() => countGrades(files.map((f) => f.path), gradeOf).all, [files, gradeOf]);
   const time = grades.time();
-  const left = !grades.isRunning ? "" : time ? timeLeft({ running: true, time } as CacheInfo) : "working out how long it takes";
+  const left = !grades.isRunning ? "" : time ? rangeLeft(time) : "working out how long it takes";
   const from = useMemo(() => {
     const one = offered.find((a) => a.code === ability);
     return one && abilities.filter((a) => a.code === one.code || (!!a.name && a.name === one.name)).map((a) => a.code);
   }, [offered, abilities, ability]);
-  const isNarrow = !!(hero || ability || kind || plays || graded);
+  const isNarrow = !!(hero || ability || kind || plays || graded || onlyUnnamed);
   // Below one hero: by ability.
   const abilityOf = useMemo(() => new Map(hero ? offered.filter((a) => a.name).flatMap((a) => a.effects.map((p) => [p, a.name!] as const)) : []), [offered, hero]);
   const items = useMemo(
@@ -111,15 +117,35 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
           name: effectName(f.path),
           title: f.path,
           group: shown === "recent" || shown === "stars" ? "" : effectGroup(f, hero ? (abilityOf.get(f.path) ?? `Other ${hero} effects`) : undefined),
-          sub: [f.hero, shownFolder(f.path)].filter(Boolean).join(" · "),
-          tags: f.mod ? <span className="tag warn">mod</span> : undefined,
+          sub: (
+            <span className="efx-where">
+              {f.hero && <b>{f.hero}</b>}
+              <span className="efx-folder">
+                {folderParts(f.path).map((part, i) => (
+                  <span key={i}>
+                    <bdi>{part}</bdi>
+                  </span>
+                ))}
+              </span>
+            </span>
+          ),
+          tags: (
+            <>
+              {f.mod && <span className="tag warn">mod</span>}
+              {known?.get(f.path)?.unnamed && !onlyUnnamed && (
+                <span className="tag" title={UNNAMED_WHY}>
+                  not named
+                </span>
+              )}
+            </>
+          ),
         }),
       ),
-    [found, shown, hero, abilityOf],
+    [found, shown, hero, abilityOf, known, onlyUnnamed],
   );
   // Heroes first, then what no hero owns.
   const shared = useMemo(() => [...[...new Set(items.map((i) => i.group))].filter((g) => g.endsWith(SHARED)).sort((a, b) => a.localeCompare(b)), OUTSIDE], [items]);
-  const hidden = [kind, plays, graded, internal].filter(Boolean).length;
+  const hidden = [kind, plays, graded, onlyUnnamed, internal].filter(Boolean).length;
   const tabs: [Tab, string, string][] = [
     ["all", "All", "Every effect"],
     ["stars", `Starred${stars.length ? ` ${stars.length}` : ""}`, "The effects you gave a star"],
@@ -176,6 +202,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
               setKind("");
               setPlays("");
               setGraded("");
+              setOnlyUnnamed(false);
             }}
           >
             Clear filters
@@ -197,8 +224,14 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
           <option value="partly">Some parts missing</option>
           <option value="nothing">Nothing to see yet</option>
         </select>
+        <select className="efx-wide" aria-label="Whether the game names it" disabled={!known} title={known ? UNNAMED_WHY : "Reading what the effects are made of…"} value={onlyUnnamed ? "unnamed" : ""} onChange={(e) => setOnlyUnnamed(e.target.value === "unnamed")}>
+          <option value="">Named by the game or not</option>
+          <option value="unnamed">
+            Not named by the game ({grouped(leftOver)})
+          </option>
+        </select>
         {done > 0 && (
-          <select className="efx-grade" aria-label="How alike the game it plays" title="How the whole effect plays, with everything it starts" value={graded} onChange={(e) => setGraded(e.target.value as Grade | "")}>
+          <select className="efx-wide" aria-label="How alike the game it plays" title="How the whole effect plays, with everything it starts" value={graded} onChange={(e) => setGraded(e.target.value as Grade | "")}>
             <option value="">Any grade</option>
             {(Object.keys(GRADES) as Grade[]).map((g) => (
               <option key={g} value={g}>
@@ -242,12 +275,13 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
       {grades.fault && <p className="efx-none small vfx-err">The effects could not be graded: {grades.fault}</p>}
       {indexFault && <p className="efx-none small vfx-err">{indexFault}</p>}
       <div className="efx-count muted small">
-        <span>{found.length === files.length ? `${grouped(files.length)} effects` : `${grouped(found.length)} of ${grouped(files.length)} effects`}</span>
+        <span>{search.trim() ? `${grouped(found.length)} ${found.length === 1 ? "effect" : "effects"} found` : found.length === listed.length ? `${grouped(listed.length)} effects` : `${grouped(found.length)} of ${grouped(listed.length)} effects`}</span>
         {!known && !indexFault && files.length > 0 && (
           <span className="efx-reading" title="The filters below the search, class names and “Started by” work once this is done">
             <Loader2 size={11} className="spin" /> reading parts…{readText(read)}
           </span>
         )}
+        {shownLeftOver > 0 && !onlyUnnamed && <span title={UNNAMED_WHY}>{grouped(shownLeftOver)} of them not named</span>}
       </div>
       <GroupList
         label="Effects"

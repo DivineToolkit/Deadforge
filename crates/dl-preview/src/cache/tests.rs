@@ -382,7 +382,7 @@ fn a_tidy_that_fails_leaves_the_cache_as_it_was() {
         std::fs::create_dir(folder.join(blocked)).unwrap();
         let c = cache_in(&d);
         let e = c.open_writer().unwrap_err().to_string();
-        assert!(e.starts_with("could not tidy the cache"), "{e}");
+        assert!(e.starts_with("The preload could not be tidied"), "{e}");
         assert_eq!(get(&c).unwrap(), b"hello");
         std::fs::remove_dir(folder.join(blocked)).unwrap();
         assert!(!folder.join("data.new").exists() && !folder.join("index.new").exists());
@@ -410,7 +410,7 @@ fn nothing_is_written_after_a_failed_write() {
     // The bytes go in, the line of the index does not.
     held(&c.writer).as_mut().unwrap().index = File::open(d.join("game cache/index.txt")).unwrap();
     let e = c.put("cut".into(), b"half", vec![]).unwrap_err().to_string();
-    assert!(e.starts_with("could not write the cache"), "{e}");
+    assert!(e.starts_with("The preload could not be written"), "{e}");
     assert_eq!(c.put("after".into(), b"lost", vec![]).unwrap_err().to_string(), "stopped");
     assert_eq!(held(&c.error).as_ref(), Some(&e), "the reason stays");
     let c = cache_in(&d);
@@ -540,7 +540,7 @@ fn a_filling_ends_as_done_failed_or_stopped() {
     c.wipe().unwrap();
     let filling = start(&c).unwrap();
     held(&c.writer).as_mut().unwrap().index = File::open(d.join("game cache/index.txt")).unwrap();
-    assert!(matches!(filling.run(&go_on), Ended::Failed(e) if e.starts_with("could not write the cache")));
+    assert!(matches!(filling.run(&go_on), Ended::Failed(e) if e.starts_with("The preload could not be written")));
 
     c.wipe().unwrap();
     assert_eq!(start(&c).unwrap().run(&|_, _| ControlFlow::Break(())), Ended::Stopped);
@@ -560,7 +560,7 @@ fn the_choice_and_the_folder_are_kept() {
     assert!(c.start(|| -> Result<_, CacheError> { panic!("not asked for") }).unwrap().is_none());
     c.choose(CacheMode::Pictures).unwrap();
     assert_eq!(Cache::new(HOST).info(true).mode, Some(CacheMode::Pictures));
-    assert_eq!(c.move_to(Some(&settings_in().join("gone"))).unwrap_err().to_string(), "that folder is not there");
+    assert_eq!(c.move_to(Some(&settings_in().join("gone"))).unwrap_err().to_string(), "That folder is not there.");
     let d = scratch("df_cache_moved");
     c.move_to(Some(&d)).unwrap();
     assert_eq!(c.dir(), d.join("Deadforge").join("game cache"));
@@ -575,6 +575,163 @@ fn the_choice_and_the_folder_are_kept() {
     assert_eq!(Cache::new(HOST).info(false).mode, Some(CacheMode::Off));
     std::fs::remove_dir_all(settings_in()).unwrap();
     std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// A cache in the folder `old`, with something kept.
+fn filled(d: &Path, settings: fn() -> PathBuf) -> (Cache, PathBuf) {
+    let c = Cache::new(Host { settings, folder: settings, color_texture: |_| None });
+    let old = d.join("old");
+    std::fs::create_dir(&old).unwrap();
+    c.move_to(Some(&old)).unwrap();
+    c.open_writer().unwrap();
+    c.put("k".into(), b"hello", vec![]).unwrap();
+    *held(&c.writer) = None;
+    (c, old.join("Deadforge").join("game cache"))
+}
+
+#[test]
+fn a_folder_that_takes_no_files_costs_nothing() {
+    let settings: fn() -> PathBuf = || settings_in().with_extension("refused");
+    let d = scratch("df_cache_refused");
+    let (c, dir) = filled(&d, settings);
+    let kept = || (c.dir() == dir, store::size(&dir) > 0, reading(&c.store).bytes("k"));
+    let all = (true, true, Some(b"hello".to_vec()));
+    let new = d.join("new");
+    std::fs::create_dir(&new).unwrap();
+    // A file is where its folder would be.
+    std::fs::write(new.join("Deadforge"), "").unwrap();
+    let refused = c.move_to(Some(&new)).unwrap_err();
+    assert!(refused.to_string().starts_with("Deadforge cannot write to that folder, so nothing was changed: "), "{refused}");
+    assert_eq!(kept(), all);
+    std::fs::remove_file(new.join("Deadforge")).unwrap();
+    // Too small a drive.
+    let small = c.check(&new.join("Deadforge").join("game cache"), u64::MAX).unwrap_err().to_string();
+    assert!(small.starts_with("There is not enough space on that drive, so nothing was changed: the preload needs "), "{small}");
+    assert_eq!(std::fs::read_dir(&new).unwrap().count(), 0, "a look leaves nothing behind");
+    // The choice cannot be saved.
+    let part = settings().join("cache.json.part");
+    std::fs::create_dir(&part).unwrap();
+    assert!(c.move_to(Some(&new)).is_err());
+    assert_eq!(kept(), all);
+    std::fs::remove_dir(&part).unwrap();
+    c.move_to(Some(&new)).unwrap();
+    assert_eq!((c.dir(), dir.exists()), (new.join("Deadforge").join("game cache"), false));
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::remove_dir_all(settings()).unwrap();
+}
+
+#[test]
+fn a_move_takes_the_empty_folder_it_made_along() {
+    let settings: fn() -> PathBuf = || settings_in().with_extension("emptied");
+    let d = scratch("df_cache_emptied");
+    let (c, dir) = filled(&d, settings);
+    let old = dir.parent().unwrap();
+    let to = |name: &str| {
+        let new = d.join(name);
+        std::fs::create_dir_all(&new).unwrap();
+        c.move_to(Some(&new)).unwrap();
+        c.open_writer().unwrap();
+        *held(&c.writer) = None;
+        new.join("Deadforge")
+    };
+    let second = to("second");
+    assert_eq!((old.exists(), d.join("old").exists()), (false, true), "only what was made for it goes");
+    // Something else is in it.
+    std::fs::write(second.join("mine.txt"), "").unwrap();
+    let theirs = d.join("third").join("Deadforge");
+    std::fs::create_dir_all(&theirs).unwrap();
+    assert_eq!(to("third"), theirs);
+    assert!(second.join("mine.txt").exists());
+    // The user had this one before.
+    to("fourth");
+    assert_eq!((theirs.exists(), theirs.join("game cache").exists()), (true, false));
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::remove_dir_all(settings()).unwrap();
+}
+
+#[test]
+fn a_move_never_removes_a_link() {
+    let settings: fn() -> PathBuf = || settings_in().with_extension("linked");
+    let usual: fn() -> PathBuf = || settings_in().with_extension("linked").join("Deadforge");
+    let d = scratch("df_cache_linked");
+    let folder = |name: &str| {
+        let p = d.join(name);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    };
+    let junction = |link: &Path, to: &Path| {
+        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(to).output();
+        made.is_ok_and(|o| o.status.success())
+    };
+    let is_link = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink());
+    std::fs::create_dir_all(settings()).unwrap();
+    let behind = folder("behind");
+    std::fs::write(behind.join("mine.txt"), "").unwrap();
+    if junction(&usual(), &behind) {
+        let c = Cache::new(Host { settings, folder: usual, color_texture: |_| None });
+        let first = folder("first");
+        c.move_to(Some(&first)).unwrap();
+        assert!(is_link(&usual()) && behind.join("mine.txt").exists());
+        // The files themselves are behind one, in an empty folder.
+        let files = folder("first/Deadforge").join("game cache");
+        assert!(junction(&files, &folder("empty")));
+        c.move_to(Some(&folder("second"))).unwrap();
+        assert!(is_link(&files));
+        // What this one leads to is gone.
+        let lost = folder("third").join("Deadforge");
+        assert!(junction(&lost, &folder("gone")));
+        std::fs::remove_dir(d.join("gone")).unwrap();
+        assert!(c.move_to(Some(&d.join("third"))).is_err() && is_link(&lost));
+    } else {
+        eprintln!("no link can be made here");
+    }
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::remove_dir_all(settings()).unwrap();
+}
+
+#[test]
+fn old_files_that_stay_do_not_keep_the_old_folder() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let settings: fn() -> PathBuf = || settings_in().with_extension("left");
+    let d = scratch("df_cache_left");
+    let (c, dir) = filled(&d, settings);
+    let open = File::options().read(true).share_mode(1).open(dir.join("index.txt")).unwrap();
+    let left = c.move_to(Some(&d)).unwrap_err().to_string();
+    assert!(left.starts_with("The folder is changed, but the old files could not be deleted: "), "{left}");
+    assert_eq!(c.dir(), d.join("Deadforge").join("game cache"));
+    drop((open, c));
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::remove_dir_all(settings()).unwrap();
+}
+
+#[test]
+fn the_folder_it_is_in_can_be_picked_by_any_name() {
+    let settings: fn() -> PathBuf = || settings_in().with_extension("same");
+    let d = scratch("df_cache_same");
+    let (c, dir) = filled(&d, settings);
+    let spelled = |p: &Path| {
+        let p = p.display().to_string();
+        [p.clone(), format!("{p}\\"), p.to_uppercase(), p.to_lowercase(), p.replace('\\', "/"), format!("{p}\\.")]
+    };
+    for up in dir.ancestors().take(3) {
+        for name in spelled(up) {
+            c.move_to(Some(Path::new(&name))).unwrap();
+            assert_eq!((c.dir(), store::size(&dir) > 0), (dir.clone(), true), "{name}");
+        }
+    }
+    // Nor is one made for it elsewhere put into itself.
+    let other = d.join("Deadforge").join("game cache");
+    std::fs::create_dir_all(&other).unwrap();
+    c.move_to(Some(&other)).unwrap();
+    assert_eq!(c.dir(), other);
+    // The usual place, picked by hand.
+    c.move_to(None).unwrap();
+    let usual = c.dir();
+    std::fs::create_dir_all(&usual).unwrap();
+    c.move_to(Some(&settings())).unwrap();
+    assert_eq!((c.dir(), c.config().folder), (usual, None));
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::remove_dir_all(settings()).unwrap();
 }
 
 #[test]
@@ -645,6 +802,30 @@ fn a_choice_that_cannot_be_written_leaves_the_old_one() {
 }
 
 #[test]
+fn turning_off_stops_it_also_when_that_cannot_be_saved() {
+    let settings: fn() -> PathBuf = || settings_in().with_extension("off");
+    let d = scratch("df_cache_off");
+    // Only the window can draw the model, so it never ends by itself.
+    let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &[("a/x.vmdl_c", b"model")]), None));
+    let c = Arc::new(Cache::new(Host { settings, folder: settings, color_texture: |_| None }));
+    c.choose(CacheMode::Pictures).unwrap();
+    let filling = c.start(|| Ok::<_, CacheError>(l.clone())).unwrap().unwrap();
+    std::fs::create_dir(settings().join("cache.json.part")).unwrap();
+    std::thread::scope(|s| {
+        let ended = s.spawn(|| filling.run(&|_, _| ControlFlow::Continue(())));
+        until(|| c.total.load(Relaxed) == 1);
+        let failed = c.choose(CacheMode::Off).is_err();
+        let running = *held(&c.running);
+        c.halt();
+        assert_eq!((failed, running, ended.join().unwrap()), (true, false, Ended::Stopped));
+    });
+    assert_eq!(c.info(true).mode, Some(CacheMode::Pictures));
+    drop((c, l));
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::remove_dir_all(settings()).unwrap();
+}
+
+#[test]
 fn a_pause_holds_until_the_user_goes_on() {
     let d = scratch("df_cache_pause");
     let home = d.join("home");
@@ -693,8 +874,18 @@ fn a_pause_holds_until_the_user_goes_on() {
     assert_eq!((counts(&c), counts(&open()), open().is_paused()), ((0, 2), (0, 2), true));
     // Neither paused nor running.
     run(&c, &|| c.halt());
+    c.move_to(Some(&other)).unwrap();
+    assert_eq!(counts(&c), (1, 2), "it is there already");
     c.move_to(None).unwrap();
     assert_eq!((counts(&c), c.is_paused()), ((0, 2), false));
+    // Turned off: it ends and is not paused, and what is made stays.
+    run(&c, &|| c.choose(CacheMode::Off).unwrap());
+    assert_eq!((open().info(true).mode, c.is_paused(), open().is_paused()), (Some(CacheMode::Off), false, false));
+    c.choose(CacheMode::Pictures).unwrap();
+    let again = open();
+    again.count(&l);
+    assert_eq!(counts(&again), (1, 2), "it goes on from there");
+    drop(again);
     c.delete().unwrap();
     assert!(!c.is_paused() && !open().is_paused());
     assert_eq!((counts(&c), counts(&open())), ((0, 0), (0, 0)));

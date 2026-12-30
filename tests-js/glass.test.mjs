@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,7 +48,8 @@ async function drawn(entry) {
     server?.closeAllConnections();
     server?.close();
     if (child && child.exitCode === null) await new Promise((ok) => (child.once("exit", ok), child.kill()));
-    rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+    // The browser's crash handler may still write there; what is left of a temp folder fails no test.
+    await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }).catch(() => {});
   }
 }
 

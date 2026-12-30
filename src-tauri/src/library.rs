@@ -231,6 +231,33 @@ mod tests {
     }
 
     #[test]
+    fn a_split_mod_is_as_large_as_its_files_together() {
+        let f = Files::new();
+        let on = f.addons();
+        s2_vpk::write_vpk(on.join("pak07_dir.vpk"), &[("a.txt".into(), vec![1; 10])]).unwrap();
+        std::fs::write(on.join("pak07_000.vpk"), vec![2; 1000]).unwrap();
+        std::fs::write(on.join("pak08_000.vpk"), vec![3; 500]).unwrap();
+        let list = std::fs::metadata(on.join("pak07_dir.vpk")).unwrap().len();
+        let reply = Harness::new().call("library_scan", json!({ "gameVpk": on.parent().unwrap().join("pak01_dir.vpk") }));
+        let got = reply.ok();
+        let paks = got["paks"].as_array().unwrap();
+        assert_eq!((paks.len(), paks[0]["bytes"].as_u64()), (1, Some(list + 1000)));
+
+        // A part left in the other folder is counted too; a list of the same number there has its own.
+        let off = on.join("_disabled");
+        std::fs::create_dir_all(&off).unwrap();
+        std::fs::write(off.join("pak07_001.vpk"), vec![4; 200]).unwrap();
+        let size = |of: &str| {
+            let reply = Harness::new().call("library_scan", json!({ "gameVpk": on.parent().unwrap().join("pak01_dir.vpk") }));
+            reply.ok()["paks"].as_array().unwrap().iter().find(|p| p["id"] == of).and_then(|p| p["bytes"].as_u64())
+        };
+        assert_eq!(size("pak07_dir.vpk"), Some(list + 1200));
+        s2_vpk::write_vpk(off.join("pak07_dir.vpk"), &[("b.txt".into(), vec![1; 10])]).unwrap();
+        let theirs = std::fs::metadata(off.join("pak07_dir.vpk")).unwrap().len();
+        assert_eq!((size("pak07_dir.vpk"), size("_disabled/pak07_dir.vpk")), (Some(list + 1000), Some(theirs + 200)));
+    }
+
+    #[test]
     fn a_mod_is_zipped_as_a_job() {
         let f = Files::new();
         let (on, out) = (f.addons(), f.0.join("out"));

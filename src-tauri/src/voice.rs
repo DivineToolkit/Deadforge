@@ -134,7 +134,9 @@ pub(crate) async fn voice_audio<R: Runtime>(app: AppHandle<R>, clip: String) -> 
 }
 
 fn mp3_of(state: &AppState, clip: &str) -> Result<Vec<u8>, String> {
-    let bytes = view(state)?.current(clip).map_err(|e| format!("{clip}: {e}"))?;
+    // What is not held is named by its own words.
+    let said = |e: s2_vpk::VpkError| if crate::error::not_held(&e).is_some() { crate::error::vpk_words(&e) } else { format!("{clip}: {e}") };
+    let bytes = view(state)?.current(clip).map_err(said)?;
     dl_voice::clip_mp3(&bytes).map_err(|e| format!("{clip}: {e}"))
 }
 
@@ -485,7 +487,9 @@ fn spread(
     let load = |p: &String| -> Result<Prepared, AppError> {
         // How many clips there are is known after the sounds.
         job.go_on(0, 0, p)?;
-        Ok(dl_voice::load_audio(Path::new(p)).map_err(|e| format!("{p}: {e}"))?)
+        // A file that could not be read is named already.
+        let named = |e: String| if e.starts_with(p.as_str()) { e } else { format!("{p}: {e}") };
+        Ok(dl_voice::load_audio(Path::new(p)).map_err(|e| named(e.to_string()))?)
     };
     let audio = audio_paths.iter().map(load).collect::<Result<Vec<_>, _>>()?;
     let plan = dl_voice::spread_files(&lines, audio.len(), spread_seed());
@@ -815,7 +819,10 @@ mod tests {
             assert_eq!(error(h.call(cmd, args)), why, "{cmd}");
         }
         open(&h, &f, &f.a_mod("one_dir.vpk"));
-        assert!(error(h.call("voice_open", json!({}))).starts_with("no voice files (soundevents/vo/*.vsndevts_c)"));
+        assert_eq!(
+            error(h.call("voice_open", json!({}))),
+            "Neither your mod nor the linked game has voicelines. Link the game's pak01_dir.vpk in the VPK Browser."
+        );
     }
 
     #[test]

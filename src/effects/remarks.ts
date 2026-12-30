@@ -237,6 +237,10 @@ export function verdict(info: EffectInfo | JointInfo | null, edited: boolean, en
 /** What is said of an effect that nobody starts. */
 export const UNUSED = "No starter was found for it in the game's data and code, so there is nothing in the game to compare it with. Language packs and addons were not searched.";
 
+/** What is said of an effect that is only there, whatever its grade. */
+const UNNAMED = "Nothing in the game's files names it";
+export const UNNAMED_WHY = `${UNNAMED}: no script, model, clip, map, panel, sound or program, and no effect that one of those names. Every file of the game was searched, addons aside. It is most likely left over, but that does not prove that the game never starts it.`;
+
 /** The reason in one line, to stand beside the verdict. */
 export function inShort(info: EffectInfo | JointInfo, of: Verdict): string | null {
   if (of === "edited") return "You changed what plays. Your mod stays as it is.";

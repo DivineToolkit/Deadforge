@@ -35,6 +35,13 @@ const FACE: Record<string, string> = { atlas: "bull", orion: "archer", forge: "e
 export const heroCode = (x: string, names: HeroNames): string => codeOf(x, names.game, OLD);
 /** The name a hero's portraits go by. */
 export const heroFace = (code: string) => FACE[code] ?? code;
+// These have no `_sm_psd`: Hornet's is a PNG, and Frog has only its minimap icon.
+const SMALL: Record<string, string> = { hornet: "sm_png", frog: "mm_psd" };
+/** A hero's little portrait in the game. */
+export const portraitPath = (code: string) => {
+  const face = heroFace(code);
+  return `panorama/images/heroes/${face}_${SMALL[face] ?? "sm_psd"}.vtex_c`;
+};
 
 export function useHeroNames(): HeroNames {
   const [m, setM] = useState(NO_NAMES);

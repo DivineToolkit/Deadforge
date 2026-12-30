@@ -207,9 +207,9 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
       ask: () =>
         ask({
           title: "Keep the physics you changed?",
-          text: `You changed the physics of ${modelLabel(path!, names)} and did not save it to the mod.`,
+          text: `You changed the physics of ${modelLabel(path!, names)} and did not put it into the mod.`,
           choices: [
-            { id: "save", label: "Save", primary: true },
+            { id: "save", label: "Put into the mod", primary: true },
             { id: "discard", label: "Discard changes" },
             { id: "cancel", label: "Stay here" },
           ],
@@ -309,7 +309,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   /** Puts the changes into the mod; throws when it can't, after showing why. */
   const apply = async () => {
     if (!path) return;
-    setBusy("Saving the physics…");
+    setBusy("Putting the physics into the mod…");
     setErr("");
     try {
       const c = clean(settings);
@@ -319,7 +319,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
       setNote(
         r.changed === 0
           ? "Back to the model's own physics."
-          : "Physics applied to the mod." + (r.skipped ? " Some values can't change in this model and stay as they were." : ""),
+          : "Physics put into the mod. Save at the top writes it to disk." + (r.skipped ? " Some values can't change in this model and stay as they were." : ""),
       );
       loadModels();
     } catch (e) {
@@ -337,7 +337,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   // The changes were made for the model that was there before.
   useModelSwaps((targets) => {
     if (!path || (targets && !targets.includes(path))) return;
-    if (dirty) toast(`The physics changes you had not saved for ${modelLabel(path, names)} were dropped: its model was replaced.`);
+    if (dirty) toast(`The physics changes you had not put into the mod for ${modelLabel(path, names)} were dropped: its model was replaced.`);
     clear(null);
   });
   const revert = async () => {
@@ -584,7 +584,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
                 </span>
               )}
               {clipGlb?.additive && <span className="muted small">Additive clip over bind pose</span>}
-              {info?.edited && !dirty && <span className="tag ok">physics saved</span>}
+              {info?.edited && !dirty && <span className="tag ok">physics in the mod</span>}
             </div>
             <div className="phys-stage" title="Click a part to change it, Ctrl+click to add another. Drag to turn, scroll to zoom.">
               {glb && info && (
@@ -733,7 +733,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
           </div>
             <div className="phys-actions">
               <button className="primary" disabled={!dirty || !!busy} onClick={() => void apply().catch(() => {})}>
-                <Save size={15} /> Save physics to the mod
+                <Save size={15} /> Put physics into the mod
               </button>
               <button className="ghost" disabled={!info?.edited || !!busy} onClick={revert} title="Remove this model's physics changes">
                 <Undo2 size={15} /> Use the model's own physics
@@ -741,7 +741,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
               <button className="ghost" disabled={!path || dirty || !!busy} onClick={() => path && filesToVpk(path.split("/").pop()!.replace(".vmdl_c", "_physics"), { paths: [path] })} title="This model, with its physics, in a VPK of its own">
                 <PackagePlus size={15} /> Extract to VPK…
               </button>
-              {dirty && <span className="muted small">Not saved yet: the preview shows your changes.</span>}
+              {dirty && <span className="muted small">Not in the mod yet: the preview shows your changes.</span>}
               {note && !dirty && <span className="muted small">{note}</span>}
             </div>
         </aside>

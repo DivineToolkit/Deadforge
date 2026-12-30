@@ -188,6 +188,15 @@ pub fn image(v: &View, path: &str, png: &[u8], keep_shape: bool, patched: Option
     Ok(NewImage { made: Imaged::Texture(texture, p), copies, skipped })
 }
 
+/// A see-through picture for a UI image of another shape, padded so that it is not stretched. None: it goes in as it is.
+pub fn fitted(v: &View, path: &str, png: &[u8]) -> Result<Option<dl_preview::Fitted>, TextureError> {
+    if !(path.starts_with("panorama/") && path.ends_with(".vtex_c")) {
+        return Ok(None);
+    }
+    let cur = v.upto(Kind::Texture, path).map_err(|why| TextureError::Texture { path: path.to_owned(), why })?;
+    Ok(dl_preview::fit_picture(&cur, png)?)
+}
+
 /// A see-through picture given to the material at `path`, which is `m` now.
 fn through_material(v: &View, path: &str, png: &[u8], m: &[u8], patched: Option<&BTreeSet<String>>) -> Result<NewImage, TextureError> {
     // The outline stays out of it when the creator left it out.

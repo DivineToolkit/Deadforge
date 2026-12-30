@@ -4,8 +4,7 @@
 //! -> `vsnd_files`, `context_name`, `vsnd_duration`, ...). Each clip is a
 //! `.vsnd_c` with an MP3 appended, which a browser `<audio>` can play directly.
 //!
-//! The event layout and the label rules follow vpkmerge's `catalog.rs` (MIT,
-//! https://github.com/Slush97/vpkmerge), reimplemented here on `s2-vpk`.
+//! The index is built on `s2-vpk`.
 
 mod audio;
 mod events;
@@ -138,9 +137,9 @@ impl VoiceIndex {
         files.sort_unstable();
         if files.is_empty() {
             let why = if layers.has_base() {
-                "no voice files (soundevents/vo/*.vsndevts_c) in this VPK or the game VPK"
+                "Neither your mod nor the linked game has voicelines. Link the game's pak01_dir.vpk in the VPK Browser."
             } else {
-                "no voice files (soundevents/vo/*.vsndevts_c) in this VPK - pick the game's pak01_dir.vpk as the game VPK"
+                "No game is linked, so there are no voicelines to show. Link the game VPK in the VPK Browser."
             };
             return Err(VoiceError(why.into()).into());
         }

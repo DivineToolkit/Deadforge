@@ -182,9 +182,9 @@ impl From<dl_preview::cache::CacheError> for AppError {
     fn from(e: dl_preview::cache::CacheError) -> AppError {
         use dl_preview::cache::CacheError as E;
         let kind = match &e {
-            E::NoFolder => ErrorKind::UserMistake,
+            E::NoFolder | E::NoWriting(_) | E::NoRoom(..) => ErrorKind::UserMistake,
             E::Busy | E::Stopped => ErrorKind::Refused,
-            E::Write(_) | E::Tidy(_) | E::File(..) | E::Io(_) | E::Json(_) => ErrorKind::Internal,
+            E::Write(_) | E::Tidy(_) | E::File(..) | E::Io(_) | E::Json(_) | E::Left(_) => ErrorKind::Internal,
         };
         AppError::new(kind, e.to_string()).because(format_args!("{e:?}"))
     }
@@ -208,8 +208,24 @@ impl From<dl_effect_edit::Refusal> for AppError {
 
 impl From<s2_vpk::VpkError> for AppError {
     fn from(e: s2_vpk::VpkError) -> AppError {
-        AppError::refused(e.to_string()).because(format_args!("{e:?}"))
+        AppError::refused(vpk_words(&e)).because(format_args!("{e:?}"))
     }
+}
+
+/// Said after a file that neither the mod nor the game holds.
+pub const NOT_HELD: &str = "is not in the mod or in the game's files. Open the mod that has it, or pick another file.";
+
+/// The file the open archives do not hold, when that is what `e` says.
+pub fn not_held(e: &s2_vpk::VpkError) -> Option<String> {
+    match e {
+        s2_vpk::VpkError::Io(io) if io.kind() == std::io::ErrorKind::NotFound => io.to_string().strip_prefix("not in archive: ").map(str::to_owned),
+        _ => None,
+    }
+}
+
+/// `e` as a creator is told it.
+pub fn vpk_words(e: &s2_vpk::VpkError) -> String {
+    not_held(e).map_or_else(|| e.to_string(), |path| format!("{path} {NOT_HELD}"))
 }
 
 #[cfg(test)]
@@ -246,10 +262,10 @@ mod tests {
         assert_eq!(of(PreviewError::Picture("x".into()).into()), ("Could not read this picture: x".into(), ErrorKind::UserMistake));
         assert_eq!(of(dl_voice::VoiceError("no voice".into()).into()), ("no voice".into(), ErrorKind::Refused));
         use dl_preview::cache::CacheError;
-        assert_eq!(of(CacheError::Busy.into()), ("another Deadforge window is already doing this".into(), ErrorKind::Refused));
-        assert_eq!(of(CacheError::NoFolder.into()), ("that folder is not there".into(), ErrorKind::UserMistake));
+        assert_eq!(of(CacheError::Busy.into()), ("Another Deadforge window is already doing this".into(), ErrorKind::Refused));
+        assert_eq!(of(CacheError::NoFolder.into()), ("That folder is not there.".into(), ErrorKind::UserMistake));
         let full = std::io::Error::other("full");
-        assert_eq!(of(CacheError::Write(full).into()), ("could not write the cache: full".into(), ErrorKind::Internal));
+        assert_eq!(of(CacheError::Write(full).into()), ("The preload could not be written: full".into(), ErrorKind::Internal));
         let r = dl_effect_edit::Refusal { said: "Nothing was changed.".into(), detail: Some("m_x".into()), reopen: false };
         let e = AppError::from(r);
         assert_eq!((e.to_string().as_str(), e.cause()), ("Nothing was changed.", Some("m_x")));

@@ -38,7 +38,7 @@ import { getSettings, GMOD, memory, remember, setSettings, useSettings } from ".
 const ViewerWindow = lazy(() => import("./viewer/ViewerWindow"));
 const Effects = lazy(() => import("./pages/Effects"));
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "./lib/listen";
 
 /** The model viewer lives in its own window, labelled "viewer" by the backend. */
 function isViewerWindow() {
@@ -266,6 +266,7 @@ function MainApp() {
                   remember({ lastVpk: o.path });
                   setEpoch((n) => n + 1);
                 }}
+                onCounted={(files, path) => setOpened((o) => (o && o.path === path && o.files !== files ? { ...o, files } : o))}
                 onMoved={(path) => {
                   setOpened((o) => movedTo(o, path));
                   remember({ lastVpk: path });

@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { CircleCheck, CircleHelp, Pencil, TriangleAlert, Volume2 } from "lucide-react";
 import { countParts, countText, soundText, standText, type EffectInfo, type JointInfo, type Verdict } from "./info";
-import { brokenText, inShort, LOOK, remarks, UNUSED, type Look, type Remark } from "./remarks";
+import { brokenText, inShort, LOOK, remarks, UNNAMED_WHY, UNUSED, type Look, type Remark } from "./remarks";
 import { leftOut, rowsOf, type Node } from "./tree";
 import { effectName } from "./list";
 import { grouped } from "../lib/numbers";
@@ -24,6 +24,7 @@ const LEVELS = [
   ["Differs from the game", "something is missing here, or looks or moves otherwise in the game. The list says what, and what you can do."],
   ["Only a sound", "it draws nothing, here or in the game. The sound is not played here."],
   ["Not started by the game", "no starter was found in the game's data and code, so you will most likely never see it there unless a mod uses it. The list says how the preview plays it."],
+  ["Not named", "nothing in the game's files names the effect, so it is most likely left over. It has a grade all the same, for how it would play."],
   ["Edited preview", "you turned parts off, hid them or moved control points. Your mod does not change."],
   ["Never shown here", "the light of the place where it is cast, fog, and soft edges at walls."],
   ["Close up", "the game fades a sprite that fills the view. Zoom out when an effect vanishes."],
@@ -41,6 +42,8 @@ type Props = {
   seeded: boolean;
   /** Something is changed by hand. */
   edited: boolean;
+  /** Nothing in the game's files names it. */
+  unnamed: boolean;
   /** Parts are turned off. */
   cut: boolean;
   busy: boolean;
@@ -60,7 +63,7 @@ export function EffectBadge({ verdict, info }: { verdict: Verdict; info: EffectI
   );
 }
 
-export default function EffectReport({ verdict, info, joint, node, ended, seeded, edited, cut, busy, playAnyway, reset }: Props) {
+export default function EffectReport({ verdict, info, joint, node, ended, seeded, edited, unnamed, cut, busy, playAnyway, reset }: Props) {
   const [help, setHelp] = useState(false);
   const { word, Icon } = VERDICT[verdict];
   const play = joint ?? info;
@@ -80,6 +83,7 @@ export default function EffectReport({ verdict, info, joint, node, ended, seeded
         {word}
       </h2>
       {verdict === "unused" && <p>{UNUSED}</p>}
+      {unnamed && verdict !== "unused" && <p>{UNNAMED_WHY}</p>}
       {verdict === "sound" && play && <p>{soundText(play)}</p>}
       {edited && (
         <p>

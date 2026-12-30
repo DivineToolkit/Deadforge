@@ -57,37 +57,50 @@ pub struct SearchResult {
 
 /// Files whose path holds every word of `query`, of the types `exts`. `game` = the game's own files too, not only the opened mod's.
 pub fn search(layers: &Layers, query: &str, exts: Option<&[String]>, game: bool) -> SearchResult {
-    let mut words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    // The longest word finds the fewest files.
-    words.sort_by_key(|w| Reverse(w.len()));
-    let (first, rest) = words.split_first().map_or(("", &[] as &[String]), |(f, r)| (f.as_str(), r));
+    search_either(layers, query, None, exts, game)
+}
+
+/// [`search`], with the files that hold every word of `also` too. Each file is found and counted once; those of `query` come first.
+pub fn search_either(layers: &Layers, query: &str, also: Option<&str>, exts: Option<&[String]>, game: bool) -> SearchResult {
+    let words_of = |query: &str| {
+        let mut words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        // The longest word finds the fewest files.
+        words.sort_by_key(|w| Reverse(w.len()));
+        words
+    };
+    let texts: Vec<Vec<String>> = std::iter::once(query).chain(also).map(words_of).collect();
+    let game = game && layers.has_base();
     let mut out = SearchResult { total_files: 0, matches: 0, exts: BTreeMap::new(), rows: Vec::new(), layers: LayerInfo::of(layers) };
-    let mut take = |origin: Origin, e: VpkEntry<'_>| {
-        if !rest.is_empty() {
-            let path = e.path().to_lowercase();
-            if !rest.iter().all(|w| path.contains(w)) {
+    out.total_files = if game { layers.total() } else { layers.top().entries().len() };
+    for (n, words) in texts.iter().enumerate() {
+        let (first, rest) = words.split_first().map_or(("", &[] as &[String]), |(f, r)| (f.as_str(), r));
+        let mut take = |origin: Origin, e: VpkEntry<'_>| {
+            if !rest.is_empty() || n > 0 {
+                let path = e.path().to_lowercase();
+                let holds = |words: &[String]| words.iter().all(|w| path.contains(w));
+                // The second time, not what the first text found already.
+                if !holds(rest) || texts[..n].iter().any(|t| holds(t)) {
+                    return;
+                }
+            }
+            let ext = e.extension();
+            match out.exts.get_mut(ext) {
+                Some(n) => *n += 1,
+                None => drop(out.exts.insert(ext.to_string(), 1)),
+            }
+            if exts.is_some_and(|x| !x.iter().any(|x| x == ext)) {
                 return;
             }
+            out.matches += 1;
+            if out.rows.len() < MAX_ROWS {
+                out.rows.push(EntryInfo::new((origin, e)));
+            }
+        };
+        if game {
+            layers.search(first).for_each(|(o, e)| take(o, e));
+        } else {
+            layers.top().search(first).for_each(|e| take(Origin::Mod, e));
         }
-        let ext = e.extension();
-        match out.exts.get_mut(ext) {
-            Some(n) => *n += 1,
-            None => drop(out.exts.insert(ext.to_string(), 1)),
-        }
-        if exts.is_some_and(|x| !x.iter().any(|x| x == ext)) {
-            return;
-        }
-        out.matches += 1;
-        if out.rows.len() < MAX_ROWS {
-            out.rows.push(EntryInfo::new((origin, e)));
-        }
-    };
-    if game && layers.has_base() {
-        layers.search(first).for_each(|(o, e)| take(o, e));
-        out.total_files = layers.total();
-    } else {
-        layers.top().search(first).for_each(|e| take(Origin::Mod, e));
-        out.total_files = layers.top().entries().len();
     }
     out
 }
@@ -188,6 +201,21 @@ mod tests {
         assert_eq!(shown("", true), (vec![("m".into(), 2)], vec!["game a.txt".into(), "mod b.txt".into()]));
         assert_eq!(shown("m", true), (vec![], vec!["game m/c.txt".into(), "mod m/d.txt".into()]));
         assert_eq!(shown("none", true), (vec![], vec![]));
+    }
+
+    #[test]
+    fn two_texts_count_each_file_once_also_past_the_rows_shown() {
+        let d = Dir(std::env::temp_dir().join(format!("dl_workspace_either_{}", std::process::id())));
+        std::fs::create_dir_all(&d.0).unwrap();
+        let mut files: Vec<(String, Vec<u8>)> = (0..MAX_ROWS + 500).map(|i| (format!("atlas/abrams_{i}.txt"), vec![1])).collect();
+        files.extend([("abrams.txt".to_string(), vec![1]), ("atlas/b.bin".to_string(), vec![1])]);
+        let path = d.0.join("mod_dir.vpk");
+        s2_vpk::write_vpk(&path, &files).unwrap();
+        let l = Layers::new(s2_vpk::VpkArchive::open(&path).unwrap(), None);
+        let found = search_either(&l, "abrams", Some("ATLAS"), None, false);
+        assert_eq!((found.matches, found.rows.len()), (MAX_ROWS + 502, MAX_ROWS));
+        assert_eq!((found.exts["txt"], found.exts["bin"]), (MAX_ROWS + 501, 1));
+        assert_eq!(search_either(&l, "abrams", Some("atlas"), Some(&["bin".to_string()]), false).matches, 1);
     }
 
     #[test]

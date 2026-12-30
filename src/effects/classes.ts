@@ -289,19 +289,24 @@ const FIELDS: Record<string, string> = {
   m_nOpEndCapState: "At the ending",
   m_bDisableOperator: "Turned off",
   m_fDrag: "Drag",
+  m_nCPin: "Control point in",
+  m_nCPSnapshot: "Snapshot at control point",
+  m_PathParams: "Path",
   m_flOverbrightFactor: "Brightness",
 };
 
 /** "m_flRadiusMin" as "Radius min". */
 export function fieldName(field: string): string {
   if (FIELDS[field]) return FIELDS[field];
-  const bare = field.replace(/^m_/, "").replace(TYPE, "");
+  const bare = field.replace(/^m_/, "").replace(TYPE, "").replace(/CPs$/, "ControlPoints").replace(/CPPnt$/, "CP");
   const text = bare
     .replace(/_/g, " ")
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .replace(/([A-Z])([A-Z][a-z])/g, "$1 $2")
+    .replace(/\bCP(\d*)\b/g, (_, n) => `Control point${n && ` ${n}`}`)
+    .replace(/\bPnt\b/g, "point")
     .split(" ")
-    // Shorthand such as CP and UV stays as it is.
+    // Shorthand such as UV stays as it is.
     .map((w, i) => (w.length > 1 && w === w.toUpperCase() ? w : i ? w.toLowerCase() : w[0].toUpperCase() + w.slice(1)))
     .join(" ");
   return text || field;

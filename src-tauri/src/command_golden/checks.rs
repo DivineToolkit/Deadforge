@@ -160,7 +160,7 @@ fn every_hero_has_its_menu_graph() {
 fn every_hero_previews_its_clips_on_its_own_model() {
     with_mod("models", notes, |h| {
         let heroes = h.call("anim_heroes", json!({})).ok().clone();
-        let mut models = std::collections::BTreeMap::new();
+        let (mut models, mut shared) = (std::collections::BTreeMap::new(), Vec::new());
         for x in heroes.as_array().unwrap() {
             let (hero, skeleton) = (x["variation"].as_str().unwrap().to_lowercase(), &x["skeleton"]);
             let Some(model) = x["model"].as_str() else {
@@ -169,7 +169,12 @@ fn every_hero_previews_its_clips_on_its_own_model() {
             };
             let graphs = h.call("anim_graphs", json!({ "variation": hero })).ok().clone();
             if let Some(ui) = graphs.as_array().unwrap().iter().find(|g| g["name"] == "hero_ui") {
-                assert_eq!(h.call("anim_graph", json!({ "path": ui["path"] })).ok()["model"], x["model"], "{hero}");
+                let view = h.call("anim_graph", json!({ "path": ui["path"] })).ok().clone();
+                if view["model"] != x["model"] {
+                    // The page shows the hero's own model where the skeleton is the hero's.
+                    assert_eq!(&view["info"]["skeleton"], skeleton, "{hero}");
+                    shared.push((hero.clone(), ui["path"].as_str().unwrap().to_string()));
+                }
             }
             let clips = h.call("anim_clips", json!({ "skeleton": skeleton, "model": model })).ok().clone();
             let shown = h.call("model_open", json!({ "path": model })).ok().clone();
@@ -187,6 +192,8 @@ fn every_hero_previews_its_clips_on_its_own_model() {
             assert!(played > 0, "{hero}");
             models.insert(hero, model.to_string());
         }
+        // The stand-in for unfinished heroes plays the menu graph of another hero, on its skeleton.
+        assert_eq!(shared, [("gen_man".to_string(), "animgraphs/animgraph2/hero/hero_ui.vnmgraph+magician.vnmgraph_c".to_string())]);
         for (hero, model) in [
             ("kelvin", "heroes_staging/kelvin_v2/kelvin"),
             ("viscous_v1", "heroes_staging/viscous/viscous"),
@@ -358,7 +365,7 @@ fn every_graph_takes_only_clips_of_its_own_skeleton() {
                 let swap = |c: &Value, skeleton: &str| {
                     h.call("anim_swap", json!({ "graph": path, "original": slot["clip"], "new": c["clip"], "embedded": c["embedded"], "skeleton": skeleton }))
                 };
-                let old = |c: &&Value| c["embedded"].is_string();
+                let old = |c: &&Value| c["embedded"].is_string() && c["additive"] == false;
                 let plain = |c: &&Value| c["embedded"].is_null() && c["additive"] == false && c["clip"] != slot["clip"];
                 // Turning an old animation into a clip reads the whole model: menus and helpers only.
                 let helper = hero["skeleton"] != info["skeleton"];
@@ -511,7 +518,7 @@ fn heroes_with_clips_in_other_folders_list_them() {
             counts.push((hero, files.len(), name));
             let names: std::collections::BTreeSet<&str> = files.iter().map(|c| c["name"].as_str().unwrap()).collect();
             assert_eq!(names.len(), files.len(), "{hero}: two clips of one name");
-            if let Some(c) = old.first() {
+            if let Some(c) = old.iter().find(|c| c["additive"] == false) {
                 let made = h.call("anim_soften", json!({ "skeleton": skeleton, "clip": c["clip"], "on": true, "embedded": c["embedded"] }));
                 assert!(matches!(made, Reply::Json(_)), "{hero}: {made:?}");
             }

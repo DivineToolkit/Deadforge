@@ -24,6 +24,7 @@ export class Player {
   /** Shown seconds per second; the simulation's own steps stay as they are. */
   speed = 1;
   playing = true;
+  /** Starts over by itself once it has ended; else it stops there. */
   loop = true;
   frame: Frame | null = null;
   /** The last second went by without enough frames. */
@@ -66,6 +67,11 @@ export class Player {
     return this.fresh && !this.fault;
   }
 
+  /** It has ended, and nothing starts it over. */
+  get ended() {
+    return !this.loop && !this.fresh && !!this.frame?.finished;
+  }
+
   get tick() {
     return Math.floor(this.at);
   }
@@ -82,6 +88,12 @@ export class Player {
     // From the start all goes by the camera of now.
     if (!this.at) this.stale = false;
     this.fill();
+  }
+
+  /** From the start. One that has ended plays, also after it stopped there. */
+  restart() {
+    if (this.ended) this.playing = true;
+    this.seek(0);
   }
 
   /** The backend changed the effect: older frames no longer count. A late reply to an earlier change does nothing. */
@@ -170,6 +182,7 @@ export class Player {
       this.fresh = false;
       this.empty = 0;
     } else if (this.playing) {
+      if (this.ended) this.playing = false;
       if (this.frame?.finished) {
         this.rest += seconds;
         if (this.loop && this.rest >= REST) this.seek(0);

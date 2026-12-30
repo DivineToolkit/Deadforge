@@ -1,8 +1,9 @@
 //! Preview helpers: Source 2 resource bytes in, UI-friendly bytes out.
 
 pub use alpha_patch::{
-    color_mip_filters, opaque_color, opaque_color_users, outline_mask, outline_texture, patch_alpha, patch_material_alpha, picture_has_alpha, replace_image,
-    replace_image_filtered, replace_image_shaped, texture_users, AlphaPatch, AlphaUse, ColorInput, ImagePatch, MaterialPatch, TextureUse,
+    color_mip_filters, fit_picture, opaque_color, opaque_color_users, outline_mask, outline_texture, patch_alpha, patch_material_alpha, picture_has_alpha,
+    replace_image, replace_image_filtered, replace_image_shaped, texture_users, AlphaPatch, AlphaUse, ColorInput, Fitted, ImagePatch, MaterialPatch,
+    TextureUse,
 };
 pub use dl_model::constraints;
 use std::fmt;

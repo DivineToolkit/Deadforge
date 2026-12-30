@@ -6,13 +6,14 @@ import type { Player } from "./player";
 
 /** What was showing: seconds into the effect, frames a second, and whether it ran. `empty`: nothing was drawn since it was opened. */
 export type Moment = { shown: number; rate: number; playing: boolean; empty: boolean };
-/** `was`: the moment before the last edit. An effect that drew before has a view somebody may have chosen. */
-export const momentOf = (p: Player, probe: Probe | null, was?: Pick<Moment, "empty"> | null): Moment => ({ shown: p.shown, rate: p.rate, playing: p.playing, empty: (was?.empty ?? true) && !probe?.most_drawn });
+/** `was`: the moment before the last edit. An effect that drew before has a view somebody may have chosen. One that has ended plays anew. */
+export const momentOf = (p: Player, probe: Probe | null, was?: Pick<Moment, "empty"> | null): Moment => ({ shown: p.ended ? 0 : p.shown, rate: p.rate, playing: p.playing || p.ended, empty: (was?.empty ?? true) && !probe?.most_drawn });
 
-/** Goes on with the changed effect where it was; false when that is too far on, so that it starts over. */
+/** Goes on with the changed effect where it was, or from the start if it had ended; false when that is too far on, so that it starts over. */
 export async function follow(p: Player, rate: number | undefined, send: (shown: number) => Promise<Changed>, live: () => boolean): Promise<boolean> {
-  const to = await send(p.shown);
+  const to = await send(p.ended ? 0 : p.shown);
   if (!live()) return true;
+  if (p.ended) p.playing = true;
   if (rate) p.rate = rate;
   p.again(to);
   return to.caught_up;
