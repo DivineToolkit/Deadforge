@@ -113,8 +113,9 @@ export function filterEffects(files: EffectFile[], search: string, onlyMod = fal
   });
 }
 
-/** How many of `paths` nothing in the game's files names. Each has its grade all the same. */
-export const countUnnamed = (paths: string[], known: Map<string, Pick<Known, "unnamed">> | null) => paths.filter((p) => known?.get(p)?.unnamed).length;
+/** How many of `paths` nothing in the game's files names. Each has its grade all the same. Null while one of
+ *  them is not in the index: what is `known` may be from before the game was read. */
+export const countUnnamed = (paths: string[], known: Map<string, Pick<Known, "unnamed">> | null) => (known && paths.every((p) => known.has(p)) ? paths.filter((p) => known.get(p)!.unnamed).length : null);
 
 /** The name of a file in words; one that would read as an opinion stays as the file has it. */
 export const inWords = (name: string) => (/_(bad|wrong|broken)$/.test(name) ? name : name.replace(/_/g, " "));

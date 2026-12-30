@@ -80,6 +80,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
   // As many as the list shows with nothing else chosen.
   const counts = useMemo(() => countGrades(matches.map((f) => f.path), gradeOf), [matches, gradeOf]);
   const leftOver = useMemo(() => countUnnamed(matches.map((f) => f.path), known), [matches, known]);
+  const isRead = useMemo(() => countUnnamed(files.map((f) => f.path), known) != null, [files, known]);
   const shownLeftOver = useMemo(() => countUnnamed(found.map((f) => f.path), known), [found, known]);
   const done = useMemo(() => countGrades(files.map((f) => f.path), gradeOf).all, [files, gradeOf]);
   const time = grades.time();
@@ -177,10 +178,10 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
           <option value="partly">Some parts missing</option>
           <option value="nothing">Nothing to see yet</option>
         </select>
-        <select className="efx-wide" aria-label="Whether the game names it" disabled={!known} title={known ? UNNAMED_WHY : "Reading what the effects are made of…"} value={onlyUnnamed ? "unnamed" : ""} onChange={(e) => setOnlyUnnamed(e.target.value === "unnamed")}>
+        <select className="efx-wide" aria-label="Whether the game names it" disabled={!isRead} title={isRead ? UNNAMED_WHY : "Reading what the effects are made of…"} value={onlyUnnamed ? "unnamed" : ""} onChange={(e) => setOnlyUnnamed(e.target.value === "unnamed")}>
           <option value="">Named by the game or not</option>
           <option value="unnamed">
-            Not named by the game ({grouped(leftOver)})
+            Not named by the game{leftOver != null && ` (${grouped(leftOver)})`}
           </option>
         </select>
         {done > 0 && (
@@ -211,7 +212,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
             <Loader2 size={11} className="spin" /> reading parts…{readText(read)}
           </span>
         )}
-        {shownLeftOver > 0 && !onlyUnnamed && <span title={UNNAMED_WHY}>{grouped(shownLeftOver)} of them not named</span>}
+        {!!shownLeftOver && !onlyUnnamed && <span title={UNNAMED_WHY}>{grouped(shownLeftOver)} of them not named</span>}
         {isNarrow && (
           <button
             className="chip"

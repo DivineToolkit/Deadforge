@@ -284,6 +284,26 @@ test("the list marks what nothing in the game's files names, beside its grade", 
   await act(() => at.unmount());
 });
 
+test("how many are not named is not said before the index knows them all", async () => {
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  const files = ["particles/a.vpcf_c", "particles/b.vpcf_c"].map((path) => ({ path, mod: false }));
+  const grades = { of: new Map(), step: 0, isRunning: false, fault: null, subscribe: () => () => {}, time: () => null };
+  const index = (some, unnamed) => new Map(some.map(({ path }) => [path, { classes: [], plays: "alike", parents: [], homes: [], unnamed }]));
+  const text = (d) => [d.props.children].flat(9).filter((c) => c !== false).join("");
+  const said = async (known) => {
+    const at = root();
+    drawn = [];
+    await act(() => at.render(React.createElement(EffectList, { files, picked: null, onPick() {}, search: "", setSearch() {}, known, indexFault: null, read: null, abilities: [], heroes: {}, grades, grade: null, library() {}, make() {} })));
+    const option = drawn.findLast((d) => d.type === "option" && d.props.value === "unnamed");
+    const select = drawn.findLast((d) => d.type === "select" && d.props["aria-label"] === "Whether the game names it");
+    await act(() => at.unmount());
+    return [text(option), select.props.disabled];
+  };
+  for (const known of [null, new Map(), index(files.slice(1), false)]) assert.deepEqual(await said(known), ["Not named by the game", true]);
+  assert.deepEqual(await said(index(files, true)), ["Not named by the game (2)", false]);
+  assert.deepEqual(await said(index(files, false)), ["Not named by the game (0)", false], "a count of none is one too");
+});
+
 test("every count of the list is of what it shows, with a search too", async () => {
   globalThis.ResizeObserver = class { observe() {} disconnect() {} };
   const files = ["particles/a.vpcf_c", "particles/b.vpcf_c", "particles/b_two.vpcf_c", "particles/b_test.vpcf_c"].map((path) => ({ path, mod: false }));
