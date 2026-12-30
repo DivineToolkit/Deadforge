@@ -2,7 +2,7 @@
 
 What changed in Deadforge, for the people who make mods with it.
 
-## 0.3.0
+## 0.3.0 - 2026-12-30
 
 Saved changes made with an older version of Deadforge cannot be opened by this one. Nothing is changed or deleted:
 make them again and, when you save, choose **Keep both** to leave the old save on disk. Finish or pack work in progress
@@ -22,6 +22,7 @@ before you update.
 - **Background jobs.** Packing, exporting, extracting and recoloring show their progress and can be cancelled.
 - **Open a zip.** Open the mod inside an exported zip.
 - **Licences** are shown in Settings and shipped with the installer.
+- The tour shows the Effects page.
 
 ### Models and previews
 
@@ -30,6 +31,7 @@ before you update.
 - Heroes can open the way the hero select shows them.
 - The viewer says which material features it does not follow.
 - A switch for the Deadlock look in character previews.
+- The Effects page says when an effect has ended and offers to repeat it, and names settings in plain words.
 
 ### Physics
 
@@ -42,11 +44,14 @@ before you update.
 - Replaced and muted lines keep the right length in game.
 - Your audio is encoded the way the game's own voice lines are.
 - Fixes for group replace, damaged events files, cancel and lines that no hero says.
+- In a narrow window the player's bar wraps, so the time and the volume stay in view.
 
 ### Textures, images and animations
 
 - Replaced textures and see-through patches keep pictures, cut-outs and outlines right.
 - Icons & HUD show what belongs to the current mod.
+- A see-through interface picture of another shape is padded with clear space instead of stretched, and the app says
+  which of the two it did.
 - Animations list every graph a hero plays, with shared clips apart. Camera repairs show as changes you still have to
   save.
 
@@ -57,6 +62,8 @@ before you update.
 - Much safer handling of the `addons` folder: no file is moved over another, replaced files are backed up, and a
   running game is respected.
 - Export a model swap without the mod's own voice and interface images.
+- Extract to VPK offers to save first, before it asks where the file goes.
+- A mod split over two folders is counted whole.
 
 ### Preload
 
@@ -68,6 +75,8 @@ before you update.
 ### Faster and steadier
 
 - Faster thumbnails, pictures, effects and recoloring.
+- Search finds a hero by the name shown in game, the old name and the code name alike.
+- Filters, clip names and buttons stay whole in a small window.
 - A failing page no longer blanks the window.
 - Errors are told in plain words, and number fields take what you type, thousands included.
 - The app writes a log to `%APPDATA%\Deadforge\logs`, kept for seven days and never sent anywhere.
