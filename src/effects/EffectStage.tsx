@@ -48,7 +48,7 @@ type Props = {
   none: string | null;
   /** Some of what the game draws in it is not drawn here. */
   lacks: boolean;
-  /** Its end here says nothing of the game: it was changed by hand, or some of it does not run here. */
+  /** Its end here says nothing of the game: it was changed by hand, some of it does not run here, or the game may never play it. */
   unsure: boolean;
   /** Whether a renderer is drawn. */
   seen: (renderer: number) => boolean;

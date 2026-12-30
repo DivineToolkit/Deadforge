@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { countParts, countText, endedText, farText, lacksDrawing, madeAlike, mayGoOn, nothingSeen, nothingTogether, onlySound, quietText, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
+import { countParts, countText, endedText, farText, isPlayed, lacksDrawing, madeAlike, mayGoOn, nothingSeen, nothingTogether, onlySound, quietText, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
 import { inShort, remarks, RULES, tagNote } from "../src/effects/remarks.ts";
 
 const part = (c, state = "exact") => ({ index: 0, class: c, state, reasons: [], runs: "always", settings: [] });
@@ -247,11 +247,17 @@ test("after its end here an effect may go on in the game", () => {
   assert.deepEqual([joint(), joint({ part: [0] }), joint({ part: [0], missing: ["b"] })].map(mayGoOn), [true, false, true]);
 });
 
+test("no end is claimed for what the game may never play", () => {
+  const said = (known, unstarted = false) => endedText({ seconds: 1, byYou: false, unsure: !isPlayed({ unstarted }, known) });
+  assert.match(said({ unnamed: false }), /The game shows nothing more/);
+  for (const text of [said({ unnamed: true }), said({ unnamed: false }, true), said(undefined)]) assert.equal(text, "The preview has ended, after 1.00 s.");
+});
+
 test("changes by hand and an end by hand reach the note", () => {
   const read = (p) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8");
   const page = read("pages/Effects.tsx");
   assert.match(page, /const edited = off\.length > 0 \|\| Object\.keys\(hand\)\.length > 0 \|\| !allShown\(shown\);/);
-  assert.match(page, /unsure=\{edited \|\| mayGoOn\(play\)\}/);
+  assert.match(page, /unsure=\{edited \|\| mayGoOn\(play\) \|\| !isPlayed\(play, known\?\.get\(path \?\? ""\)\)\}/);
   assert.match(read("effects/EffectStage.tsx"), /endedText\(\{ seconds: hud\.seconds, byYou: ends != null, unsure \}\)/);
 });
 
