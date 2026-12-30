@@ -11,11 +11,8 @@ fn nodes(graph: &[u8]) -> Vec<serde_json::Value> {
 }
 
 #[test]
-#[ignore = "DF_GAME=1: reads the installed game"]
+#[ignore = "reads the installed game"]
 fn plays_once_on_hazes_idle_stops_the_blends_too() {
-    if std::env::var_os("DF_GAME").is_none() {
-        return;
-    }
     let v = VpkArchive::open(s2_testkit::Corpus::open().expect("the game").install().game_vpk()).unwrap();
     let b = v.read(v.get(IDLE).unwrap()).unwrap();
     let info = anim::graph_info(&b).unwrap();

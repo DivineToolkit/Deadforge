@@ -21,12 +21,14 @@ fn chain(b: &[&str]) -> AddChain {
 }
 
 #[test]
+fn older_settings_keep_body_collisions() {
+    assert!(chain(&["root", "tip"]).collision);
+}
+
+#[test]
+#[ignore = "reads the installed game"]
 fn chain_collision_mask() {
     let mut c = chain(&["root", "tip"]);
-    assert!(c.collision, "older settings keep body collisions");
-    if std::env::var("DF_GAME").is_err() {
-        return;
-    }
     let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     let b = v.read(v.get("models/heroes_staging/haze/haze.vmdl_c").unwrap()).unwrap();
     let bones = offer(&b).unwrap().bones;
@@ -113,13 +115,11 @@ fn close(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// DF_GAME=1: on every hero, add physics to the first free chains and jiggle bones, and check
+/// On every hero, add physics to the first free chains and jiggle bones, and check
 /// that everything the model had is still there, pointing at the same nodes.
 #[test]
+#[ignore = "reads the installed game"]
 fn every_hero() {
-    if std::env::var("DF_GAME").is_err() {
-        return;
-    }
     let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     let don = donors(&v);
     let (mut ok, mut none, mut bad) = (0, 0, 0);
@@ -682,12 +682,10 @@ fn make_model() {
     std::fs::write(p[1], b).unwrap();
 }
 
-/// DF_GAME=1: loosening every hero's hair and skirts reads back (DF_DUMP: written out too).
+/// Loosening every hero's hair and skirts reads back (DF_DUMP: written out too).
 #[test]
+#[ignore = "reads the installed game"]
 fn loosen_heroes() {
-    if std::env::var("DF_GAME").is_err() {
-        return;
-    }
     let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     let don = donors(&v);
     let (mut ok, mut same, mut bad) = (0, 0, 0);
@@ -835,10 +833,8 @@ fn survey_kinds() {
 
 /// A jiggle bone with every option on, as Valve's compiler writes it (flags 113).
 #[test]
+#[ignore = "reads the installed game"]
 fn jiggle_options() {
-    if std::env::var("DF_GAME").is_err() {
-        return;
-    }
     let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     let b = v.read(v.get("models/heroes_staging/haze/haze.vmdl_c").unwrap()).unwrap();
     let o = offer(&b).unwrap();
@@ -885,12 +881,10 @@ fn blender_jiggle_limits() {
     }
 }
 
-/// DF_GAME=1: a preview build holds the same physics as the saved one, only uncompressed; the skeleton keeps its compression.
+/// A preview build holds the same physics as the saved one, only uncompressed; the skeleton keeps its compression.
 #[test]
+#[ignore = "reads the installed game"]
 fn preview_is_the_saved_physics_uncompressed() {
-    if std::env::var("DF_GAME").is_err() {
-        return;
-    }
     let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     let b = v.read(v.get("models/heroes_staging/haze/haze.vmdl_c").unwrap()).unwrap();
     let bones = offer(&b).unwrap().bones;
@@ -1058,12 +1052,10 @@ fn default_settings_drop_the_edit_on_physics_without_a_cloth_model() {
     assert!(crate::physics::tune(small_model_with(1, false), &none, &[]).is_err());
 }
 
-/// DF_GAME=1: on heroes whose physics has no cloth model, add a chain, then save defaults: the edit goes.
+/// On heroes whose physics has no cloth model, add a chain, then save defaults: the edit goes.
 #[test]
+#[ignore = "reads the installed game"]
 fn ragdoll_only_heroes_save_a_chain_then_defaults() {
-    if std::env::var("DF_GAME").is_err() {
-        return;
-    }
     let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     let don = donors(&v);
     for path in ["models/heroes_staging/digger/digger.vmdl_c", "models/heroes_staging/wrecker/wrecker.vmdl_c"] {
@@ -1195,12 +1187,10 @@ fn a_bone_flag_that_cannot_be_written_says_which_bone_and_why() {
     assert!(e.to_string().contains("skirt_1") && e.to_string().contains("no bone"), "{e}");
 }
 
-/// DF_GAME=1: a few broken bytes made the older reader ask for over 100 GB and end the app; every physics path now says why it stops.
+/// A few broken bytes made the older reader ask for over 100 GB and end the app; every physics path now says why it stops.
 #[test]
+#[ignore = "reads the installed game"]
 fn damaged_models_give_an_error_on_every_physics_path() {
-    if std::env::var("DF_GAME").is_err() {
-        return;
-    }
     let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     let haze = v.read(v.get("models/heroes_staging/haze/haze.vmdl_c").unwrap()).unwrap();
     let don = donors(&v);
@@ -1223,12 +1213,10 @@ fn damaged_models_give_an_error_on_every_physics_path() {
     }
 }
 
-/// DF_GAME=1: every node name of every game model's physics hashes to the `m_CtrlHash` the game stores.
+/// Every node name of every game model's physics hashes to the `m_CtrlHash` the game stores.
 #[test]
+#[ignore = "reads the installed game"]
 fn node_names_hash_as_the_game_stores_them() {
-    if std::env::var("DF_GAME").is_err() {
-        return;
-    }
     let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     let (mut names, mut models, mut cased) = (0, 0, 0);
     for e in v.entries().iter().filter(|e| e.path().ends_with(".vmdl_c")) {

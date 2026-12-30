@@ -148,11 +148,8 @@ mod tests {
 
     /// Every title survives a rebuild byte for byte, and heroes have their parts.
     #[test]
-    #[ignore = "DF_GAME=1: reads the installed game"]
+    #[ignore = "reads the installed game"]
     fn the_real_game_round_trips() {
-        if std::env::var_os("DF_GAME").is_none() {
-            return;
-        }
         let l = Layers::new(VpkArchive::open(s2_testkit::Corpus::open().expect("the game").install().game_vpk()).unwrap(), None);
         let list = heroes(&l).unwrap();
         for p in list.iter().flat_map(|h| &h.titles) {
