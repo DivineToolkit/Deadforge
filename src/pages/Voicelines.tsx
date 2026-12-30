@@ -1126,8 +1126,10 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
           <button className={autoNext ? "on" : ""} onClick={() => setAutoNext(!autoNext)} title="Keep playing, one line after another">
             <Repeat size={15} />
           </button>
-          <Volume2 size={15} className="muted vo-vol-icon" />
-          <input className="vo-vol" type="range" min={0} max={1} step={0.02} value={volume} title="Volume" onChange={(e) => setVolume(+e.target.value)} />
+          <span className="vo-level">
+            <Volume2 size={15} className="muted" />
+            <input className="vo-vol" type="range" min={0} max={1} step={0.02} value={volume} title="Volume" onChange={(e) => setVolume(+e.target.value)} />
+          </span>
         </div>
         {playError && <p className="vfx-err small vo-err">Cannot play {playError}</p>}
       </section>

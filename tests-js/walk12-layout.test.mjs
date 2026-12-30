@@ -7,8 +7,10 @@ const source = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf
 test("the hero filter keeps its height and a narrow player keeps the line's name", () => {
   const css = source("styles.css");
   assert.match(css, /\.vo-heroes \{ flex: none;/);
-  assert.match(css, /@container \(max-width: 500px\) \{ \.vo-bar \.vo-time/);
-  assert.doesNotMatch(css, /\.vo-vol, \.vo-hint \{ display: none/);
+  // The player hides nothing at any width: it takes a second row instead.
+  const hidden = [...css.matchAll(/([^{}]+)\{[^{}]*display: none[^{}]*\}/g)].map((m) => m[1]);
+  assert.deepEqual(hidden.filter((s) => /\.vo-(time|vol|level|bar|now)/.test(s)), []);
+  assert.match(css, /\.vo-bar \{[^}]*flex-wrap: wrap/);
   // A refused picture's long path wraps in the browser's panel.
   assert.match(css, /\.details p \{ overflow-wrap: anywhere; \}/);
   // The hint to open a VPK is not added to a message that names the VPK Browser itself.

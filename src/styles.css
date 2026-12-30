@@ -1743,14 +1743,13 @@ section:hover > .ui-head button, .ui-head button:focus-visible { opacity: 1; }
 .mod-actions { justify-content: flex-start !important; }
 .mod-actions > button:not(.mod-more) { flex: 1; justify-content: center; }
 .mod-actions > .mod-more { flex: none; padding-left: 10px; padding-right: 10px; margin: 0; }
-.vo-bar { position: relative; padding-top: 20px; }
+.vo-bar { position: relative; padding-top: 20px; flex-wrap: wrap; row-gap: 6px; }
 .vo-bar .vo-scrub { position: absolute; left: 14px; right: 14px; top: 4px; width: auto; }
-.vo-bar .vo-now { flex: 1; width: auto; min-width: 0; }
-/* A narrow list leaves the name of the line its room. */
+/* Where the list is narrow the bar takes a second row; nothing in it is left out. */
+.vo-bar .vo-now { flex: 1 1 110px; width: auto; min-width: 0; }
+.vo-level { display: flex; align-items: center; gap: 6px; flex: none; }
 .vo-main { container-type: inline-size; }
 @container (max-width: 600px) { .vo .vo-bar { gap: 8px; padding-left: 10px; padding-right: 10px; } .vo-bar .vo-time { min-width: 0; } .vo-bar .vo-vol { width: 60px; } }
-/* Below this the line's name has no room beside them. */
-@container (max-width: 500px) { .vo-bar .vo-time, .vo-bar .vo-vol, .vo-bar .vo-vol-icon { display: none; } }
 /* quiet slider tracks */
 input[type=range]:not(.grad-range) { appearance: none; height: 16px; }
 input[type=range]:not(.grad-range)::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: rgba(var(--lilac-rgb), .22); }
