@@ -328,6 +328,7 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         })
 }
 
+#[expect(clippy::expect_used, reason = "nothing runs without the window")]
 fn main() {
     let context = tauri::generate_context!();
     // Before the window makes its folder.

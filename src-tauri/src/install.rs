@@ -464,6 +464,7 @@ pub(crate) fn since(exe: &str) -> Option<u64> {
         fn Process32FirstW(list: RawHandle, entry: *mut Entry) -> i32;
         fn Process32NextW(list: RawHandle, entry: *mut Entry) -> i32;
         fn OpenProcess(access: u32, inherit: i32, id: u32) -> RawHandle;
+        #[cfg_attr(test, expect(clashing_extern_declarations, reason = "the tests declare it with FILETIME"))]
         fn GetProcessTimes(process: RawHandle, start: *mut u64, end: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
     }
     const PROCESSES: u32 = 2;
