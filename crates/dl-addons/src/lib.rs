@@ -67,7 +67,14 @@ impl<'a> Addons<'a> {
             let mut parts = files::pak_files(dir, &name[3..5]);
             // Parts in the other folder are this one's when no list of the same number is there.
             for other in self.folders().iter().filter(|d| *d != dir && !d.join(&name).exists()) {
-                parts.extend(files::pak_files(other, &name[3..5]));
+                for part in files::pak_files(other, &name[3..5]) {
+                    match parts.iter_mut().find(|p| files::name_of(p).eq_ignore_ascii_case(&files::name_of(&part))) {
+                        // Only one of the two is its own.
+                        Some(beside) if torn::only_away_fits(&e.path(), beside, &part) => *beside = part,
+                        Some(_) => {}
+                        None => parts.push(part),
+                    }
+                }
             }
             let bytes = parts.iter().map(|f| std::fs::metadata(f).map_or(0, |m| m.len())).sum();
             Some(LibraryPak { id, enabled, name, bytes, modified: since.map_or(0, |d| d.as_millis() as u64), torn })
