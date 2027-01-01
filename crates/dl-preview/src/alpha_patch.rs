@@ -147,6 +147,10 @@ pub fn fit_picture(vtex_c: &[u8], png: &[u8]) -> Result<Option<Fitted>, PreviewE
     // Made small first: a clear picture at the picked one's scale could take gigabytes.
     let part = |of: u32, by: u32, over: u32| ((u64::from(of) * u64::from(by) + u64::from(over) / 2) / u64::from(over)).max(1) as u32;
     let (nw, nh) = if wide > tall { (w, part(ph, w, pw).min(h)) } else { (part(pw, h, ph).min(w), h) };
+    // Nothing would be left clear.
+    if (nw, nh) == (w, h) {
+        return Ok(None);
+    }
     let small = image::imageops::resize(&src, nw, nh, FilterType::Lanczos3);
     let mut canvas = image::RgbaImage::new(w, h);
     image::imageops::replace(&mut canvas, &small, i64::from((w - nw) / 2), i64::from((h - nh) / 2));
@@ -823,6 +827,8 @@ mod shape_tests {
         // The card's own shape and an opaque picture stay as they are.
         assert!(fit_picture(&card, &icon(56, 76, 200)).unwrap().is_none());
         assert!(fit_picture(&card, &icon(56, 56, 255)).unwrap().is_none());
+        // Of one that is off by just over a hundredth no clear row would be left.
+        assert!(fit_picture(&card, &icon(100, 134, 200)).unwrap().is_none());
         // Nor is a solid one with a few clear pixels: 31 of 3,136 are too few, 32 are enough.
         let holed = |n| encoded(&image::RgbaImage::from_fn(56, 56, |x, y| image::Rgba([255, 0, 0, if y * 56 + x < n { 0 } else { 255 }])));
         assert!(fit_picture(&card, &holed(31)).unwrap().is_none());
