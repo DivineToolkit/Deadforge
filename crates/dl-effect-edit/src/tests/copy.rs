@@ -399,3 +399,33 @@ fn a_point_the_host_sets_counts_only_for_what_it_holds() {
     });
     assert_eq!(of(&m), (3, None, true, vec![5]));
 }
+
+#[test]
+fn a_point_that_only_a_child_sets_is_not_given() {
+    let number = || Value::FloatInput(FloatInput { source: FloatSource::ControlPoint { control_point: 5, component: 0 }, map: FloatMap::Direct });
+    let of = |answers: f64, takes_number: bool| {
+        let mut m = theirs();
+        let mut child = file(&[(List::Emitters, "C_OP_InstantaneousEmitter"), (List::Initializers, "C_INIT_InitFloat")], &[]);
+        child.function_mut(List::Emitters, 0).unwrap().set("m_flInitFromKilledParentParticles", &Value::Float(answers)).unwrap();
+        child.function_mut(List::Initializers, 0).unwrap().set("m_InputValue", &number()).unwrap();
+        writes(&mut child, 5, at(0));
+        child.function_mut(List::PreEmission, 0).unwrap().set("m_bSetOnce", &Value::Bool(false)).unwrap();
+        m.0.insert("particles/child.vpcf_c".into(), child.write().unwrap());
+        change(&mut m, HOST, |f| f.add_child(0, "particles/child.vpcf").map(drop).unwrap());
+        // One that answers its parent reads the point before it sets it.
+        let needs = crate::copy::load(HOST, &m).unwrap().needs();
+        assert_eq!(needs.iter().find(|n| n.point == 5).map(|n| n.is_open()), (answers > 0.0).then_some(false));
+        if takes_number {
+            change(&mut m, FROM, |f| {
+                *f = file(&[(List::Emitters, "C_OP_ContinuousEmitter")], &[]);
+                f.function_mut(List::Emitters, 0).unwrap().set("m_flEmissionDuration", &number()).unwrap();
+            });
+        }
+        let n = plan(&m).needs.remove(0);
+        assert_eq!((n.point, n.is_value), (5, takes_number));
+        (n.host, n.clash, matches!(n.best, Fix::Fixed { .. }))
+    };
+    for (answers, takes_number) in [(0.0, false), (0.0, true), (1.0, false), (1.0, true)] {
+        assert_eq!(of(answers, takes_number), (None, false, true), "{answers} {takes_number}");
+    }
+}
