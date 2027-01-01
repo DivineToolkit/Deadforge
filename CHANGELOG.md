@@ -15,7 +15,6 @@ before you update.
 - **Effect editor.** Change an effect step by step with undo. Add parts and emitters, copy them from other effects, put
   one effect in the place of another, keep pieces, and put your effect in an ability. You are warned before a copy that
   will not work.
-- Copying an emitter tells you when nothing gives it a control point that only another emitter sets for itself.
 - **Ability previews.** Give an ability's preview an effect file of its own, Lash's strike preview included.
 - **Grades and plain warnings.** Every effect can be graded for how close the preview is, and the page says what
   differs, why nothing shows and what you can do. Effects that nothing in the game's files names are marked.
@@ -53,7 +52,6 @@ before you update.
 - Icons & HUD show what belongs to the current mod.
 - A see-through interface picture of another shape is padded with clear space instead of stretched, and the app says
   which of the two it did.
-- It no longer says a picture was padded when the shapes were so close that no clear space was added.
 - Animations list every graph a hero plays, with shared clips apart. Camera repairs show as changes you still have to
   save.
 
