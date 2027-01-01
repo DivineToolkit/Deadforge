@@ -69,7 +69,7 @@ pub fn search_either(layers: &Layers, query: &str, also: &[String], exts: Option
         words.sort_by_key(|w| Reverse(w.len()));
         words
     };
-    let texts: Vec<Vec<String>> = std::iter::once(query).chain(also.iter().map(String::as_str)).map(words_of).collect();
+    let texts: Vec<Vec<String>> = std::iter::once(query).chain(also.iter().map(String::as_str).filter(|t| !t.trim().is_empty())).map(words_of).collect();
     let game = game && layers.has_base();
     let mut out = SearchResult { total_files: 0, matches: 0, exts: BTreeMap::new(), rows: Vec::new(), layers: LayerInfo::of(layers) };
     out.total_files = if game { layers.total() } else { layers.top().entries().len() };
@@ -239,6 +239,8 @@ mod tests {
         assert_eq!((count("big abe", &["atlas", "abrams", "big_abe", "bigabe"]), count("abrams", &["atlas", "big_abe", "bigabe"])), (4, 4));
         assert_eq!(count("big abe model", &["atlas model", "abrams model"]), count("abrams model", &["atlas model"]));
         assert_eq!(count("heroes_wip/big abe", &["heroes_wip/atlas", "heroes_wip/abrams"]), 2);
+        // A blank text would hold every file.
+        assert_eq!(count("abrams", &["", " "]), 2);
     }
 
     #[test]

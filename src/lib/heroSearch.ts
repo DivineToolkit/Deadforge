@@ -6,7 +6,7 @@ const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** A name as a path would write it. */
 const written = (name: string) => {
   const words = name.trim().toLowerCase().split(/[\s_]+/);
-  return [words.join("_"), words.join("")];
+  return [words.join("_"), words.join("")].filter(Boolean);
 };
 const MOST = 32;
 
@@ -23,7 +23,7 @@ export function heroTexts(query: string, names: HeroNames): string[] {
   // The longest first: a name may begin with another.
   const known = all.map(([, name]) => name).sort((a, b) => b.length - a.length);
   const any = known.map((n) => n.trim().split(/\s+/).map(literal).join("[\\s_]*")).join("|");
-  const spellings = (code: string) => new Set([code, ...[names.game[code], names.shown[code]].filter(Boolean).flatMap(written)]);
+  const spellings = (code: string) => new Set([code, ...[names.game[code], names.shown[code]].filter((n) => n && plain(n)).flatMap(written)]);
   let texts = [""];
   // The names are at the odd places.
   query.split(new RegExp(`(?<![^\\s/])(${any})(?![^\\s/])`, "i")).forEach((part, i) => {

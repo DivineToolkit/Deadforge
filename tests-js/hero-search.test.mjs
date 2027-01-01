@@ -40,6 +40,10 @@ test("a code, a longer token and a text that names no hero are searched as typed
   assert.deepEqual(heroTexts("abrams", { game: {}, shown: {} }), []);
 });
 
+test("a mod's blank name for a hero adds no text that every file holds", () => {
+  for (const blank of [" ", "_"]) assert.deepEqual(heroTexts("abrams", { game: shown, shown: { ...shown, atlas: blank } }), ["atlas"], blank);
+});
+
 test("a count is put only on the mod it was counted on", () => {
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   assert.match(app, /o && o\.path === path && o\.files !== files/);
