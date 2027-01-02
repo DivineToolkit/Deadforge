@@ -356,7 +356,7 @@ fn info_of(path: &str, bytes: &[u8], fe: &FeModel, saved: Option<(&PhysSettings,
         jiggles: jiggles.clone(),
         colliders: colliders_of(fe),
         gravity_scale: fe.default_gravity_scale,
-        params: BTreeMap::new(),
+        params: params(fe),
         settings: saved.map(|(s, _)| s.clone()).unwrap_or_default(),
         edited: saved.is_some(),
         skipped: saved.map_or(0, |(_, n)| n),
@@ -458,7 +458,23 @@ struct Plan {
 const NO_LEASH: &str = "this joint has no limit on how far it strays";
 const FULL_PULL: &str = "this joint was made to follow its animation exactly: give it a goal strength below 1 to let it move";
 const HELD_BY_MORE: &str = "the weight of a point that faces, bends or animated links hold too cannot be changed yet";
-const NOT_YET: &str = "the settings of the whole model cannot be used yet";
+const NOT_KNOWN: &str = "what this setting of the whole model does in the game is not known yet";
+
+/// The settings of the whole model whose effect in the solver is known: the page's name, the file's, and whether it is a count.
+const PARAMS: [(&str, &str, bool); 4] = [
+    ("gravity", "m_flDefaultGravityScale", false),
+    ("iterations", "m_nExtraIterations", true),
+    ("goal_iterations", "m_nExtraGoalIterations", true),
+    ("local_drag", "m_flLocalDrag1", false),
+];
+
+/// What `fe` has for each of [`PARAMS`].
+fn params(fe: &FeModel) -> BTreeMap<String, f64> {
+    // 1.1 is shown as it was typed, not as the nearest number of the file.
+    let short = |v: f32| v.to_string().parse().unwrap_or(f64::from(v));
+    let values = [short(fe.default_gravity_scale), fe.extra_iterations.into(), fe.extra_goal_iterations.into(), short(fe.local_drag1)];
+    PARAMS.iter().zip(values).map(|((name, ..), v)| (name.to_string(), v)).collect()
+}
 
 /// Every number to write for `settings` (only those that change).
 fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings, held: &HashSet<usize>) -> Plan {
@@ -558,7 +574,18 @@ fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings, held: &HashSet<usi
     let links = links(fe, &joints);
     edits.extend(links.edits);
     left.extend(links.left);
-    left.extend(s.model.keys().map(|_| NOT_YET));
+    let now = params(fe);
+    for (name, &v) in &s.model {
+        let Some((_, key, whole)) = PARAMS.iter().find(|(n, ..)| n == name) else {
+            left.push(NOT_KNOWN);
+            continue;
+        };
+        // The file keeps the rounds in a byte.
+        let v = if *whole { v.round().clamp(0.0, 255.0) } else { v };
+        if now.get(name).is_some_and(|&n| changed(n, v)) {
+            edits.push((fe_list(key), v));
+        }
+    }
     Plan { edits, left }
 }
 
@@ -879,6 +906,11 @@ mod tests {
         assert!(tune(bytes.clone(), &joints(json!({ "tail_1": { "gravity": 0.0 } })), &[]).unwrap().is_none(), "a bone the model does not have");
         let e = refusal(&bytes, &joints(json!({ "skirt_1": { "bend": 0.5 } })));
         assert!(e.contains("not tied to another one"), "{e}");
+        let whole = |name: &str, v: f64| PhysSettings { model: [(name.to_string(), v)].into(), ..Default::default() };
+        assert_eq!(tuned(&bytes, &whole("gravity", 1.5)).0.default_gravity_scale, 1.5);
+        assert_eq!(tuned(&bytes, &whole("iterations", 1000.0)).0.extra_iterations, 255);
+        let e = refusal(&bytes, &whole("windage", 1.0));
+        assert!(e.contains("not known yet"), "{e}");
     }
 
     /// Every cloth model of the installed game.
@@ -1137,6 +1169,25 @@ mod tests {
         });
         eprintln!("{models} models with links to set: stretch {}, bend {}, torsion {}; {rods} rods; {tubes} with tubes", kinds[0], kinds[1], kinds[2]);
         assert!(kinds[0] >= 40, "{kinds:?}");
+    }
+
+    /// The settings of the whole model on every cloth model of the game.
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn every_game_model_takes_the_whole_models_settings() {
+        let mut models = 0;
+        game_cloth(|path, b, fe| {
+            let set = [("gravity", 0.5), ("iterations", 2.4), ("goal_iterations", 3.0), ("local_drag", 0.25), ("world_radius", 4.0)];
+            let s = PhysSettings { model: set.map(|(k, v)| (k.to_string(), v)).into(), ..Default::default() };
+            let (back, applied) = tuned(b, &s);
+            assert_eq!(params(&back).into_values().collect::<Vec<_>>(), [3.0, 0.5, 2.0, 0.25], "{path}: in the order of their names");
+            assert_eq!((applied.changed, applied.skipped), (4, 1), "{path}");
+            assert_eq!((back.add_world_collision_radius, &back.rods), (fe.add_world_collision_radius, &fe.rods), "{path}");
+            let same = PhysSettings { model: params(fe), ..Default::default() };
+            assert!(tune(b.to_vec(), &same, &[]).unwrap().is_none(), "{path}: its own values change nothing");
+            models += 1;
+        });
+        assert_eq!(models, 89);
     }
 
     /// Each rod is in the groups of four, and each rod of a group is in the list, with the same numbers.
