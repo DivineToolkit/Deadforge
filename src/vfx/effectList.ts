@@ -43,6 +43,9 @@ export function noColors(mine: Pick<Row, "colors" | "error">[]): { bad: boolean;
   return { bad: false, text: `${mine.length === 1 ? "The effect of your mod stores no color of its own, so there is nothing in it" : "The effects of your mod store no colors of their own, so there is nothing in them"} to recolor. The Effects page can give a part a color: open the effect there and press "Edit this effect".` };
 }
 
+/** An effect of the mod that has no color. One that could not be read is none: its mark has to be seen. */
+export const isColorless = (f: Pick<Row, "origin" | "colors" | "error">): boolean => f.origin === "mod" && !f.error && !f.colors;
+
 /** How many effects are the mod's, and how many of them the list leaves out for having no colors. */
 export const fromMod = (mine: number, left: number): string => (mine ? ` · ${mine} from your mod${left ? ` (${left} without colors not shown)` : ""}` : "");
 

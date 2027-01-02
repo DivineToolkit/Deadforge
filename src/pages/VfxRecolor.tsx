@@ -19,7 +19,7 @@ import GameTest from "../components/GameTest";
 import { applyRecolor, changesNothing, css, heatRange, PALETTES, parseHex, rgbToHsv, toHex, tweaked, type HeatBy, type Recolor, type Rgb, type Tweak } from "../vfx/color";
 import { wasCancelled } from "../lib/jobs";
 import { useSaidHere } from "../lib/saidHere";
-import { endsLine, EVERY, filesHere, firstHero, fromMod, hiddenOf, madeText, nextStep, noColors, withChanged, type Found } from "../vfx/effectList";
+import { endsLine, EVERY, filesHere, firstHero, fromMod, hiddenOf, isColorless, madeText, nextStep, noColors, withChanged, type Found } from "../vfx/effectList";
 import type { ColorSlot } from "../types";
 
 const EffectPreview = lazy(() => import("../components/EffectPreview"));
@@ -280,7 +280,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     const starred = new Set(stars);
     const inTab = (f: Row) => tab === "all" || (tab === "stars" ? starred.has(f.path) : tab === "changed" ? saved.has(f.path) : f.origin === "mod");
-    return files.filter((f) => inTab(f) && words.every((w) => f.path.toLowerCase().includes(w)) && (!hideEmpty || f.origin !== "mod" || (f.colors ?? 0) > 0));
+    return files.filter((f) => inTab(f) && words.every((w) => f.path.toLowerCase().includes(w)) && !(hideEmpty && isColorless(f)));
   }, [files, query, hideEmpty, tab, stars, saved]);
   const items = useMemo(
     () =>
@@ -433,7 +433,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
         <div className="muted vfx-count">
           {loading
             ? "Reading particle files…"
-            : `${shown.length} effect${shown.length === 1 ? "" : "s"}${fromMod(mine, hideEmpty ? mine - withColors : 0)}${saved.size ? ` · ${saved.size} changed` : ""}`}
+            : `${shown.length} effect${shown.length === 1 ? "" : "s"}${fromMod(mine, hideEmpty ? mineRows.filter(isColorless).length : 0)}${saved.size ? ` · ${saved.size} changed` : ""}`}
         </div>
         {!loading && colorless && <p className={(colorless.bad ? "vfx-err" : "muted small") + " vfx-note"}>{colorless.text}</p>}
         <GroupList
