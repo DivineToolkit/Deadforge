@@ -129,7 +129,9 @@ export const moves = (flow?: Flow) => !!flow && (!!flow.speed || changes(flow.an
 /** The matrix that takes a vertex's texture coordinates to where the game reads the texture. */
 export function place(flow: Flow, time: number, out: Matrix3): Matrix3 {
   const { speed = [0, 0], every, scale = [1, 1], shift = [0, 0] } = flow;
-  const [sx, sy, dx, dy] = [...scale, ...shift].map(s => valueAt(s, time));
+  const [sx, sy] = scale.map(s => valueAt(s, time));
+  // Whole lengths of a texture that repeats only cost precision.
+  const [dx, dy] = shift.map(s => valueAt(s, time) % 1);
   const t = every ? even(time / every) * every : time;
   const [u, v] = speed.map(s => valueAt(s, time) * t).map(s => s - Math.floor(s));
   const a = valueAt(flow.angle ?? 0, time) * Math.PI / 180;

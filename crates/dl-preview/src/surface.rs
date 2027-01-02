@@ -392,9 +392,9 @@ const NOT_ON_PAGE: [&str; 16] = [
 const GLOW_SCALE: [f32; 2] = [0.0, 10.0];
 /// The shader's own limits, which the engine holds a formula to as well.
 const SPEED: [f32; 2] = [-10.0, 10.0];
-const SHIFT: [f32; 2] = [-1.0, 1.0];
 const GROWN: [f32; 2] = [0.0, 8.0];
-const TURN: [f32; 2] = [0.0, 360.0];
+/// What reaches the shader through its own formulas has no limits. Infinity has no place in JSON.
+const UNBOUND: [f32; 2] = [f32::MIN, f32::MAX];
 const THIN: [f32; 2] = [-8.0, 8.0];
 
 /// What became of a formula of time.
@@ -505,9 +505,9 @@ impl<'a> Params<'a> {
         }
         if self.on("F_ENABLE_TEXTURE_TRANSFORMS") {
             let angle = format!("g_fl{texture}Rotation{end}");
-            put("scale", self.pair(&format!("g_v{texture}Scale{end}"), GROWN, 1.0));
-            put("shift", self.pair(&format!("g_v{texture}Offset{end}"), SHIFT, 0.0));
-            put("angle", self.curve(&angle, TURN).or_else(|| self.float(&angle).map(|v| v.clamp(TURN[0], TURN[1])).filter(|v| *v != 0.0).map(Json::from)));
+            put("scale", self.pair(&format!("g_v{texture}Scale{end}"), UNBOUND, 1.0));
+            put("shift", self.pair(&format!("g_v{texture}Offset{end}"), UNBOUND, 0.0));
+            put("angle", self.curve(&angle, UNBOUND).or_else(|| self.float(&angle).filter(|v| *v != 0.0).map(Json::from)));
         }
         (!out.is_empty()).then_some(Json::Object(out))
     }
@@ -1778,7 +1778,7 @@ mod tests {
         assert_eq!(m.picture(&format!("{at}/map")), Some((4, [10, 20, 30, 255])));
         assert_eq!(m.picture(&format!("{at}/mask")), Some((2, [99, 0, 0, 255])));
         let m = of(&[("F_ENABLE_TEXTURE_TRANSFORMS", 1)], &[], &[("g_vDetailTexCoordOffset1", [0.0, 3.0, 0.0, 0.0])]);
-        assert_eq!((&m.at(at)["flow"], &m.at(at)["much"]), (&json!({ "shift": [0.0, 1.0] }), &json!(1.0)));
+        assert_eq!((&m.at(at)["flow"], &m.at(at)["much"]), (&json!({ "shift": [0.0, 3.0] }), &json!(1.0)));
         // A glow's picture cannot hold them.
         assert!(of(&[("F_SELF_ILLUM", 1)], &[("g_flSelfIllumScale1", 1.0)], &[]).at("extras/source2/glow").is_object());
         assert!(of(&[], &[("g_flDetailBlendFactor1", 0.0)], &[]).at(at).is_null());
@@ -1820,12 +1820,13 @@ mod tests {
             let vmat = moving("pbr.vfx", &[("F_ENABLE_TEXTURE_TRANSFORMS", 1)], &[], &stored, &[], &[("g_vAlbedoTexcoordOffset1", &code)]);
             made(vmat, &[]).at("extras/source2/flow/color/shift").clone()
         };
-        let first = json!([0.5, -0.25, "float2", "time", "*", "frac", -1.0, 1.0, "clamp"]);
-        let second = json!([0.5, -0.25, "float2", "time", "*", "frac", "swizzle 85", -1.0, 1.0, "clamp"]);
+        let [low, high] = UNBOUND;
+        let first = json!([0.5, -0.25, "float2", "time", "*", "frac", low, high, "clamp"]);
+        let second = json!([0.5, -0.25, "float2", "time", "*", "frac", "swizzle 85", low, high, "clamp"]);
         assert_eq!(of(&[Op::Float(0.5), Op::Float(-0.25), call("float2"), clock, Op::Mul, call("frac"), Op::End]), json!([first, second]));
         // One number stands for both.
-        let both = json!(["time", -1.0, 1.0, "clamp"]);
-        let other = json!(["time", "swizzle 85", -1.0, 1.0, "clamp"]);
+        let both = json!(["time", low, high, "clamp"]);
+        let other = json!(["time", "swizzle 85", low, high, "clamp"]);
         assert_eq!(of(&[clock, Op::End]), json!([both, other]));
         // What only the game knows leaves what is stored.
         assert_eq!(of(&[Op::Float(0.0), Op::Attribute(attribute_hash("$OFFSET")), call("float2"), Op::End]), json!([0.0, 0.25]));
@@ -1839,9 +1840,12 @@ mod tests {
             let slots = [("g_tColor", "t.vtex"), ("g_tDetail", "t.vtex")];
             made(moving("pbr.vfx", &ints, &[], &[], &slots, &[(name, &code)]), &[("t", 8, RED)]).at("extras/source2").clone()
         };
+        let [low, high] = UNBOUND;
+        let free = json!([["time", low, high, "clamp"], ["time", "swizzle 85", low, high, "clamp"]]);
+        assert_eq!(of("g_vAlbedoTexcoordScale1", 1)["flow"]["color"], json!({ "scale": free }));
+        assert_eq!(of("g_vDetailTexCoordScale1", 1)["detail"]["flow"], json!({ "scale": free }));
         let grows = json!(["time", 0.0, 8.0, "clamp"]);
         let second = json!(["time", "swizzle 85", 0.0, 8.0, "clamp"]);
-        assert_eq!(of("g_vAlbedoTexcoordScale1", 1)["flow"]["color"], json!({ "scale": [grows, second] }));
         // Without transforms a detail stays at its corner.
         let from = json!(["time", 0.0, 8.0, "clamp", 1, "-", 2, "/"]);
         let below = json!(["time", "swizzle 85", 0.0, 8.0, "clamp", 1, "-", 2, "/"]);
