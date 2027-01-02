@@ -802,6 +802,16 @@ fn moved_cameras_go_back_again_after_every_undo_and_name_the_physics_they_cost()
     let settings = serde_json::from_value(json!({ "loose": 1.0 })).unwrap();
     held(&h.state().store).phys_edits.insert(b.clone(), PhysEdit { bytes: Blob::from_static(b"x"), settings, skipped: 0 });
     let list = || h.call("anim_heroes", json!({})).ok().as_array().unwrap().clone();
+    // Only looked at: both are told, nothing changes.
+    let asked = |repair: Value| h.call("anim_heroes", json!({ "repair": repair })).ok().clone();
+    let waits = |l: &Value| [0, 1].map(|i| (l[i]["cameras"]["waiting"] == true, l[i]["cameras"]["changed"].as_array().unwrap().len()));
+    assert_eq!(waits(&asked(json!([]))), [(true, 2), (true, 2)]);
+    let e = h.state().edits();
+    assert!(e.clip_edits.is_empty() && e.phys_edits.contains_key(&b));
+    // One of them, then a look at both.
+    assert_eq!(waits(&asked(json!([a]))), [(false, 2), (true, 2)]);
+    assert_eq!(h.state().edits().clip_edits.keys().collect::<Vec<_>>(), [&a]);
+    assert_eq!(waits(&asked(json!([]))), [(false, 2), (true, 2)]);
     let first = list();
     let both = json!(["standing_pivot", "portrait_camera"]);
     for x in &first {
@@ -836,7 +846,7 @@ fn cameras_without_a_game_to_compare_with_say_so() {
     let h = Harness::new();
     let layers = std::sync::Arc::new(super::Layers::new(super::VpkArchive::open(&vpk).unwrap(), None));
     let state = h.state();
-    let (report, _) = super::repair_menu_cameras(&layers, &state, state.mod_no(), "models/heroes/a/a.vmdl_c");
+    let (report, _) = super::repair_menu_cameras(&layers, &state, state.mod_no(), "models/heroes/a/a.vmdl_c", true);
     assert!(report.unwrap().error.unwrap().contains("no game files are linked"));
 }
 

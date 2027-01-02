@@ -141,7 +141,13 @@ export type Camera = {
   up: [number, number, number];
   wide: [number, number];
 };
-export type CameraReport = { changed: string[]; skipped: string[]; unread?: string[]; error: string | null };
+export type CameraReport = {
+  changed: string[];
+  skipped: string[];
+  unread?: string[];
+  error: string | null;
+  waiting?: boolean;
+};
 export type Change = { was?: Original; part_class?: string } & Op;
 export type ChangeArg = {
   rate?: number | null;
@@ -1248,7 +1254,7 @@ export interface Commands {
   anim_clips: { args: { skeleton: string; model?: string | null }; reply: AnimClip[] };
   anim_graph: { args: { path: string }; reply: AnimGraphView };
   anim_graphs: { args: { variation: string }; reply: AnimGraphRow[] };
-  anim_heroes: { args: Record<string, never>; reply: AnimHero[] };
+  anim_heroes: { args: { repair?: string[] | null }; reply: AnimHero[] };
   anim_loop: { args: { graph: string; slot: number; on?: boolean | null }; reply: null };
   anim_revert: { args: { graph?: string | null }; reply: string[] };
   anim_soften: { args: { skeleton: string; clip: string; on: boolean; embedded?: string | null }; reply: number | null };
