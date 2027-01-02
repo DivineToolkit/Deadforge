@@ -1199,6 +1199,7 @@ export type VoiceFilter = {
   edited?: string | null;
   origin?: string | null;
   text?: string;
+  spellings?: Record<string, string[]>;
   min_duration?: number | null;
   max_duration?: number | null;
   only_with_clips?: boolean;
