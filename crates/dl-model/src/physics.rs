@@ -12,7 +12,7 @@ use s2_vpk::Layers;
 use serde::{Deserialize, Serialize};
 
 use crate::phys_add::{self, AddChain, Output};
-use crate::phys_joints::{self, JointSetting};
+use crate::phys_joints::{self, JointSetting, Joints};
 use crate::Error;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -458,7 +458,7 @@ struct Plan {
 const NO_LEASH: &str = "this joint has no limit on how far it strays";
 const FULL_PULL: &str = "this joint was made to follow its animation exactly: give it a goal strength below 1 to let it move";
 const HELD_BY_MORE: &str = "the weight of a point that faces, bends or animated links hold too cannot be changed yet";
-const NOT_YET: &str = "links and the settings of the whole model cannot be used yet";
+const NOT_YET: &str = "the settings of the whole model cannot be used yet";
 
 /// Every number to write for `settings` (only those that change).
 fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings, held: &HashSet<usize>) -> Plan {
@@ -555,8 +555,9 @@ fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings, held: &HashSet<usi
             _ => {}
         }
     }
-    let waits = |j: &JointSetting| j.stretch.is_some() || j.bend.is_some() || j.torsion.is_some();
-    left.extend(joints.values().filter(|j| waits(j)).map(|_| NOT_YET));
+    let links = links(fe, &joints);
+    edits.extend(links.edits);
+    left.extend(links.left);
     left.extend(s.model.keys().map(|_| NOT_YET));
     Plan { edits, left }
 }
@@ -596,6 +597,22 @@ fn shares(fe: &FeModel, masses: &Masses) -> Vec<(Path, f64)> {
             ((now - was).abs() > 1e-7).then_some((at, now))
         })
         .collect()
+}
+
+/// How firmly each rod holds its length, as `joints` set it.
+fn links(fe: &FeModel, joints: &HashMap<usize, JointSetting>) -> Plan {
+    let rods: Vec<_> = rod_ends(fe).collect();
+    let ends: Vec<[usize; 2]> = rods.iter().map(|(.., ends)| *ends).collect();
+    let (firm, left) = Joints::of(fe).firmness(&ends, joints);
+    let was = fe.rods.iter().map(|r| r.relaxation_factor).chain(fe.simd_rods.iter().flat_map(|r| r.relaxation_factor));
+    let edits = rods.into_iter().zip(firm).zip(was).filter_map(|(((at, four, _), firm), was)| {
+        let at = match four {
+            Some(k) => at.key("f4RelaxationFactor").index(k),
+            None => at.key("flRelaxationFactor"),
+        };
+        firm.filter(|v| (v - f64::from(was)).abs() > 1e-7).map(|v| (at, v))
+    });
+    Plan { edits: edits.collect(), left }
 }
 
 /// Less stiffness also lets a part stray further from its animation.
@@ -861,7 +878,7 @@ mod tests {
         assert_eq!((fe.node_integrator[1].animation_force_attraction, fe.node_integrator[1].animation_vertex_attraction), (1.0, 1.0));
         assert!(tune(bytes.clone(), &joints(json!({ "tail_1": { "gravity": 0.0 } })), &[]).unwrap().is_none(), "a bone the model does not have");
         let e = refusal(&bytes, &joints(json!({ "skirt_1": { "bend": 0.5 } })));
-        assert!(e.contains("cannot be used yet"), "{e}");
+        assert!(e.contains("not tied to another one"), "{e}");
     }
 
     /// Every cloth model of the installed game.
@@ -1076,6 +1093,50 @@ mod tests {
         });
         eprintln!("{models} models of {able} that have such rods, {heavy} heavy joints, {kept} left as they are, {moved} rods; {tied} of {parts} parts are tied to another");
         assert!(models >= 70 && tied > 0, "{models} {tied}");
+    }
+
+    /// Every joint of every cloth model of the game with links of its own firmness, in both lists of rods.
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn links_reach_both_rod_lists_of_every_game_model() {
+        let (mut models, mut kinds, mut rods, mut tubes) = (0, [0; 3], 0, 0);
+        game_cloth(|path, b, fe| {
+            let all = |f: fn(f64) -> JointSetting, v: f64| PhysSettings {
+                joints: simulated(fe).chain(usize::from(fe.first_position_driven_node)..fe.len()).map(|i| (fe.ctrl_name[i].clone(), f(v))).collect(),
+                ..Default::default()
+            };
+            let set: [fn(f64) -> JointSetting; 3] = [
+                |v| JointSetting { stretch: Some(v), ..Default::default() },
+                |v| JointSetting { bend: Some(v), ..Default::default() },
+                |v| JointSetting { torsion: Some(v), ..Default::default() },
+            ];
+            let mut any = false;
+            for (k, f) in set.into_iter().enumerate() {
+                let (out, applied) = match tune(b.to_vec(), &all(f, 0.375), &[]) {
+                    Ok(Some(x)) => x,
+                    Ok(None) => panic!("{path}: dropped"),
+                    Err(e) => {
+                        assert!(e.to_string().contains("None of these values"), "{path}: {e}");
+                        continue;
+                    }
+                };
+                let back = fe_of(&out).unwrap();
+                assert_eq!(both_rod_lists(&back), (true, true), "{path}");
+                for (r, was) in back.rods.iter().zip(&fe.rods) {
+                    assert!(r.relaxation_factor == 0.375 || r.relaxation_factor == was.relaxation_factor, "{path}");
+                    assert_eq!((r.node, r.weight0, r.max_dist, r.min_dist), (was.node, was.weight0, was.max_dist, was.min_dist), "{path}");
+                    rods += usize::from(r.relaxation_factor == 0.375);
+                }
+                assert!(applied.changed > 0);
+                kinds[k] += 1;
+                any = true;
+            }
+            models += usize::from(any);
+            let j = Joints::of(fe);
+            tubes += usize::from(j.has_tubes());
+        });
+        eprintln!("{models} models with links to set: stretch {}, bend {}, torsion {}; {rods} rods; {tubes} with tubes", kinds[0], kinds[1], kinds[2]);
+        assert!(kinds[0] >= 40, "{kinds:?}");
     }
 
     /// Each rod is in the groups of four, and each rod of a group is in the list, with the same numbers.

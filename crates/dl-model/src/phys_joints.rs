@@ -1,6 +1,6 @@
 //! What a creator sets for one joint of a cloth chain, and the numbers the game's compiler makes of it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use s2_model::FeModel;
 use serde::{Deserialize, Serialize};
@@ -110,6 +110,100 @@ pub(crate) fn side_of(name: &str) -> Option<&str> {
     (!k.is_empty() && k.bytes().all(|c| c.is_ascii_digit())).then_some(bone)
 }
 
+/// Which setting a rod takes: that of its lower joint for the joint above it, the second above or the third.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Link {
+    Stretch,
+    Bend,
+    Torsion,
+}
+
+impl Link {
+    const ALL: [Link; 3] = [Link::Stretch, Link::Bend, Link::Torsion];
+
+    fn of(self, s: &JointSetting) -> Option<f64> {
+        match self {
+            Link::Stretch => s.stretch,
+            Link::Bend => s.bend,
+            Link::Torsion => s.torsion,
+        }
+    }
+}
+
+/// The joints of a cloth model: a bone's node with the side nodes made for it is one.
+pub(crate) struct Joints<'a> {
+    fe: &'a FeModel,
+    joint: Vec<usize>,
+    /// Joints with three or more side nodes. The compiler stiffens those with rods that look like the others.
+    tubes: HashSet<usize>,
+}
+
+pub(crate) const NO_LINK: &str = "this joint is not tied to another one that way";
+pub(crate) const TUBE: &str = "the links of a joint with three or more side points cannot be changed yet";
+
+impl<'a> Joints<'a> {
+    pub(crate) fn of(fe: &'a FeModel) -> Joints<'a> {
+        let at: HashMap<&str, usize> = fe.ctrl_name.iter().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
+        let joint: Vec<usize> = fe.ctrl_name.iter().enumerate().map(|(i, n)| side_of(n).and_then(|b| at.get(b)).copied().unwrap_or(i)).collect();
+        let mut sides: HashMap<usize, usize> = HashMap::new();
+        for (_, &j) in joint.iter().enumerate().filter(|(i, j)| i != *j) {
+            *sides.entry(j).or_default() += 1;
+        }
+        let tubes = sides.into_iter().filter(|(_, n)| *n >= 3).map(|(j, _)| j).collect();
+        Joints { fe, joint, tubes }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_tubes(&self) -> bool {
+        !self.tubes.is_empty()
+    }
+
+    fn steps_up(&self, from: usize, to: usize) -> Option<Link> {
+        let mut at = from;
+        Link::ALL.into_iter().find(|_| {
+            at = self.fe.skel_parents.get(at).and_then(|&p| usize::try_from(p).ok()).unwrap_or(usize::MAX);
+            at == to
+        })
+    }
+
+    /// The end of a rod whose setting it takes, and which one.
+    fn link(&self, [a, b]: [usize; 2]) -> Option<(usize, Link)> {
+        let (ja, jb) = (*self.joint.get(a)?, *self.joint.get(b)?);
+        if ja == jb {
+            return Some((b, Link::Stretch));
+        }
+        self.steps_up(jb, ja).map(|l| (b, l)).or_else(|| self.steps_up(ja, jb).map(|l| (a, l)))
+    }
+
+    /// How firm `set` makes each of `rods`, where it says so, and why some of it cannot be.
+    pub(crate) fn firmness(&self, rods: &[[usize; 2]], set: &HashMap<usize, JointSetting>) -> (Vec<Option<f64>>, Vec<&'static str>) {
+        let mut asked: HashSet<(usize, Link)> = HashSet::new();
+        for (i, s) in set {
+            asked.extend(Link::ALL.into_iter().filter(|l| l.of(s).is_some()).map(|l| (self.joint[*i], l)));
+        }
+        if asked.is_empty() {
+            return (vec![None; rods.len()], Vec::new());
+        }
+        let mut left = Vec::new();
+        let mut firm = vec![None; rods.len()];
+        for (out, ends) in firm.iter_mut().zip(rods) {
+            let Some((lower, link)) = self.link(*ends) else { continue };
+            // Between two side nodes of one joint, either can name it.
+            let mut of = ends.iter().rev().filter(|e| self.joint[**e] == self.joint[lower]);
+            let Some(v) = of.find_map(|e| link.of(set.get(e)?)) else { continue };
+            let tube = ends.iter().any(|e| self.tubes.contains(&self.joint[*e]));
+            if asked.remove(&(self.joint[lower], link)) && tube {
+                left.push(TUBE);
+            }
+            if !tube {
+                *out = Some(v.clamp(0.0, 1.0));
+            }
+        }
+        left.extend(asked.iter().map(|_| NO_LINK));
+        (firm, left)
+    }
+}
+
 /// Node -> what was set for it. Side nodes take what their bone has, as when a chain is compiled.
 pub(crate) fn by_node(fe: &FeModel, joints: &BTreeMap<String, JointSetting>) -> HashMap<usize, JointSetting> {
     if joints.is_empty() {
@@ -184,6 +278,32 @@ mod tests {
             assert!((rod_share(0.5, 1.0, mass) - above).abs() < 1e-6 && (rod_share(0.5, mass, 1.0) - below).abs() < 1e-6, "{mass}");
         }
         assert_eq!((rod_share(0.5, 3.0, 3.0), rod_share(0.0, 1.0, 3.0), rod_share(1.0, 3.0, 1.0)), (0.5, 0.0, 1.0), "all alike, and a fixed end");
+    }
+
+    #[test]
+    fn a_rod_takes_the_setting_of_its_lower_joint() {
+        // A chain of four, one more bone under its top, and a wide chain of two under that.
+        let mut fe = FeModel::default();
+        fe.ctrl_name = ["a", "b", "c", "d", "e", "w1", "$ccw1_0", "$ccw1_1", "w2", "$ccw2_0", "$ccw2_1"].map(String::from).into();
+        fe.skel_parents = vec![-1, 0, 1, 2, 0, 4, 5, 5, 5, 8, 8];
+        let j = Joints::of(&fe);
+        let links = [[0, 1], [3, 1], [0, 3], [1, 4], [6, 9], [6, 7], [4, 7], [4, 10]].map(|r| j.link(r));
+        let (s, b, t) = (Link::Stretch, Link::Bend, Link::Torsion);
+        assert_eq!(links, [Some((1, s)), Some((3, b)), Some((3, t)), None, Some((9, s)), Some((7, s)), Some((7, s)), Some((10, b))]);
+        let set = [("c", 0.25), ("w2", 0.5), ("d", 2.0)].map(|(n, v)| (n.to_string(), JointSetting { bend: Some(v), ..Default::default() }));
+        let (firm, left) = j.firmness(&[[0, 1], [0, 2], [4, 9], [4, 10], [1, 3]], &by_node(&fe, &set.into()));
+        assert_eq!((firm, left), (vec![None, Some(0.25), Some(0.5), Some(0.5), Some(1.0)], vec![]));
+        let (firm, left) = j.firmness(&[[0, 1]], &by_node(&fe, &[("b".to_string(), JointSetting { bend: Some(0.5), ..Default::default() })].into()));
+        assert_eq!((firm, left), (vec![None], vec![NO_LINK]));
+    }
+
+    #[test]
+    fn a_tube_keeps_its_links() {
+        let mut fe = FeModel::default();
+        fe.ctrl_name = ["a", "b", "$ccb_0", "$ccb_1", "$ccb_2"].map(String::from).into();
+        fe.skel_parents = vec![-1, 0, 1, 1, 1];
+        let set = by_node(&fe, &[("b".to_string(), JointSetting { stretch: Some(0.5), ..Default::default() })].into());
+        assert_eq!(Joints::of(&fe).firmness(&[[0, 2], [2, 3]], &set), (vec![None, None], vec![TUBE]));
     }
 
     #[test]
