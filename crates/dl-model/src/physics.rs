@@ -12,6 +12,7 @@ use s2_vpk::Layers;
 use serde::{Deserialize, Serialize};
 
 use crate::phys_add::{self, AddChain, Output};
+use crate::phys_joints::JointSetting;
 use crate::Error;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -54,6 +55,12 @@ pub struct PhysSettings {
     /// How loose to make the hair and skirts the model already has (0 = as they are).
     #[serde(default)]
     pub loose: f64,
+    /// Bone name -> what was set for that joint alone, over what its group has.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub joints: BTreeMap<String, JointSetting>,
+    /// Settings of the whole cloth model, by the names in [`PhysInfo::params`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub model: BTreeMap<String, f64>,
 }
 impl PhysSettings {
     /// Changes the physics model itself, not only its numbers.
@@ -129,6 +136,8 @@ pub struct PhysInfo {
     jiggles: Vec<phys_add::Jiggle>,
     colliders: Vec<PhysCollider>,
     gravity_scale: f32,
+    /// The settings of the whole cloth model that can be changed.
+    params: BTreeMap<String, f64>,
     settings: PhysSettings,
     edited: bool,
     skipped: usize,
@@ -284,6 +293,7 @@ fn no_physics(path: &str) -> PhysInfo {
         jiggles: vec![],
         colliders: vec![],
         gravity_scale: 1.0,
+        params: BTreeMap::new(),
         settings: PhysSettings::default(),
         edited: false,
         skipped: 0,
@@ -344,6 +354,7 @@ fn info_of(path: &str, bytes: &[u8], fe: &FeModel, saved: Option<(&PhysSettings,
         jiggles: jiggles.clone(),
         colliders: colliders_of(fe),
         gravity_scale: fe.default_gravity_scale,
+        params: BTreeMap::new(),
         settings: saved.map(|(s, _)| s.clone()).unwrap_or_default(),
         edited: saved.is_some(),
         skipped: saved.map_or(0, |(_, n)| n),
@@ -531,6 +542,9 @@ const UNNAMED: &str = "this model's block map names no physics, so the game simu
 
 /// The model `phys_apply` keeps for `bytes` and `settings`; `None` drops the edit.
 pub fn tune(bytes: Vec<u8>, settings: &PhysSettings, donors: &[Vec<u8>]) -> Result<Option<(Vec<u8>, PhysApplied)>, Error> {
+    if !(settings.joints.is_empty() && settings.model.is_empty()) {
+        return Err("Settings of single joints and of the whole model cannot be used yet.".into());
+    }
     phys_add::one_physics(&bytes)?;
     let added = settings.builds();
     if !added && fe_read(&bytes)?.is_none() {
@@ -672,6 +686,14 @@ mod tests {
         assert_eq!(build(small.clone(), &PhysSettings::default(), &[], Output::Preview).unwrap(), small);
     }
     #[test]
+    fn joint_and_model_settings_are_kept_in_a_save_and_refused_for_now() {
+        let text = r#"{"groups":{},"colliders":{},"added":[],"added_body":[],"loose":0.0,"joints":{"a":{"bend":0.5}},"model":{"gravity":2.0}}"#;
+        let s: PhysSettings = serde_json::from_str(text).unwrap();
+        assert_eq!(serde_json::to_string(&s).unwrap(), text);
+        let e = tune(crate::phys_add::testdata::small_model(1), &s, &[]).map(|_| ()).unwrap_err();
+        assert!(e.to_string().contains("cannot be used yet"), "{e}");
+    }
+    #[test]
     fn a_file_that_is_no_model_is_refused_with_why() {
         let e = tune(vec![0u8; 64], &PhysSettings::default(), &[]).map(|_| ()).unwrap_err();
         assert!(e.to_string().contains("does not read"), "{e}");
@@ -803,7 +825,10 @@ mod tests {
                 plan.sort_by(|a, b| a.0.cmp(&b.0));
                 sum(1, p, &serde_json::json!(plan));
             }
-            sum(0, p, &serde_json::to_value(&read).unwrap());
+            let mut shown = serde_json::to_value(&read).unwrap();
+            // Newer than the recording.
+            shown.as_object_mut().unwrap().remove("params");
+            sum(0, p, &shown);
             // Physics the app builds on a hero's main model, read back by the page.
             let parts: Vec<&str> = p.split('/').collect();
             if parts.len() == 4 && parts[0] == "models" && parts[1].starts_with("heroes") && parts[3].strip_suffix(".vmdl_c") == Some(parts[2]) {

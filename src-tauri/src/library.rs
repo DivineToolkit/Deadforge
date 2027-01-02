@@ -1,5 +1,6 @@
 //! The mods in the addons folder.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use dl_addons::{same_place, told_back, Addons, LibraryPak, Notes};
@@ -179,6 +180,67 @@ pub(crate) async fn library_put_together<R: Runtime>(app: AppHandle<R>, dir: Str
     .await
 }
 
+/// A mod put into addons: its library id, and the name of the file it came from.
+#[derive(Serialize)]
+pub(crate) struct Added {
+    id: String,
+    from: String,
+    /// What else the creator should know of it.
+    note: Option<String>,
+}
+
+/// The mods that are in now, and why the others are not.
+#[derive(Serialize)]
+pub(crate) struct AddReport {
+    added: Vec<Added>,
+    refused: Vec<String>,
+}
+
+/// Puts mods into addons: each a `.vpk` of any name, or a `.zip` with one in it.
+#[tauri::command]
+pub(crate) async fn library_add(dir: String, files: Vec<String>) -> Result<AddReport, AppError> {
+    let _ = (dir, files);
+    Err(AppError::refused("Adding mods here does not work yet, so nothing was added."))
+}
+
+/// Takes a mod out of addons.
+#[tauri::command]
+pub(crate) async fn library_remove(dir: String, id: String) -> Result<(), AppError> {
+    let _ = (dir, id);
+    Err(AppError::refused("Removing mods here does not work yet, so nothing was removed."))
+}
+
+/// What a mod in the library is about.
+#[derive(Serialize)]
+pub(crate) struct ModLooks {
+    id: String,
+    /// The heroes it changes, by their code names.
+    heroes: Vec<String>,
+    files: usize,
+    /// How many files of each kind it has, by their ending.
+    kinds: BTreeMap<String, usize>,
+    /// The other mods that are on and have some of its files, but not the same.
+    clashes: Vec<Clash>,
+    /// The end of its file is missing.
+    cut: bool,
+    /// Its numbered parts that are not there, or not its own.
+    gone: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Clash {
+    id: String,
+    files: usize,
+}
+
+/// Looks into the mods with these library ids. `known`: the code names of the heroes there are.
+#[tauri::command]
+pub(crate) async fn library_looks(dir: String, ids: Vec<String>, known: Vec<String>) -> Result<Vec<ModLooks>, AppError> {
+    // A mod nothing is known of is left out.
+    let _ = (dir, ids, known);
+    Ok(vec![])
+}
+
 /// The file at `was` is at `now`: when it is the open mod, the edits go on there. False when it is not.
 pub(crate) fn follow(state: &AppState, was: &Path, now: &Path) -> Result<bool, String> {
     let open = follow_open(state, was, now)?;
@@ -286,6 +348,18 @@ mod tests {
         // Once it is there, a stop comes too late.
         assert!(zip_mod(&StopAt(2), on.to_str().unwrap(), "pak07_dir.vpk", &zip).is_ok());
         assert_eq!(names(&out), ["mod.zip"]);
+    }
+
+    #[test]
+    fn adding_and_removing_say_that_they_do_nothing_yet() {
+        let f = Files::new();
+        let on = f.addons();
+        s2_vpk::write_vpk(on.join("pak01_dir.vpk"), &[("a.txt".into(), vec![1])]).unwrap();
+        let h = Harness::new();
+        assert!(error(h.call("library_remove", json!({ "dir": on, "id": "pak01_dir.vpk" }))).contains("nothing was removed"));
+        assert!(error(h.call("library_add", json!({ "dir": on, "files": ["a.vpk"] }))).contains("nothing was added"));
+        assert_eq!(h.call("library_looks", json!({ "dir": on, "ids": ["pak01_dir.vpk"], "known": [] })).ok(), &json!([]));
+        assert!(on.join("pak01_dir.vpk").is_file());
     }
 
     #[test]

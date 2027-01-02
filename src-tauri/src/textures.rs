@@ -219,9 +219,18 @@ pub(crate) struct TexImage {
 
 /// Replace a texture's picture (or a material's color texture) with a PNG/JPG. Builds on the
 /// current edit, so an alpha patched in earlier stays when the new image is opaque, unless
-/// `keep_shape` is false.
+/// `keep_shape` is false. `frame`: the part of the picture to use.
 #[tauri::command]
-pub(crate) async fn texture_image<R: Runtime>(app: AppHandle<R>, path: String, png_path: String, keep_shape: Option<bool>) -> Result<TexImage, AppError> {
+pub(crate) async fn texture_image<R: Runtime>(
+    app: AppHandle<R>,
+    path: String,
+    png_path: String,
+    keep_shape: Option<bool>,
+    frame: Option<dl_preview::Frame>,
+) -> Result<TexImage, AppError> {
+    if frame.is_some() {
+        return Err(AppError::refused("Framing a picture does not work yet, so nothing was changed."));
+    }
     run_blocking(move || {
         let made = put_image(&app.state::<AppState>(), path, &png_path, keep_shape.unwrap_or(true))?;
         show(&app);

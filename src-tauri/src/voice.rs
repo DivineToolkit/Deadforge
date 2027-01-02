@@ -404,6 +404,10 @@ pub(crate) async fn voice_stage_file(request: Request<'_>) -> Result<String, App
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("expected the file's bytes".into());
     };
+    // The bytes alone would pass for the whole file.
+    if request.headers().contains_key("x-to") {
+        return Err(AppError::refused("A file this large cannot be dropped here yet."));
+    }
     let ext: String =
         request.headers().get("x-ext").and_then(|v| v.to_str().ok()).unwrap_or("bin").chars().filter(char::is_ascii_alphanumeric).take(5).collect();
     let bytes = bytes.clone();
@@ -838,6 +842,7 @@ mod tests {
         assert_eq!(ends(&[("x-ext", "../M4a.exe")]), "M4aex", "only letters and digits, five at most");
         assert_eq!((ends(&[("x-ext", "..")]), ends(&[])), ("bin".into(), "bin".into()));
         assert!(matches!(h.call("voice_stage_file", json!({})), Reply::Err(e) if e == "expected the file's bytes"));
+        assert!(matches!(h.call_bytes("voice_stage_file", b"x".to_vec(), &[("x-to", "drop-1.vpk")]), Reply::Err(e) if e.as_str().is_some_and(|e| e.contains("yet"))));
     }
 
     /// Calls `cmd` and gives its reply and the `job` events; with `cancel` the page cancels at the first.
