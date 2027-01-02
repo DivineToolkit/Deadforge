@@ -25,6 +25,8 @@ pub struct Hero {
     /// Title files: the English one, then the one for other languages.
     pub titles: Vec<String>,
     pub pictures: Vec<Picture>,
+    /// The model the game shows, when that file is there.
+    pub model: Option<String>,
 }
 
 /// The game file a link names, as the engine resolves it: `file://{images}/heroes/hornet_sm.png` ->
@@ -32,6 +34,11 @@ pub struct Hero {
 fn game_path(text: &str) -> Option<String> {
     let path = resolve(text, &NamedPaths::game()).ok()?;
     Some(game_file(&path).to_ascii_lowercase())
+}
+
+/// The model file the data `h` of a hero names.
+pub fn model_of(h: &Value) -> Option<String> {
+    find(h, "m_strModelName").and_then(game_path)
 }
 
 /// The values of a compiled script.
@@ -102,13 +109,15 @@ pub fn heroes(l: &Layers) -> Result<Vec<Hero>, HeroError> {
         if titles.is_empty() || code == "testhero" {
             continue; // not out yet: the select screen does not show them
         }
-        let folder = find(h, "m_strModelName").and_then(|m| m.rsplit_once('/')).map(|(d, _)| format!("{d}/"));
+        let model = model_of(h);
+        let folder = model.as_deref().and_then(|m| m.rsplit_once('/')).map(|(d, _)| format!("{d}/"));
         let own = |p: &str| l.top().get(p).is_some();
         let in_mod = !l.opened_game()
             && (titles.iter().any(|t| own(t))
                 || pictures.iter().any(|p| own(&p.path))
                 || folder.is_some_and(|d| l.top().entries().iter().any(|e| e.path().starts_with(&d))));
-        out.push(Hero { code: code.into(), in_mod, titles, pictures });
+        let model = model.filter(|m| l.contains(m));
+        out.push(Hero { code: code.into(), in_mod, titles, pictures, model });
     }
     Ok(out)
 }
@@ -164,6 +173,7 @@ mod tests {
         }
         let parts = |h: &Hero, r: &str| h.pictures.iter().filter(|p| p.role == r).count();
         assert!(list.len() > 30);
+        assert!(list.iter().all(|h| h.model.is_some()), "{list:?}");
         for h in &list {
             assert_eq!((h.titles.len(), parts(h, "tile"), parts(h, "background"), parts(h, "card"), parts(h, "ability")), (2, 1, 1, 1, 4), "{}", h.code);
         }

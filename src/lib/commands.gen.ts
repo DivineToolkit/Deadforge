@@ -436,7 +436,7 @@ export type GroupSettingArg = {
 };
 export type Has = "set" | "given";
 export type HeatStop = { pos: number; rgb: [number, number, number] };
-export type Hero = { code: string; in_mod: boolean; titles: string[]; pictures: Picture[] };
+export type Hero = { code: string; in_mod: boolean; titles: string[]; pictures: Picture[]; model: string | null };
 export type HeroNames = { game: Record<string, string>; shown: Record<string, string> };
 export type HeroText = { title: string | null; name: string | null; title_edited: boolean; name_edited: boolean };
 export type ImageEntry = { path: string; size: number; origin: string; edited: boolean };

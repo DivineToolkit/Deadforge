@@ -392,8 +392,7 @@ fn hero_models(layers: &Layers) -> BTreeSet<String> {
     let data = layers.read(&dl_data::newest().paths.scripts.heroes).ok();
     let data = data.and_then(|b| Some(s2_resource::kv3::data_document(&b, Default::default()).ok()?.to_value()));
     let heroes = data.as_ref().and_then(|d| d.as_object()).unwrap_or_default().iter().filter(|(k, _)| k.starts_with("hero_"));
-    let named = heroes.filter_map(|(_, h)| h.get("m_strModelName")?.as_str()).filter(|m| !m.is_empty());
-    named.map(|m| format!("{}_c", m.to_ascii_lowercase().replace('\\', "/"))).collect()
+    heroes.filter_map(|(_, h)| dl_heroes::list::model_of(h)).collect()
 }
 
 /// `models/heroes_wip/geist/geist.vmdl_c`: a model that has the name of its hero folder.

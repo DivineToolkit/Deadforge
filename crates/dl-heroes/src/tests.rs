@@ -61,7 +61,7 @@ fn game(test: &str, in_mod: &str) -> Game {
         ("m_strLogoImageLocalized", link("hero_names/doc_localized.svg")),
         ("m_strIconHeroCard", link("doc_card.psd")),
         ("m_strMinimapImage", link("gone.psd")),
-        ("m_strModelName", Value::String("models/heroes/doc/doc.vmdl".into())),
+        ("m_strModelName", Value::String("models/heroes/Doc/doc.vmdl".into())),
         ("m_mapBoundAbilities", object(&[("ESlot_Signature_2", Value::String("cut".into()))])),
     ]);
     let heroes = object(&[("generic", Value::Int(1)), ("hero_doc", doc), ("hero_later", object(&[("m_strIconHeroCard", link("doc_card.psd"))]))]);
@@ -90,8 +90,11 @@ fn a_hero_who_is_out_is_listed_with_the_files_that_are_there() {
     let pictures: Vec<_> = all[0].pictures.iter().map(|p| (p.role.as_str(), p.path.as_str(), p.ability.as_deref())).collect();
     assert_eq!(pictures, [("card", CARD, None), ("ability", CARD, Some("cut"))]);
     assert!(!all[0].in_mod);
+    assert_eq!(all[0].model, None, "the game has no such file");
     let theirs = game("theirs", "models/heroes/doc/body.vmat_c");
     assert!(list::heroes(&theirs.1).unwrap()[0].in_mod);
+    let model = game("model", "models/heroes/doc/doc.vmdl_c");
+    assert_eq!(list::heroes(&model.1).unwrap()[0].model.as_deref(), Some("models/heroes/doc/doc.vmdl_c"));
 }
 
 #[test]
@@ -130,7 +133,7 @@ fn a_title_and_a_name_are_edits_until_they_are_what_they_were() {
 #[test]
 fn what_cannot_be_changed_is_said() {
     let g = game("refused", "a.txt");
-    let bare = list::Hero { code: "x".into(), in_mod: false, titles: vec![], pictures: vec![] };
+    let bare = list::Hero { code: "x".into(), in_mod: false, titles: vec![], pictures: vec![], model: None };
     assert_eq!(titled(&g.1, &bare, OLD).unwrap_err().to_string(), "the game has no title picture for this hero");
     let v = View::new(g.1.clone());
     assert_eq!(names::rename(&v, "nobody", Some("Bob")).unwrap_err().to_string(), "the game's name files were not found: link the game VPK first");

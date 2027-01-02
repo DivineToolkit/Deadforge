@@ -901,6 +901,7 @@ name = "dl-model"
 version = "1.0.0"
 dependencies = [
  "dl-data",
+ "dl-heroes",
  "dl-vfx",
  "s2-anim",
  "s2-kv3",

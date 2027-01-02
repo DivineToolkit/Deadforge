@@ -11,6 +11,7 @@ testdata = []
 
 [dependencies]
 dl-data.workspace = true
+dl-heroes.workspace = true
 dl-vfx.workspace = true
 s2-anim.workspace = true
 s2-kv3.workspace = true
