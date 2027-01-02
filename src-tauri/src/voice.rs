@@ -842,7 +842,9 @@ mod tests {
         assert_eq!(ends(&[("x-ext", "../M4a.exe")]), "M4aex", "only letters and digits, five at most");
         assert_eq!((ends(&[("x-ext", "..")]), ends(&[])), ("bin".into(), "bin".into()));
         assert!(matches!(h.call("voice_stage_file", json!({})), Reply::Err(e) if e == "expected the file's bytes"));
-        assert!(matches!(h.call_bytes("voice_stage_file", b"x".to_vec(), &[("x-to", "drop-1.vpk")]), Reply::Err(e) if e.as_str().is_some_and(|e| e.contains("yet"))));
+        assert!(
+            matches!(h.call_bytes("voice_stage_file", b"x".to_vec(), &[("x-to", "drop-1.vpk")]), Reply::Err(e) if e.as_str().is_some_and(|e| e.contains("yet")))
+        );
     }
 
     /// Calls `cmd` and gives its reply and the `job` events; with `cancel` the page cancels at the first.

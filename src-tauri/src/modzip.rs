@@ -220,7 +220,8 @@ fn place(z: &mut File, files: &[&Entry], key: &Path) -> Result<PathBuf, String> 
             unpack(z, e, &mut f)?;
             f.into_inner().map_err(|x| at(&p, x.into_error()))?.sync_all().map_err(|x| at(&p, x))?;
         }
-        s2_vpk::VpkArchive::open(new.join(leaf(&files[0].name))).map_err(|e| format!("the mod in the zip cannot be opened: {e}"))?;
+        s2_vpk::VpkArchive::open(new.join(leaf(&files[0].name)))
+            .map_err(|e| format!("the .vpk in this zip does not open: it is damaged, or something else with that name ({e})"))?;
         std::fs::rename(&new, &to).map_err(|e| at(&to, e))
     })();
     if done.is_err() {
@@ -561,7 +562,7 @@ mod tests {
         assert_eq!(opened(&h), (first.clone(), b"kept".to_vec()));
 
         zip_of(&f, "x.zip", &[("pak01_dir.vpk", b"junk, not an archive")]);
-        assert!(error(open_with(&h, &f, &zip, json!({ "discard": true }))).contains("cannot be opened"));
+        assert!(error(open_with(&h, &f, &zip, json!({ "discard": true }))).contains("does not open: it is damaged"));
         assert_eq!(opened(&h), (first.clone(), b"kept".to_vec()));
         assert!(std::fs::read_dir(folder_of(&zip)).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with('.')));
 
