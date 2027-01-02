@@ -32,7 +32,7 @@ export default function BottomBar({
     <footer className="bar">
       {page !== "home" && (
         <>
-          <button className="bar-back" onClick={() => go("home")}>
+          <button className="bar-back" title="Back to main menu" aria-label="Back to main menu" onClick={() => go("home")}>
             <ChevronLeft size={18} /> <span>Back to main menu</span>
           </button>
           <nav className="bar-pages" aria-label="Pages">
