@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use dl_images::picture::TexturePreview;
 #[cfg(test)]
 pub(crate) use dl_images::retexture::opaque_users_refusal;
-use dl_images::retexture::{fitted, image, image_copies, material_alpha, material_picture, texture_alpha as plain_alpha, unpatched_copies};
+use dl_images::retexture::{fitted, framed, image, image_copies, material_alpha, material_picture, texture_alpha as plain_alpha, unpatched_copies};
 use dl_images::retexture::{Copied, Imaged, Put, TexCards, TextureError};
 use dl_workspace::{Blob, View};
 use serde::Serialize;
@@ -228,25 +228,26 @@ pub(crate) async fn texture_image<R: Runtime>(
     keep_shape: Option<bool>,
     frame: Option<dl_preview::Frame>,
 ) -> Result<TexImage, AppError> {
-    if frame.is_some() {
-        return Err(AppError::refused("Framing a picture does not work yet, so nothing was changed."));
-    }
     run_blocking(move || {
-        let made = put_image(&app.state::<AppState>(), path, &png_path, keep_shape.unwrap_or(true))?;
+        let made = put_image(&app.state::<AppState>(), path, &png_path, keep_shape.unwrap_or(true), frame)?;
         show(&app);
         Ok::<_, AppError>(made)
     })
     .await
 }
 
-fn put_image(state: &AppState, path: String, png_path: &str, keep_shape: bool) -> Result<TexImage, AppError> {
+fn put_image(state: &AppState, path: String, png_path: &str, keep_shape: bool, frame: Option<dl_preview::Frame>) -> Result<TexImage, AppError> {
     let (of, layers, e) = state.now()?;
     let v = view_of(layers, &e);
     let mut png = image_file(png_path)?;
-    // What is kept is the padded one, so that it goes in the same way again.
+    // What is kept is the picture as placed, so that it goes in the same way again.
+    let made = match frame {
+        Some(frame) => Some(framed(&v, &path, &png, frame)?),
+        None => fitted(&v, &path, &png)?,
+    };
     let mut picked = None;
-    if let Some((padded, size)) = fitted(&v, &path, &png)? {
-        (png, picked) = (padded.into(), Some(size));
+    if let Some((placed, size)) = made {
+        (png, picked) = (placed.into(), Some(size));
     }
     let new = image(&v, &path, &png, keep_shape, e.mat_edits.get(&path).map(|x| &x.textures))?;
     let (copies, skipped) = (copy_edits(new.copies, &png), new.skipped);
@@ -254,8 +255,8 @@ fn put_image(state: &AppState, path: String, png_path: &str, keep_shape: bool) -
     let (texture, p) = match new.made {
         Imaged::Material(mp) => {
             let c = &mp.color;
-            let (texture, width, height, png_width, png_height, transparent) =
-                (mp.color_path.clone(), c.width, c.height, c.png_width, c.png_height, c.transparent);
+            let (png_width, png_height) = picked.unwrap_or((c.png_width, c.png_height));
+            let (texture, width, height, transparent) = (mp.color_path.clone(), c.width, c.height, c.transparent);
             let written = put(state, of, |e| store_patch(e, &path, *mp, Some(png), copies))?;
             let material = written.contains(&path).then_some(path);
             return Ok(TexImage {
@@ -303,7 +304,7 @@ fn put_image(state: &AppState, path: String, png_path: &str, keep_shape: bool) -
         png_height,
         png_alpha: p.png_alpha,
         transparent: p.transparent,
-        fitted: picked.is_some(),
+        fitted: picked.is_some() && frame.is_none(),
         material: None,
         written: vec![],
     })

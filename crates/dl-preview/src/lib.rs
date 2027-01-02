@@ -26,7 +26,7 @@ mod surface;
 #[cfg(test)]
 mod testing;
 pub use equivalent::same_ui_image;
-pub use frame::Frame;
+pub use frame::{frame_picture, Frame};
 pub use session::*;
 pub use sheet::{sprite_sheet, SheetSequence};
 

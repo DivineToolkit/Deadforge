@@ -601,6 +601,36 @@ fn a_cut_out_picture_is_refused_where_another_material_reads_the_alpha() {
 }
 
 #[test]
+fn the_chosen_part_of_a_picture_goes_in_a_texture_and_a_material() {
+    let f = Files::new();
+    // The left half is one color and the right one another; the texture is 16 x 16.
+    let halves = f.image("halves.png", png(|x| with_alpha(if x < 8 { NEW } else { [0, 0, 250] }, 255)));
+    let give = |h: &Harness, path: &str, frame: Value| edit(h, "texture_image", json!({ "path": path, "pngPath": halves, "keepShape": false, "frame": frame }));
+    let (right, wide) = (json!({ "x": 8, "y": 0, "width": 8, "height": 8 }), json!({ "x": -8, "y": 0, "width": 16, "height": 16 }));
+    let blue = with_alpha([0, 0, 250], 255);
+    for path in [SKIN, A] {
+        let h = textured(&f, &[(A, material(&["F_ALPHA_TEST"], &[COLOR]))]);
+        let r = give(&h, path, right.clone()).ok().clone();
+        assert_eq!((&r["texture"], &r["png_width"], r.get("fitted")), (&json!(SKIN), &json!(16), None), "{r}");
+        assert_eq!(ends(&h, SKIN), [blue; 2]);
+        // Past the picture it is clear, or filled.
+        give(&h, path, wide.clone()).ok();
+        assert_eq!((ends(&h, SKIN)[0][3], ends(&h, SKIN)[1]), (0, with_alpha(NEW, 255)));
+        let mut filled = wide.clone();
+        filled["fill"] = json!([1, 2, 3]);
+        give(&h, path, filled).ok();
+        assert_eq!(ends(&h, SKIN), [[1, 2, 3, 255], with_alpha(NEW, 255)]);
+        let was = now(&h, SKIN);
+        assert!(error(give(&h, path, json!({ "x": 0, "y": 0, "width": 0, "height": 8 }))).contains("is empty"));
+        assert!(now(&h, SKIN) == was);
+    }
+    // On a material that is not see-through the clear part makes it so, and the reply tells the picked picture's size.
+    let h = textured(&f, &[(A, material(&[], &[COLOR]))]);
+    let r = give(&h, A, wide).ok().clone();
+    assert_eq!((&r["material"], &r["png_width"], ends(&h, SKIN)[0][3]), (&json!(A), &json!(16), 0), "{r}");
+}
+
+#[test]
 fn a_picture_and_a_transparency_live_together() {
     let f = Files::new();
     let (whole, cut_out) = (f.image("whole.png", solid(NEW)), f.image("cut.png", cut(true, [1, 2, 3])));

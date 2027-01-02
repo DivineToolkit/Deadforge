@@ -8,14 +8,14 @@
 use image::{imageops::FilterType, GrayImage};
 use s2_texture::{Error, Flags, Format, Image, MipFilters, Pixels, Texture};
 
+use crate::frame::{placed, Span};
 use crate::PreviewError;
-use std::io::Cursor;
 
-/// A padded picture, and the size of the one it was made from.
+/// A picture made to a texture's shape, and the size of the one it was made from.
 pub type Fitted = (Vec<u8>, (u32, u32));
 
 /// The texture, refused on its header alone when it cannot be written.
-fn parsed<'a>(vtex_c: &'a [u8], hdr: &str) -> Result<Texture<'a>, PreviewError> {
+pub(crate) fn parsed<'a>(vtex_c: &'a [u8], hdr: &str) -> Result<Texture<'a>, PreviewError> {
     let tex = Texture::parse(vtex_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
     let h = tex.header();
     let refused = |t: String| Err(PreviewError::Refused(t));
@@ -151,12 +151,9 @@ pub fn fit_picture(vtex_c: &[u8], png: &[u8]) -> Result<Option<Fitted>, PreviewE
     if (nw, nh) == (w, h) {
         return Ok(None);
     }
-    let small = image::imageops::resize(&src, nw, nh, FilterType::Lanczos3);
-    let mut canvas = image::RgbaImage::new(w, h);
-    image::imageops::replace(&mut canvas, &small, i64::from((w - nw) / 2), i64::from((h - nh) / 2));
-    let mut out = Cursor::new(Vec::new());
-    canvas.write_to(&mut out, image::ImageFormat::Png).map_err(|e| PreviewError::Picture(e.to_string()))?;
-    Ok(Some((out.into_inner(), (pw, ph))))
+    let middle = |len: u32, of: u32, size: u32| Span { from: 0, len, at: i64::from((of - size) / 2), size };
+    let out = placed(src.into(), Some((middle(pw, w, nw), middle(ph, h, nh))), (w, h), None, false)?;
+    Ok(Some((out, (pw, ph))))
 }
 
 /// The colour alpha of the material, when `texture` is its colour texture.
@@ -303,7 +300,7 @@ const DEFAULT_METAL_INPUT: &str = "materials/default/default_metal.tga";
 /// The most that compression leaves of the default metalness, which is 0.
 const DEFAULT_METAL_NOISE: u8 = 4;
 /// A colour texture at most this wide and high is one flat colour, with no room for a pattern or a picture.
-const FLAT: u32 = 4;
+pub(crate) const FLAT: u32 = 4;
 
 /// Whether the edit info of a colour texture names the default metalness image among its inputs; `None` without inputs.
 fn default_metal_input(vtex_c: &[u8]) -> Option<bool> {
@@ -854,15 +851,15 @@ mod shape_tests {
             }
         }
         let was = [
-            (0xc1d8_8902, 0xdefa_ebc7),
-            (0xc8cf_d320, 0x9788_6c94),
-            (0xdac6_c408, 0x98b3_d2d0),
-            (0xb7ad_9584, 0xfc47_2e04),
-            (0xda22_c5c9, 0x85b3_c2fe),
-            (0xff22_c3bc, 0x0aea_2ca8),
-            (0xf07e_233e, 0xadc8_a3ca),
-            (0x4b66_007f, 0x4b4a_f168),
-            (0x4715_57fd, 0x45e6_ebaf),
+            (0xc1d8_8902, 0x8cfb_5b20),
+            (0xc8cf_d320, 0xc052_535c),
+            (0xdac6_c408, 0xfe06_a641),
+            (0xb7ad_9584, 0x284f_b2c9),
+            (0xda22_c5c9, 0x64e7_6ac2),
+            (0xff22_c3bc, 0xddd9_0cb1),
+            (0xf07e_233e, 0xb7b4_b581),
+            (0x4b66_007f, 0x5611_db26),
+            (0x4715_57fd, 0xe4db_2144),
         ];
         assert_eq!(sums, was);
     }
