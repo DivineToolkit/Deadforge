@@ -6,7 +6,7 @@ use s2_vpk::Layers;
 use serde::Serialize;
 use std::path::Path;
 use std::sync::Arc;
-use tauri::ipc::{InvokeBody, Request, Response};
+use tauri::ipc::Response;
 use tauri::{AppHandle, Manager, Runtime, State};
 
 use super::error::AppError;
@@ -394,41 +394,6 @@ fn with_edit_sets(mut f: VoiceFilter, state: &State<AppState>) -> VoiceFilter {
         f.muted_clips = Arc::new((*e.voice_muted).clone());
     }
     f
-}
-
-/// Save the bytes of a file dropped on the page (the page cannot see its
-/// path) to a temp file and return that path. Body = the file; header `x-ext`
-/// = its extension. Drops older than an hour are cleaned up on the way.
-#[tauri::command]
-pub(crate) async fn voice_stage_file(request: Request<'_>) -> Result<String, AppError> {
-    let InvokeBody::Raw(bytes) = request.body() else {
-        return Err("expected the file's bytes".into());
-    };
-    // The bytes alone would pass for the whole file.
-    if request.headers().contains_key("x-to") {
-        return Err(AppError::refused("A file this large cannot be dropped here yet."));
-    }
-    let ext: String =
-        request.headers().get("x-ext").and_then(|v| v.to_str().ok()).unwrap_or("bin").chars().filter(char::is_ascii_alphanumeric).take(5).collect();
-    let bytes = bytes.clone();
-    run_blocking(move || stage(&ext, &bytes)).await
-}
-
-fn stage(ext: &str, bytes: &[u8]) -> Result<String, String> {
-    let dir = std::env::temp_dir().join("deadlock-tool-drops");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    if let Ok(rd) = std::fs::read_dir(&dir) {
-        for e in rd.flatten() {
-            let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
-            if old.is_some_and(|d| d.as_secs() > 3600) {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
-    }
-    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let path = dir.join(format!("drop-{n}.{}", if ext.is_empty() { "bin" } else { ext }));
-    std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(path.to_string_lossy().into_owned())
 }
 
 /// Put every edit of the lines that pass the filter back to the original (a whole tree branch).
@@ -826,24 +791,6 @@ mod tests {
         assert_eq!(
             error(h.call("voice_open", json!({}))),
             "Neither your mod nor the linked game has voicelines. Link the game's pak01_dir.vpk in the VPK Browser."
-        );
-    }
-
-    #[test]
-    fn a_dropped_file_is_kept_with_its_ending() {
-        let h = Harness::new();
-        let ends = |headers: &[(&str, &str)]| {
-            let path = h.call_bytes("voice_stage_file", b"sound".to_vec(), headers).ok().as_str().unwrap().to_owned();
-            assert_eq!(std::fs::read(&path).unwrap(), b"sound");
-            std::fs::remove_file(&path).unwrap();
-            path.rsplit_once('.').unwrap().1.to_owned()
-        };
-        assert_eq!(ends(&[("x-ext", "wav")]), "wav");
-        assert_eq!(ends(&[("x-ext", "../M4a.exe")]), "M4aex", "only letters and digits, five at most");
-        assert_eq!((ends(&[("x-ext", "..")]), ends(&[])), ("bin".into(), "bin".into()));
-        assert!(matches!(h.call("voice_stage_file", json!({})), Reply::Err(e) if e == "expected the file's bytes"));
-        assert!(
-            matches!(h.call_bytes("voice_stage_file", b"x".to_vec(), &[("x-to", "drop-1.vpk")]), Reply::Err(e) if e.as_str().is_some_and(|e| e.contains("yet")))
         );
     }
 

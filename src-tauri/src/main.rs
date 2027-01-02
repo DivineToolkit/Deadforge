@@ -10,6 +10,7 @@ mod cache;
 mod command_golden;
 #[cfg(test)]
 mod creator_tests;
+mod drops;
 mod effect;
 mod effect_build;
 mod effect_copy;
@@ -163,7 +164,7 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             voice::voice_tree,
             voice::voice_revert_matching,
             voice::voice_replace_spread,
-            voice::voice_stage_file,
+            drops::voice_stage_file,
             voice::voice_save_clip,
             install::pack_vpk,
             recolor::vfx_scan,
