@@ -4,7 +4,7 @@
 //! Tuning only changes numbers (stiffness, gravity, collision size, weight, friction, collider
 //! size), and adds a list of them only where the model has none because all were 0. New chains are built by `phys_add`, and tuned on top like the rest.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use s2_kv3::{Node, Number, Path, Typed, Val, WireType};
 use s2_model::{FeModel, Limits};
@@ -457,15 +457,17 @@ struct Plan {
 
 const NO_LEASH: &str = "this joint has no limit on how far it strays";
 const FULL_PULL: &str = "this joint was made to follow its animation exactly: give it a goal strength below 1 to let it move";
-const NOT_YET: &str = "links, mass and the settings of the whole model cannot be used yet";
+const HELD_BY_MORE: &str = "the weight of a point that faces, bends or animated links hold too cannot be changed yet";
+const NOT_YET: &str = "links and the settings of the whole model cannot be used yet";
 
 /// Every number to write for `settings` (only those that change).
-fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings) -> Plan {
+fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings, held: &HashSet<usize>) -> Plan {
     let Plan { mut edits, mut left } = Plan::default();
     let changed = |a: f64, b: f64| (a - b).abs() > 1e-7 * (1.0 + a.abs());
     let joints = phys_joints::by_node(fe, &s.joints);
     let followers = usize::from(fe.first_position_driven_node);
     let mut flags = fe.dynamic_node_flags;
+    let mut masses = Masses::default();
     for g in groups {
         let of_group = s.groups.get(&g.id);
         for &i in &g.nodes {
@@ -501,10 +503,16 @@ fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings) -> Plan {
                 }
             }
             let inv_mass = fe.node_inv_masses[i] as f64;
-            if inv_mass > 0.0 && gs.weight > 0.0 {
-                let im = inv_mass / gs.weight;
-                if changed(im, inv_mass) {
-                    edits.push((fe_list("m_NodeInvMasses").index(i), im));
+            let mass = own.mass.unwrap_or(gs.weight);
+            if inv_mass > 0.0 && mass > 0.0 && changed(mass, 1.0) && i < followers {
+                if held.contains(&i) {
+                    left.push(HELD_BY_MORE);
+                    masses.refused.insert(i);
+                } else {
+                    masses.times.insert(i, mass);
+                    // The compiler squares the mass of a chain's joint here. Only hinges read this number.
+                    let cloth = fe.ctrl_name[i].starts_with('$') && phys_joints::side_of(&fe.ctrl_name[i]).is_none();
+                    edits.push((fe_list("m_NodeInvMasses").index(i), inv_mass / if cloth { mass } else { mass * mass }));
                 }
             }
             if let Some(slot) = fe.dynamic_slot(i) {
@@ -521,6 +529,7 @@ fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings) -> Plan {
             }
         }
     }
+    edits.extend(shares(fe, &masses));
     if flags != fe.dynamic_node_flags {
         edits.push((fe_list("m_nDynamicNodeFlags"), f64::from(flags)));
     }
@@ -546,10 +555,47 @@ fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings) -> Plan {
             _ => {}
         }
     }
-    let waits = |j: &JointSetting| j.mass.is_some() || j.stretch.is_some() || j.bend.is_some() || j.torsion.is_some();
+    let waits = |j: &JointSetting| j.stretch.is_some() || j.bend.is_some() || j.torsion.is_some();
     left.extend(joints.values().filter(|j| waits(j)).map(|_| NOT_YET));
     left.extend(s.model.keys().map(|_| NOT_YET));
     Plan { edits, left }
+}
+
+/// The ends of every rod, where its numbers are, and its place in a group of four; the solver reads the groups.
+fn rod_ends(fe: &FeModel) -> impl Iterator<Item = (Path, Option<usize>, [usize; 2])> + '_ {
+    let single = fe.rods.iter().enumerate().map(|(i, r)| (fe_list("m_Rods").index(i), None, r.node.map(usize::from)));
+    let fours = fe.simd_rods.iter().enumerate();
+    let fours = fours.flat_map(|(i, r)| (0..4).map(move |k| (fe_list("m_SimdRods").index(i), Some(k), [r.node[0][k], r.node[1][k]].map(usize::from))));
+    single.chain(fours)
+}
+
+/// How many times as heavy each node gets, and the nodes that were to be but cannot.
+#[derive(Default)]
+struct Masses {
+    times: HashMap<usize, f64>,
+    refused: HashSet<usize>,
+}
+
+/// How the ends of each rod share its correction with `masses`. A rod to a node that was refused stays as it is.
+fn shares(fe: &FeModel, masses: &Masses) -> Vec<(Path, f64)> {
+    let mass = |i: usize| masses.times.get(&i).copied().unwrap_or(1.0);
+    if masses.times.is_empty() {
+        return Vec::new();
+    }
+    let was = fe.rods.iter().map(|r| r.weight0).chain(fe.simd_rods.iter().flat_map(|r| r.weight0));
+    rod_ends(fe)
+        .zip(was)
+        .filter(|((.., ends), _)| !ends.iter().any(|e| masses.refused.contains(e)))
+        .filter_map(|((at, four, [a, b]), was)| {
+            let was = f64::from(was);
+            let now = phys_joints::rod_share(was, mass(a), mass(b));
+            let at = match four {
+                Some(k) => at.key("f4Weight0").index(k),
+                None => at.key("flWeight0"),
+            };
+            ((now - was).abs() > 1e-7).then_some((at, now))
+        })
+        .collect()
 }
 
 /// Less stiffness also lets a part stray further from its animation.
@@ -644,7 +690,7 @@ pub fn tune(bytes: Vec<u8>, settings: &PhysSettings, donors: &[Vec<u8>]) -> Resu
     let bytes = if added { build(bytes, settings, donors, Output::Kept)? } else { bytes };
     let fe = fe_of(&bytes)?;
     let groups = groups_of(&fe);
-    let Plan { mut edits, mut left } = plan(&fe, &groups, settings);
+    let Plan { mut edits, mut left } = plan(&fe, &groups, settings, &phys_add::held_by_more(&bytes));
     let leashes = leash_plan(&fe, &phys_add::leashes(&bytes), &groups, settings);
     edits.extend(leashes.edits);
     left.extend(leashes.left);
@@ -814,7 +860,7 @@ mod tests {
         let fe = tuned(&bytes, &joints(json!({ "skirt_1": { "simulate": false, "goal_strength": 0.1 } }))).0;
         assert_eq!((fe.node_integrator[1].animation_force_attraction, fe.node_integrator[1].animation_vertex_attraction), (1.0, 1.0));
         assert!(tune(bytes.clone(), &joints(json!({ "tail_1": { "gravity": 0.0 } })), &[]).unwrap().is_none(), "a bone the model does not have");
-        let e = refusal(&bytes, &joints(json!({ "skirt_1": { "mass": 2.0 } })));
+        let e = refusal(&bytes, &joints(json!({ "skirt_1": { "bend": 0.5 } })));
         assert!(e.contains("cannot be used yet"), "{e}");
     }
 
@@ -910,7 +956,7 @@ mod tests {
         }
         s.groups.get_mut(&groups[0].id).unwrap().on = false;
         s.colliders.insert("cap:0".into(), 1.3);
-        let edits = plan(&fe, &groups, &s).edits;
+        let edits = plan(&fe, &groups, &s, &phys_add::held_by_more(&bytes)).edits;
         let res = Resource::parse(&bytes).unwrap();
         let (idx, block) = res.find(FourCC::PHYS).unwrap();
         let t = std::time::Instant::now();
@@ -946,7 +992,7 @@ mod tests {
 
     fn new_plan(bytes: &[u8], s: &PhysSettings) -> Result<Vec<(String, f64)>, String> {
         let fe = fe_of(bytes)?;
-        Ok(plan(&fe, &groups_of(&fe), s).edits.into_iter().map(|(p, v)| (p.to_string(), v)).collect())
+        Ok(plan(&fe, &groups_of(&fe), s, &phys_add::held_by_more(bytes)).edits.into_iter().map(|(p, v)| (p.to_string(), v)).collect())
     }
 
     /// The physics settings of the first free bone pair, as the recorder picks it.
@@ -960,6 +1006,87 @@ mod tests {
         })?;
         let chain = serde_json::json!({ "bones": [bones[tip["parent"].as_i64()? as usize]["name"], tip["name"]] });
         Some(PhysSettings { added: vec![serde_json::from_value(chain).ok()?], ..Default::default() })
+    }
+
+    /// Every second joint of every cloth model of the game three times as heavy, and whole parts twice.
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn a_mass_reaches_the_rods_of_every_game_model() {
+        let (mut models, mut able, mut heavy, mut kept, mut moved, mut parts, mut tied) = (0, 0, 0, 0, 0, 0, 0);
+        game_cloth(|path, b, fe| {
+            let held = phys_add::held_by_more(b);
+            let free = |i: u16| simulated(fe).contains(&usize::from(i));
+            able += usize::from(fe.rods.iter().any(|r| r.node.iter().all(|&i| free(i)) && r.node.iter().any(|&i| !held.contains(&usize::from(i)))));
+            let joints = simulated(fe).step_by(2).map(|i| (fe.ctrl_name[i].clone(), JointSetting { mass: Some(3.0), ..Default::default() }));
+            let s = PhysSettings { joints: joints.collect(), ..Default::default() };
+            let set = phys_joints::by_node(fe, &s.joints);
+            let mass = |i: usize| if set.contains_key(&i) && simulated(fe).contains(&i) && !held.contains(&i) { 3.0f64 } else { 1.0 };
+            let (back, applied) = match tune(b.to_vec(), &s, &[]) {
+                Ok(made) => made.map(|(out, a)| (fe_of(&out).unwrap(), a)).unwrap(),
+                Err(e) => {
+                    assert!(e.to_string().contains(HELD_BY_MORE) && simulated(fe).step_by(2).all(|i| held.contains(&i)), "{path}: {e}");
+                    return eprintln!("{path}: every chosen joint is held by more");
+                }
+            };
+            kept += applied.skipped;
+            for i in simulated(fe) {
+                let cloth = fe.ctrl_name[i].starts_with('$') && phys_joints::side_of(&fe.ctrl_name[i]).is_none();
+                let by = if cloth { mass(i) } else { mass(i).powi(2) };
+                let (was, now) = (f64::from(fe.node_inv_masses[i]), f64::from(back.node_inv_masses[i]));
+                assert!((was / by - now).abs() < 1e-6 * was, "{path} {i}: {was} {now}");
+                heavy += usize::from(mass(i) > 1.0);
+            }
+            // w = 1 / mass: the odds of the two ends change as their masses do.
+            let refused = |i: usize| set.contains_key(&i) && held.contains(&i);
+            let check = |[a, b]: [usize; 2], was: f32, now: f32| {
+                if refused(a) || refused(b) {
+                    assert_eq!(was, now, "{path} {a} {b}");
+                    return 0;
+                }
+                let (was, now) = (f64::from(was), f64::from(now));
+                assert!((now * (1.0 - was) * mass(a) - was * (1.0 - now) * mass(b)).abs() < 1e-5, "{path} {a} {b}: {was} {now}");
+                usize::from(was != now)
+            };
+            let mut here = 0;
+            for (r, n) in fe.rods.iter().zip(&back.rods) {
+                here += check(r.node.map(usize::from), r.weight0, n.weight0);
+                assert_eq!((r.node, r.max_dist, r.relaxation_factor), (n.node, n.max_dist, n.relaxation_factor), "{path}");
+            }
+            for (r, n) in fe.simd_rods.iter().zip(&back.simd_rods) {
+                for k in 0..4 {
+                    check([r.node[0][k], r.node[1][k]].map(usize::from), r.weight0[k], n.weight0[k]);
+                }
+            }
+            assert_eq!(both_rod_lists(&back), (true, true), "{path}");
+            moved += here;
+            models += usize::from(here > 0);
+            let groups = groups_of(fe);
+            parts += groups.len();
+            // A part as a whole pulls otherwise only on points of other parts.
+            tied += groups
+                .iter()
+                .filter(|g| {
+                    fe.rods.iter().any(|r| r.node.iter().all(|&i| free(i)) && g.nodes.contains(&r.node[0].into()) != g.nodes.contains(&r.node[1].into()))
+                })
+                .count();
+            let groups = groups.into_iter().map(|g| (g.id, GroupSetting { weight: 2.0, ..AS_MADE })).collect();
+            if let Ok(Some((out, _))) = tune(b.to_vec(), &PhysSettings { groups, ..Default::default() }, &[]) {
+                assert_eq!(fe_of(&out).unwrap().rods, fe.rods, "{path}: all alike");
+            }
+        });
+        eprintln!("{models} models of {able} that have such rods, {heavy} heavy joints, {kept} left as they are, {moved} rods; {tied} of {parts} parts are tied to another");
+        assert!(models >= 70 && tied > 0, "{models} {tied}");
+    }
+
+    /// Each rod is in the groups of four, and each rod of a group is in the list, with the same numbers.
+    fn both_rod_lists(fe: &FeModel) -> (bool, bool) {
+        let key = |n: [u16; 2], v: [f32; 4]| (n, v.map(f32::to_bits));
+        let one: BTreeSet<_> = fe.rods.iter().map(|r| key(r.node, [r.max_dist, r.min_dist, r.weight0, r.relaxation_factor])).collect();
+        let fours = fe.simd_rods.iter();
+        let four: BTreeSet<_> = fours
+            .flat_map(|r| (0..4).map(move |k| key([r.node[0][k], r.node[1][k]], [r.max_dist[k], r.min_dist[k], r.weight0[k], r.relaxation_factor[k]])))
+            .collect();
+        (one.is_subset(&four), four.is_subset(&one))
     }
 
     const GAME: &str = "C:/Program Files (x86)/Steam/steamapps/common/Deadlock/game/citadel/pak01_dir.vpk";
@@ -1043,8 +1170,8 @@ mod tests {
             }
         }
         eprintln!("models {models}, with cloth {cloth} (and {empty} with an empty one), nodes {nodes}, moving {points}, groups {groups}, tune numbers {edits}, built {built}; {sums:#x?}");
-        assert_eq!((models, cloth, empty, nodes, points, groups, edits, built), (4_810, 89, 0, 15_026, 12_753, 1_320, 58_005, 96));
-        let recorded = [0xb844_7602_b937_4bd0, 0x0aac_299b_e42b_4862, 0x640a_50fc_0d15_96c9];
+        assert_eq!((models, cloth, empty, nodes, points, groups, edits, built), (4_810, 89, 0, 15_026, 12_753, 1_320, 57_228, 96));
+        let recorded = [0xb844_7602_b937_4bd0, 0x8ca4_26dc_6c8d_8f1f, 0x640a_50fc_0d15_96c9];
         assert_eq!(sums, recorded, "what the page shows, what tuning writes, what it shows of built physics");
     }
 }

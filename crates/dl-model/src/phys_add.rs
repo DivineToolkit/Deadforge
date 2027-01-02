@@ -1737,6 +1737,24 @@ pub fn loosen(bytes: &[u8], amount: f64, skip: &HashSet<&str>, donors: &[Vec<u8>
     }
 }
 
+/// The simulated points that faces, bends or animated rods hold: what their mass does there is not known.
+pub(crate) fn held_by_more(bytes: &[u8]) -> HashSet<usize> {
+    let Some(fe) = fe_value(bytes) else { return HashSet::new() };
+    fn all(v: &Value, out: &mut HashSet<usize>) {
+        match v {
+            Value::Array(a) => a.iter().for_each(|x| all(x, out)),
+            v => out.extend(int(v).and_then(|i| usize::try_from(i).ok())),
+        }
+    }
+    let mut out = HashSet::new();
+    for e in ["m_Quads", "m_Tris", "m_KelagerBends", "m_SimdRodsAnim"].iter().flat_map(|k| list(&fe, k)) {
+        if let Some(n) = get(e, "nNode") {
+            all(n, &mut out);
+        }
+    }
+    out
+}
+
 /// Leashes: which number in the file, the node it holds, and how far it may stray.
 pub fn leashes(bytes: &[u8]) -> Vec<(Path, usize, f64)> {
     let Some(fe) = fe_value(bytes) else { return vec![] };

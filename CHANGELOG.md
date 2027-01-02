@@ -2,6 +2,11 @@
 
 What changed in Deadforge, for the people who make mods with it.
 
+## Unreleased
+
+- Physics: **weight** now works. It says how much a part moves the parts it is tied to, and is moved by them; before, the
+  game got the number in a place it does not use. A part that is tied only to the body moves the same at any weight.
+
 ## 1.0.0 - 2027-01-02
 
 Saved changes made with an older version of Deadforge cannot be opened by this one. Nothing is changed or deleted:

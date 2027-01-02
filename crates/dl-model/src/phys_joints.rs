@@ -128,6 +128,17 @@ pub(crate) fn by_node(fe: &FeModel, joints: &BTreeMap<String, JointSetting>) -> 
     fe.ctrl_name.iter().enumerate().filter_map(of).collect()
 }
 
+/// The first end's share of the correction of a rod, after the masses of its ends were multiplied by `a` and `b`.
+/// The compiler makes it wa / (wa + wb) with w = 1 / mass.
+pub(crate) fn rod_share(was: f64, a: f64, b: f64) -> f64 {
+    let (to_a, to_b) = (was * b, (1.0 - was) * a);
+    if to_a + to_b > 0.0 {
+        to_a / (to_a + to_b)
+    } else {
+        was
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,6 +175,15 @@ mod tests {
         let wanted = goal(0.98, 0.05);
         assert!((f2 - wanted.0).abs() < 1e-9 && (l2 - wanted.1).abs() < 1e-9, "the damping stays");
         assert_eq!(JointSetting { goal_damping: Some(0.2), ..Default::default() }.pull(f, l).0, f, "the strength stays");
+    }
+
+    #[test]
+    fn rods_share_by_mass_as_the_games_compiler_does_it() {
+        // One joint of a chain at 3 times and at half the mass: the rod above it and the one below.
+        for (mass, above, below) in [(3.0, 0.75, 0.25), (0.5, 0.333333, 0.666667)] {
+            assert!((rod_share(0.5, 1.0, mass) - above).abs() < 1e-6 && (rod_share(0.5, mass, 1.0) - below).abs() < 1e-6, "{mass}");
+        }
+        assert_eq!((rod_share(0.5, 3.0, 3.0), rod_share(0.0, 1.0, 3.0), rod_share(1.0, 3.0, 1.0)), (0.5, 0.0, 1.0), "all alike, and a fixed end");
     }
 
     #[test]
