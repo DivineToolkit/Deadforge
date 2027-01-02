@@ -87,8 +87,8 @@ fn a_hero_who_is_out_is_listed_with_the_files_that_are_there() {
     let all = list::heroes(&g.1).unwrap();
     assert_eq!(all.iter().map(|h| h.code.as_str()).collect::<Vec<_>>(), ["doc"]);
     assert_eq!(all[0].titles, [TITLE, OTHER_TITLE]);
-    let pictures: Vec<_> = all[0].pictures.iter().map(|p| (p.role.as_str(), p.path.as_str())).collect();
-    assert_eq!(pictures, [("card", CARD), ("ability", CARD)]);
+    let pictures: Vec<_> = all[0].pictures.iter().map(|p| (p.role.as_str(), p.path.as_str(), p.ability.as_deref())).collect();
+    assert_eq!(pictures, [("card", CARD, None), ("ability", CARD, Some("cut"))]);
     assert!(!all[0].in_mod);
     let theirs = game("theirs", "models/heroes/doc/body.vmat_c");
     assert!(list::heroes(&theirs.1).unwrap()[0].in_mod);

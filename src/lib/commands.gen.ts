@@ -770,7 +770,7 @@ export type PhysSettingsArg = {
   joints?: Record<string, JointSettingArg>;
   model?: Record<string, number>;
 };
-export type Picture = { role: string; path: string };
+export type Picture = { role: string; path: string; ability: string | null };
 export type Piece = {
   id: string;
   name: string;
