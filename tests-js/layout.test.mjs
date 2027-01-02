@@ -22,7 +22,10 @@ test("a list dragged wide leaves the preview beside it at least 360 px", () => {
 });
 
 test("the width kept is the one the list got", () => {
-  assert.match(source("components/PaneGrip.tsx"), /set\(Math\.min\(now, pane\.offsetWidth\), true\)/);
+  const grip = source("components/PaneGrip.tsx");
+  // The last move is drawn before the width is read.
+  assert.match(grip, /flushSync\(\(\) => set\(w, false\)\);\s*set\(Math\.min\(w, pane\.offsetWidth\), true\)/);
+  assert.equal(grip.match(/\bkeep\((?:now|pane\.offsetWidth \+ by), pane\)/g)?.length, 2);
 });
 
 test("the limit of a dragged list is never under its usual width", () => {

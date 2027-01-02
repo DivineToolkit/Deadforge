@@ -1,5 +1,6 @@
 // The edge of a list that is dragged to make it wider. The width is kept.
 import { useState, type CSSProperties } from "react";
+import { flushSync } from "react-dom";
 import { memory, remember } from "../lib/settings";
 
 const STEP = 20;
@@ -22,6 +23,11 @@ export function usePane(name: string, range: [number, number] = [240, 620]) {
 }
 
 function PaneGrip({ width, range, set }: { width: number | null; range: [number, number]; set: (w: number | null, keep: boolean) => void }) {
+  /** Keeps the width the list got: the page may have had no more room. */
+  const keep = (w: number, pane: HTMLElement) => {
+    flushSync(() => set(w, false));
+    set(Math.min(w, pane.offsetWidth), true);
+  };
   const start = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button) return;
     e.preventDefault();
@@ -36,8 +42,7 @@ function PaneGrip({ width, range, set }: { width: number | null; range: [number,
     const end = () => {
       grip.removeEventListener("pointermove", move);
       grip.removeEventListener("lostpointercapture", end);
-      // No wider than it got: the page may have had no more room.
-      if (now !== from) set(Math.min(now, pane.offsetWidth), true);
+      if (now !== from) keep(now, pane);
     };
     grip.setPointerCapture(e.pointerId);
     grip.addEventListener("pointermove", move);
@@ -60,7 +65,8 @@ function PaneGrip({ width, range, set }: { width: number | null; range: [number,
         const by = e.key === "ArrowRight" ? STEP : e.key === "ArrowLeft" ? -STEP : 0;
         if (!by) return;
         e.preventDefault();
-        set(e.currentTarget.parentElement!.offsetWidth + by, true);
+        const pane = e.currentTarget.parentElement!;
+        keep(pane.offsetWidth + by, pane);
       }}
     />
   );
