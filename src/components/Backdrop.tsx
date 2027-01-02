@@ -1,56 +1,45 @@
-import { useEffect, useState } from "react";
-import dusk from "../assets/backdrops/dusk.jpg";
-import night from "../assets/backdrops/night.jpg";
+import { useEffect, useRef, useState } from "react";
 import { BACKDROPS, nextPicture, shuffled } from "../lib/backdrops";
 import { useSettings } from "../lib/settings";
 
 const EACH = 14000;
-/** Scenes made for Deadforge, for when the game is not found. */
-const OWN = [dusk, night];
 
-type Shown = { url: string; own: boolean };
-
-/** The picture behind everything in the GMod theme. It changes on the main menu, and is blurred behind a page. */
+/** Behind everything in the GMod theme: the game's hero backgrounds, on plain purple. They change on the main menu, and are blurred behind a page. */
 export default function Backdrop({ menu }: { menu: boolean }) {
   const { reduceMotion } = useSettings();
-  // The last one stays under the new one while that fades in.
-  const [pics, setPics] = useState<Shown[]>([]);
-  const [game, setGame] = useState<{ paths: string[]; at: number } | null>(null);
-  const show = (p: Shown) => setPics((old) => (old[old.length - 1]?.url === p.url ? old : [...old.slice(-1), p]));
+  const [paths] = useState(() => shuffled(BACKDROPS));
+  // The place in `paths` of the one that shows; -1 = none yet.
+  const [at, setAt] = useState(-1);
+  // The one that shows, and the one before it, which fades out.
+  const [art, setArt] = useState<string[]>([]);
+  const busy = useRef(false);
+  const next = async () => {
+    if (busy.current) return;
+    busy.current = true;
+    const p = await nextPicture(paths, at);
+    busy.current = false;
+    if (!p) return;
+    setAt(p.at);
+    setArt((old) => (old[old.length - 1] === p.url ? old : [...old.slice(-1), p.url]));
+  };
+
+  // Without a game there is none. It may be found by the time the menu is back.
+  useEffect(() => {
+    if (at < 0) void next();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menu]);
 
   useEffect(() => {
-    let live = true;
-    void (async () => {
-      const paths = shuffled(BACKDROPS);
-      const first = await nextPicture(paths, -1);
-      if (!live) return;
-      show(first ? { url: first.url, own: false } : { url: OWN[0], own: true });
-      setGame({ paths: first ? paths : [], at: first?.at ?? 0 });
-    })();
-    return () => void (live = false);
-  }, []);
-
-  const cycles = menu && !reduceMotion && game !== null;
-  useEffect(() => {
-    if (!cycles || !game) return;
-    let live = true;
-    const t = setTimeout(async () => {
-      const next = game.paths.length ? await nextPicture(game.paths, game.at) : null;
-      if (!live) return;
-      const at = next?.at ?? (game.at + 1) % OWN.length;
-      show(next ? { url: next.url, own: false } : { url: OWN[at], own: true });
-      setGame({ paths: next ? game.paths : [], at });
-    }, EACH);
-    return () => {
-      live = false;
-      clearTimeout(t);
-    };
-  }, [cycles, game]);
+    if (!menu || reduceMotion || at < 0) return;
+    const t = setTimeout(() => void next(), EACH);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menu, reduceMotion, at]);
 
   return (
     <div className={"backdrop" + (menu ? " menu" : "")} aria-hidden>
-      {pics.map((p) => (
-        <div key={p.url} className={"backdrop-pic" + (p.own ? " own" : "")} style={{ backgroundImage: `url("${p.url}")` }} />
+      {art.map((url, i) => (
+        <div key={url} className={"backdrop-pic" + (i < art.length - 1 ? " out" : "")} style={{ backgroundImage: `url("${url}")` }} />
       ))}
     </div>
   );

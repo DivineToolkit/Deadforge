@@ -15,7 +15,7 @@ use std::io::Cursor;
 pub type Fitted = (Vec<u8>, (u32, u32));
 
 /// The texture, refused on its header alone when it cannot be written.
-fn parsed<'a>(vtex_c: &'a [u8], hdr: &str) -> Result<Texture<'a>, PreviewError> {
+pub(crate) fn parsed<'a>(vtex_c: &'a [u8], hdr: &str) -> Result<Texture<'a>, PreviewError> {
     let tex = Texture::parse(vtex_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
     let h = tex.header();
     let refused = |t: String| Err(PreviewError::Refused(t));
@@ -147,6 +147,10 @@ pub fn fit_picture(vtex_c: &[u8], png: &[u8]) -> Result<Option<Fitted>, PreviewE
     // Made small first: a clear picture at the picked one's scale could take gigabytes.
     let part = |of: u32, by: u32, over: u32| ((u64::from(of) * u64::from(by) + u64::from(over) / 2) / u64::from(over)).max(1) as u32;
     let (nw, nh) = if wide > tall { (w, part(ph, w, pw).min(h)) } else { (part(pw, h, ph).min(w), h) };
+    // Nothing would be left clear.
+    if (nw, nh) == (w, h) {
+        return Ok(None);
+    }
     let small = image::imageops::resize(&src, nw, nh, FilterType::Lanczos3);
     let mut canvas = image::RgbaImage::new(w, h);
     image::imageops::replace(&mut canvas, &small, i64::from((w - nw) / 2), i64::from((h - nh) / 2));
@@ -299,7 +303,7 @@ const DEFAULT_METAL_INPUT: &str = "materials/default/default_metal.tga";
 /// The most that compression leaves of the default metalness, which is 0.
 const DEFAULT_METAL_NOISE: u8 = 4;
 /// A colour texture at most this wide and high is one flat colour, with no room for a pattern or a picture.
-const FLAT: u32 = 4;
+pub(crate) const FLAT: u32 = 4;
 
 /// Whether the edit info of a colour texture names the default metalness image among its inputs; `None` without inputs.
 fn default_metal_input(vtex_c: &[u8]) -> Option<bool> {
@@ -823,6 +827,8 @@ mod shape_tests {
         // The card's own shape and an opaque picture stay as they are.
         assert!(fit_picture(&card, &icon(56, 76, 200)).unwrap().is_none());
         assert!(fit_picture(&card, &icon(56, 56, 255)).unwrap().is_none());
+        // Of one that is off by just over a hundredth no clear row would be left.
+        assert!(fit_picture(&card, &icon(100, 134, 200)).unwrap().is_none());
         // Nor is a solid one with a few clear pixels: 31 of 3,136 are too few, 32 are enough.
         let holed = |n| encoded(&image::RgbaImage::from_fn(56, 56, |x, y| image::Rgba([255, 0, 0, if y * 56 + x < n { 0 } else { 255 }])));
         assert!(fit_picture(&card, &holed(31)).unwrap().is_none());

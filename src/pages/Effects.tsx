@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ChevronRight, Loader2 } from "lucide-react";
+import { ChevronRight, Loader2, RotateCcw, Sparkles } from "lucide-react";
 import { closeEffect, indexEffects, indexReads, listAbilities, listEffects, lookAt, openEffect, openTogether, readTree, type EffectList as Listed, type Off } from "../effects/api";
 import { newEffect } from "../effect-edit/api";
 import EffectActions from "../effect-edit/EffectActions";
@@ -19,7 +19,7 @@ import EffectStage from "../effects/EffectStage";
 import EffectTree from "../effects/EffectTree";
 import EffectUse from "../effects/EffectUse";
 import type { Fit } from "../effects/fit";
-import { lacksDrawing, mayGoOn, madeAlike, nothingSeen, nothingTogether, shownMembers, verdict, type EffectInfo, type JointInfo, type Vec3 } from "../effects/info";
+import { isPlayed, lacksDrawing, mayGoOn, madeAlike, nothingSeen, nothingTogether, shownMembers, verdict, type EffectInfo, type JointInfo, type Vec3 } from "../effects/info";
 import { effectFiles, effectHeroes, effectName, otherNames, realHeroes, type EffectFile } from "../effects/list";
 import EmitterLibrary from "../effects/EmitterLibrary";
 import { Live } from "../effects/live";
@@ -40,6 +40,14 @@ import "../effects/effects.css";
 type Root = Node & { uses: Use[]; uses_fault: string | null };
 /** `again`: the same as before, after an edit. */
 type Open = { at: At; tree: Root; info: EffectInfo | null; joint: JointInfo | null; again?: boolean };
+
+type Tab = "parts" | "edit" | "setup" | "about";
+const TABS: [Tab, string, string][] = [
+  ["parts", "Parts", "The systems it starts, and what each is made of"],
+  ["edit", "Edit", "Change it in your mod"],
+  ["setup", "Setup", "How it is played here: whose use, on which hero, and where its points are"],
+  ["about", "About", "How close this is to the game, and why"],
+];
 
 const NOTHING_OFF: Off[] = [];
 const NOTHING_PLACED: Hand = {};
@@ -316,6 +324,9 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     [opening],
   );
 
+  const [tab, setTab] = useState<Tab>("parts");
+  /** The editor was looked at: it keeps what is open in it. */
+  const [editing, setEditing] = useState(false);
   const { info = null, joint = null, tree = null } = open ?? {};
   const play = joint ?? info;
   const place = open?.at.place ?? [];
@@ -351,6 +362,16 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   const parents = useMemo(() => (path && known ? (known.get(path)?.parents ?? []) : null), [path, known]);
   const setPlace = useCallback((point: number, at: Vec3) => setHand((h) => ({ ...h, [point]: at })), []);
   const hero = files.find((f) => f.path === open?.at.path)?.hero;
+  const playAnyway = () => {
+    inexact.current = true;
+    if (open) void go(open.at, open.tree);
+  };
+  /** Takes back what was turned off, hidden or moved here. */
+  const reset = () => {
+    setOff(NOTHING_OFF);
+    setHand(NOTHING_PLACED);
+    setShown(ALL_SHOWN);
+  };
 
   return (
     <div className="efx">
@@ -428,13 +449,18 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
                 ))}
               </nav>
             )}
-            <h1>{effectName(path!)}</h1>
-            {play && !busy && <EffectBadge verdict={word} info={play} />}
+            <h1 title={path}>{effectName(path!)}</h1>
+            {play && !busy && <EffectBadge verdict={word} info={play} open={() => setTab("about")} />}
             {busy && <Loader2 size={15} className="spin" />}
+            {edited && play && !busy && (
+              <button className="small-btn" title="Parts you turned off or hid, and points you moved, only here. Your mod stays as it is." onClick={reset}>
+                <RotateCcw size={13} /> Reset
+              </button>
+            )}
             {(others > 0 || starter) && (
               <span className="seg efx-mode" role="group" aria-label="What plays">
-                <button className={joint ? "" : "on"} aria-pressed={!joint} disabled={busy} onClick={() => joint && void go({ ...open!.at, together: false, inside: false }, tree!)}>
-                  This system alone
+                <button className={joint ? "" : "on"} aria-pressed={!joint} disabled={busy} title="Plays this system and nothing it starts" onClick={() => joint && void go({ ...open!.at, together: false, inside: false }, tree!)}>
+                  Alone
                 </button>
                 {others > 0 && (
                   <button
@@ -444,7 +470,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
                     title="Plays it with everything it starts, as the game does"
                     onClick={() => (!joint || inside) && void go({ ...open!.at, together: true, inside: false }, tree!)}
                   >
-                    Together with {others} more
+                    With {others} more
                   </button>
                 )}
                 {starter && (
@@ -455,12 +481,11 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
                     title={`${effectName(starter)} starts it in the game and tells it where to stand. All of that plays, and only this part is shown`}
                     onClick={() => !inside && (within ? void go({ ...open!.at, together: false, inside: true }, tree!) : void openPath(path!))}
                   >
-                    Inside its effect
+                    In its effect
                   </button>
                 )}
               </span>
             )}
-            <span className="muted small efx-path" title={path}>{path}</span>
           </header>
         )}
         {fault && !play ? (
@@ -471,14 +496,14 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
             </div>
           </div>
         ) : play ? (
-          <EffectStage info={play} alone={info} active={active && !library} busy={busy} again={!!open?.again} fit={fit} gone={fault} none={none} lacks={lacksDrawing(play)} unsure={edited || mayGoOn(play)} seen={seen} off={off} hand={hand} place={setPlace} ends={ends} setEnds={setEnds} seeded={seeded} setSeeded={setSeeded} live={live} onBroken={() => setBroken(true)} />
+          <EffectStage info={play} alone={info} active={active && !library} busy={busy} again={!!open?.again} fit={fit} gone={fault} none={none} lacks={lacksDrawing(play)} unsure={edited || mayGoOn(play) || !isPlayed(play, known?.get(path ?? ""))} seen={seen} off={off} hand={hand} place={setPlace} ends={ends} setEnds={setEnds} seeded={seeded} setSeeded={setSeeded} playAnyway={playAnyway} live={live} onBroken={() => setBroken(true)} />
         ) : (
           !picked && (
             <div className="empty-page">
               <div className="empty-card">
-                <h1>Effects</h1>
-                <p>Pick an effect on the left to watch it play by the game's own rules and to see which systems, emitters, operators and renderers it is made of.</p>
-                <p className="muted small">Where the preview cannot follow the game yet, it says so and names the part. Watching changes nothing; “Edit this effect” on the right puts your changes into the mod.</p>
+                <Sparkles size={34} strokeWidth={1.4} />
+                <h1>Pick an effect</h1>
+                <p>It plays here by the game's own rules. Beside it you see what it is made of and can change every part of it.</p>
               </div>
             </div>
           )
@@ -498,71 +523,80 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
               </div>
             </section>
           )}
-          <EffectEditor root={tree} place={place} infos={joint ? shownMembers(joint) : info ? [info] : []} files={files} known={known} version={`${epoch}/${edits}`} placed={(to) => (fit.current = to)} show={joint ? undefined : (to) => void go({ ...open.at, place: to })} left={(gone) => void leave(open.at.path, gone)} library={(place) => setLibrary({ place })} sheet={(from, place) => setSheet({ from, place })} tell={(notes) => setTold({ path: open.at.path, notes })} />
-          {node && (
-            <EffectActions
-              key={node.path}
+          <div className="seg efx-tabs" role="tablist" aria-label="About this effect">
+            {TABS.map(([t, label, tip]) => (
+              <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} title={tip} onClick={() => (setTab(t), t === "edit" && setEditing(true))}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="efx-tab" hidden={tab !== "parts"}>
+            <EffectTree
               root={tree}
-              node={node}
+              hero={hero}
+              place={place}
               busy={busy}
-              use={() => setPutting(open.at.path)}
-              // Another effect may have been picked meanwhile.
-              gone={() => opening.isAt(now.current, tree.path) && shut()}
-            />
-          )}
-          {play && !fault && (
-            <EffectReport
-              key={`report ${path}/${!!joint}/${inside}`}
-              verdict={word}
-              info={info}
-              joint={joint}
-              node={node}
-              ended={ends != null}
-              seeded={seeded}
-              edited={edited}
-              unnamed={!!path && !!known?.get(path)?.unnamed}
-              cut={off.length > 0}
-              busy={busy}
-              playAnyway={() => {
-                inexact.current = true;
-                void go(open.at, tree);
-              }}
-              reset={() => {
-                setOff(NOTHING_OFF);
-                setHand(NOTHING_PLACED);
-                setShown(ALL_SHOWN);
+              open={(to) => void go({ ...open.at, place: to, together: false, inside: false, picked: undefined }, tree)}
+              together={joint && { from: inside ? [] : place, only: joint.part, systems, shown, setShown, live }}
+              parents={parents}
+              openPath={openPath}
+              take={(t) => {
+                take(t);
+                toast(`“${effectName(t.path)}” is taken. Open the effect it should go into, edit it, and add it under “Emitters it starts”.`);
               }}
             />
-          )}
-          <EffectTree
-            root={tree}
-            note={play && !fault ? tagNote(play, word, "system") : null}
-            hero={hero}
-            place={place}
-            busy={busy}
-            open={(to) => void go({ ...open.at, place: to, together: false, inside: false, picked: undefined }, tree)}
-            together={joint && { from: inside ? [] : place, only: joint.part, systems, shown, setShown, live }}
-            parents={parents}
-            openPath={openPath}
-            take={(t) => {
-              take(t);
-              toast(`“${effectName(t.path)}” is taken. Open the effect it should go into, edit it, and add it under “Emitters it starts”.`);
-            }}
-          />
-          {play && !fault && (
-            <div key={`${path}/${!!joint}`}>
-              <EffectUse uses={tree.uses} fault={tree.uses_fault} chosen={open.at.use} choose={(use) => void go({ ...open.at, use }, tree)} abilities={abilities} busy={busy} />
-              <AbilityEffect path={open.at.path} edits={edits} names={abilityNames} busy={busy} open={openPath} />
-              {play.on_hero && <EffectHero hero={play.hero} pose={play.pose} names={names} choose={(hero) => void go({ ...open.at, hero }, tree)} busy={busy} />}
-              {play.session != null && <EffectPoints info={play} hand={hand} setHand={setHand} />}
-              {info && (
-                <div className="efx-parts">
-                  <EffectParts info={info} note={fault ? null : tagNote(info, word, "part")} edit={{ off, setOff, shown, setShown }} find={setSearch} />
-                </div>
-              )}
-              {info && <Facts info={info} />}
-            </div>
-          )}
+            {info && !fault && (
+              <div className="efx-parts" key={`${path}/${!!joint}`}>
+                <EffectParts info={info} note={fault || edited ? null : tagNote(info, word)} edit={{ off, setOff, shown, setShown }} find={setSearch} />
+              </div>
+            )}
+          </div>
+          <div className="efx-tab" hidden={tab !== "edit"}>
+            {editing && (
+              <EffectEditor root={tree} place={place} infos={joint ? shownMembers(joint) : info ? [info] : []} files={files} known={known} version={`${epoch}/${edits}`} placed={(to) => (fit.current = to)} show={joint ? undefined : (to) => void go({ ...open.at, place: to })} left={(gone) => void leave(open.at.path, gone)} library={(place) => setLibrary({ place })} sheet={(from, place) => setSheet({ from, place })} tell={(notes) => setTold({ path: open.at.path, notes })} />
+            )}
+            {node && (
+              <EffectActions
+                key={node.path}
+                root={tree}
+                node={node}
+                busy={busy}
+                use={() => setPutting(open.at.path)}
+                // Another effect may have been picked meanwhile.
+                gone={() => opening.isAt(now.current, tree.path) && shut()}
+              />
+            )}
+          </div>
+          <div className="efx-tab" hidden={tab !== "setup"}>
+            {play && !fault && (
+              <div key={`${path}/${!!joint}`}>
+                <EffectUse uses={tree.uses} fault={tree.uses_fault} chosen={open.at.use} choose={(use) => void go({ ...open.at, use }, tree)} abilities={abilities} busy={busy} />
+                <AbilityEffect path={open.at.path} edits={edits} names={abilityNames} busy={busy} open={openPath} />
+                {play.on_hero && <EffectHero hero={play.hero} pose={play.pose} names={names} choose={(hero) => void go({ ...open.at, hero }, tree)} busy={busy} />}
+                {play.session != null && <EffectPoints info={play} hand={hand} setHand={setHand} />}
+              </div>
+            )}
+          </div>
+          <div className="efx-tab" hidden={tab !== "about"}>
+            {play && !fault && (
+              <EffectReport
+                key={`report ${path}/${!!joint}/${inside}`}
+                verdict={word}
+                info={info}
+                joint={joint}
+                node={node}
+                ended={ends != null}
+                seeded={seeded}
+                edited={edited}
+                unnamed={!!path && !!known?.get(path)?.unnamed}
+                cut={off.length > 0}
+                busy={busy}
+                playAnyway={playAnyway}
+                reset={reset}
+              />
+            )}
+            {info && !fault && <Facts info={info} />}
+          </div>
         </aside>
       )}
     </div>

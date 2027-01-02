@@ -13,6 +13,8 @@ pub struct Picture {
     /// `tile`, `background`, `card`, `card_critical`, `card_gloat`, `small`, `minimap`, `gun` or `ability`.
     pub role: String,
     pub path: String,
+    /// The code of the ability the picture is of.
+    pub ability: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -23,6 +25,8 @@ pub struct Hero {
     /// Title files: the English one, then the one for other languages.
     pub titles: Vec<String>,
     pub pictures: Vec<Picture>,
+    /// The model the game shows of it, when the game or the mod has that file.
+    pub model: Option<String>,
 }
 
 /// The game file a link names, as the engine resolves it: `file://{images}/heroes/hornet_sm.png` ->
@@ -73,11 +77,12 @@ pub fn heroes(l: &Layers) -> Result<Vec<Hero>, HeroError> {
         let there = |link: Option<&str>| link.and_then(game_path).filter(|p| l.contains(p));
         let titles: Vec<String> = ["m_strLogoImageEnglish", "m_strLogoImageLocalized"].iter().filter_map(|k| there(find(h, k))).collect();
         let mut pictures = Vec::new();
-        let mut add = |role: &str, path: Option<String>| {
+        let mut add_of = |role: &str, path: Option<String>, ability: Option<&str>| {
             if let Some(path) = path.filter(|p| p.ends_with(".vtex_c")) {
-                pictures.push(Picture { role: role.into(), path });
+                pictures.push(Picture { role: role.into(), path, ability: ability.map(Into::into) });
             }
         };
+        let mut add = |role: &str, path: Option<String>| add_of(role, path, None);
         add("tile", there(find(h, "m_strTopBarVertical")));
         add("background", styles.as_ref().and_then(|s| background(s, code)).filter(|p| l.contains(p)));
         add("card", there(find(h, "m_strIconHeroCard")));
@@ -93,19 +98,22 @@ pub fn heroes(l: &Layers) -> Result<Vec<Hero>, HeroError> {
         if let (Some(bound), Some(a)) = (h.get("m_mapBoundAbilities"), &abilities) {
             for n in 1..=4 {
                 let name = bound.get(&format!("ESlot_Signature_{n}")).and_then(Value::as_str);
-                add("ability", there(name.and_then(|n| a.get(n)).and_then(|x| find(x, "m_strAbilityImage"))));
+                add_of("ability", there(name.and_then(|n| a.get(n)).and_then(|x| find(x, "m_strAbilityImage"))), name);
             }
         }
         if titles.is_empty() || code == "testhero" {
             continue; // not out yet: the select screen does not show them
         }
+        // Written as `resource:"models/x.vmdl"` too.
+        let model = find(h, "m_strModelName").map(|m| format!("{}_c", m.rsplit(':').next().unwrap_or(m).trim_matches('"')));
+        let model = model.filter(|m| l.contains(m));
         let folder = find(h, "m_strModelName").and_then(|m| m.rsplit_once('/')).map(|(d, _)| format!("{d}/"));
         let own = |p: &str| l.top().get(p).is_some();
         let in_mod = !l.opened_game()
             && (titles.iter().any(|t| own(t))
                 || pictures.iter().any(|p| own(&p.path))
                 || folder.is_some_and(|d| l.top().entries().iter().any(|e| e.path().starts_with(&d))));
-        out.push(Hero { code: code.into(), in_mod, titles, pictures });
+        out.push(Hero { code: code.into(), in_mod, titles, pictures, model });
     }
     Ok(out)
 }
@@ -148,11 +156,8 @@ mod tests {
 
     /// Every title survives a rebuild byte for byte, and heroes have their parts.
     #[test]
-    #[ignore = "DF_GAME=1: reads the installed game"]
+    #[ignore = "reads the installed game"]
     fn the_real_game_round_trips() {
-        if std::env::var_os("DF_GAME").is_none() {
-            return;
-        }
         let l = Layers::new(VpkArchive::open(s2_testkit::Corpus::open().expect("the game").install().game_vpk()).unwrap(), None);
         let list = heroes(&l).unwrap();
         for p in list.iter().flat_map(|h| &h.titles) {
@@ -164,6 +169,7 @@ mod tests {
         }
         let parts = |h: &Hero, r: &str| h.pictures.iter().filter(|p| p.role == r).count();
         assert!(list.len() > 30);
+        assert!(list.iter().all(|h| h.model.is_some()));
         for h in &list {
             assert_eq!((h.titles.len(), parts(h, "tile"), parts(h, "background"), parts(h, "card"), parts(h, "ability")), (2, 1, 1, 1, 4), "{}", h.code);
         }

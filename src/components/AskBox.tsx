@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useQuestion } from "../lib/ask";
 
 /** While AskBox is broken: closes each question unanswered, so nothing waits for one that can't be seen. */
@@ -13,6 +13,14 @@ export function Unasked() {
 /** The open question, over everything else. Escape closes it without an answer. */
 export default function AskBox() {
   const q = useQuestion();
+  // The keyboard goes back to where it was: the first button takes it as it appears.
+  const before = useRef<Element | null>(null);
+  if (q && !before.current) before.current = document.activeElement;
+  useEffect(() => {
+    if (q) return;
+    if (before.current instanceof HTMLElement && before.current.isConnected && document.activeElement === document.body) before.current.focus({ preventScroll: true });
+    before.current = null;
+  }, [q]);
   useEffect(() => {
     if (!q) return;
     const key = (e: KeyboardEvent) => {

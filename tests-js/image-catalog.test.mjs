@@ -55,5 +55,5 @@ test("a hero's picture goes by the hero and what it shows", () => {
 test("no two pictures of one name and format are called alike", () => {
   const name = () => ({ of: "bull_sm", label: "Small" });
   const got = sameNames(["h/bull_sm_psd_19f8ca40.vtex_c", "h/bull_sm_psd.vtex_c"], name);
-  assert.deepEqual([got.get("h/bull_sm_psd.vtex_c"), got.get("h/bull_sm_psd_19f8ca40.vtex_c")], ["Small (PSD)", "Small (PSD) 2"]);
+  assert.deepEqual([got.get("h/bull_sm_psd.vtex_c"), got.get("h/bull_sm_psd_19f8ca40.vtex_c")], ["Small", "Small 2"]);
 });

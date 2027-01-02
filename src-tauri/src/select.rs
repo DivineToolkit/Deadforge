@@ -165,7 +165,7 @@ mod tests {
     fn a_title_and_a_name_are_set_and_taken_back() {
         let f = Files::new();
         let h = with_doc(&f);
-        assert_eq!(h.call("select_heroes", json!({})).ok(), &json!([{ "code": "doc", "in_mod": false, "titles": [TITLE], "pictures": [] }]));
+        assert_eq!(h.call("select_heroes", json!({})).ok(), &json!([{ "code": "doc", "in_mod": false, "titles": [TITLE], "pictures": [], "model": null }]));
         let text = || h.call("select_text", json!({ "code": "doc" })).ok().clone();
         let was = json!({ "title": "<svg/>", "name": "Doc", "title_edited": false, "name_edited": false });
         assert_eq!(text(), was);

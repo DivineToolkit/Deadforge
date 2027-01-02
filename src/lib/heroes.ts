@@ -3,7 +3,7 @@ import { call } from "./call";
 import { useEffect, useState } from "react";
 import { startHero } from "./heroChoice";
 import type { HeroNames } from "./commands.gen";
-import { codeOf, labelOf, NO_NAMES } from "./heroCode";
+import { codeOf, codesFor, labelOf, NO_NAMES, wordsWithHero } from "./heroCode";
 import oldHeroes from "./oldHeroes.json";
 import { memory, remember } from "./settings";
 
@@ -62,6 +62,16 @@ export function useHeroNames(): HeroNames {
 
 /** "Holliday (astro)", or the code alone when the game has no name for it. */
 export const heroLabel = (code: string | null | undefined, names: HeroNames): string => labelOf(code, names, OLD);
+
+/** "Artist buff" as "Violet buff". `of`: only this hero's code is put into words. */
+export const heroWords = (text: string, names: HeroNames, of?: string): string => wordsWithHero(text, names, OLD, of);
+
+/** The words of a search that are, or begin, a hero's name, with what the files call that hero. Undefined when there are none. */
+export function spellingsOf(text: string, names: HeroNames): Record<string, string[]> | undefined {
+  const words = text.toLowerCase().split(/\s+/).map((w) => w.replace(/^-/, "")).filter(Boolean);
+  const all = words.map((w) => [w, codesFor(w, names, OLD)] as const).filter(([, codes]) => codes.length);
+  return all.length ? Object.fromEntries(all) : undefined;
+}
 
 /** Keep the picked hero for the other pages and the next start. */
 export const rememberHero = (id: string, names: HeroNames) => remember({ hero: heroCode(id, names) });

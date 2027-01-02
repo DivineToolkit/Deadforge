@@ -82,10 +82,19 @@ pub struct VoiceFilter {
     pub origin: Option<String>,
     /// Every word must appear in the event name, label, hero or a clip path.
     pub text: String,
+    /// What else a word of `text` may stand for, by the word in small letters: "holliday" is "astro" in the files.
+    pub spellings: BTreeMap<String, Vec<String>>,
     pub min_duration: Option<f64>,
     pub max_duration: Option<f64>,
     /// Only events that have at least one clip.
     pub only_with_clips: bool,
+}
+
+impl VoiceFilter {
+    /// Whether a line with this text has the word, as it was typed or as the files spell it.
+    fn finds(&self, hay: &str, word: &str) -> bool {
+        hay.contains(word) || self.spellings.get(word).is_some_and(|all| all.iter().any(|s| hay.contains(s.as_str())))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -270,7 +279,7 @@ impl VoiceIndex {
                     return None;
                 }
             }
-            if words.iter().any(|w| !hay.contains(w.as_str())) || not.iter().any(|w| hay.contains(w.as_str())) {
+            if words.iter().any(|w| !f.finds(hay, w)) || not.iter().any(|w| f.finds(hay, w)) {
                 return None;
             }
             Some(l)
@@ -989,6 +998,10 @@ mod tests {
         let n = |text: &str| idx.search(&VoiceFilter { text: text.into(), ..Default::default() }).count();
         assert_eq!(n("ping -retreat"), 1);
         assert_eq!(n("-ping"), 1);
+        // Abrams is "atlas" in the files, and was "bebop" here.
+        let spellings = BTreeMap::from([("abrams".to_string(), vec!["atlas".to_string(), "bebop".to_string()])]);
+        let named = |text: &str| idx.search(&VoiceFilter { text: text.into(), spellings: spellings.clone(), ..Default::default() }).count();
+        assert_eq!((named("Abrams careful"), named("abrams retreat"), named("ping -abrams"), n("abrams")), (1, 0, 1, 0));
         // a scoped copy keeps the subtree found with every hero known
         assert_eq!(idx.only_heroes(&["haze".into()]).lines()[0].sub, "enemies");
 

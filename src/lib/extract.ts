@@ -1,4 +1,4 @@
-// "Extract to VPK": put files of the opened mod (your changes included) in a VPK of their own.
+// Saving to a VPK: put files of the opened mod (your changes included) in a VPK of their own.
 import { call, CallError } from "./call";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { fmtSize } from "../components/fileTypes";
@@ -29,19 +29,19 @@ export async function toVpk(name: string, run: (output: string) => Promise<VpkOu
       return null;
     }
   }
-  const output = await save({ title: "Extract to VPK", defaultPath: `${safeName(name)}_dir.vpk`, filters: [{ name: "VPK", extensions: ["vpk"] }] });
+  const output = await save({ title: "Save as a VPK", defaultPath: `${safeName(name)}_dir.vpk`, filters: [{ name: "VPK", extensions: ["vpk"] }] });
   if (!output) return null;
   try {
-    const text = "Extracted " + said(await run(output));
+    const text = "Saved " + said(await run(output));
     toast(text);
     return text;
   } catch (e) {
     if (kind === "pack" && empty(e)) {
       noted(kind, "failed", e);
-      toast("Nothing to extract: the mod has no changes");
+      toast("Nothing to save: the mod has no changes");
     }
     // The job strip says it was cancelled.
-    else if (!wasCancelled(e)) sayFailed(kind, e, "Could not extract");
+    else if (!wasCancelled(e)) sayFailed(kind, e, "Could not save the VPK");
     return null;
   }
 }

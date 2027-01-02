@@ -49,6 +49,6 @@ test("every place that packs the mod goes through editCall", () => {
     const text = readFileSync(new URL(file.replaceAll("\\", "/"), src), "utf8");
     for (const [, by, cmd] of text.matchAll(/\b(\w+)(?:<[^()]*>)?\(\s*"(pack_vpk|test_in_game|export_dmm)"/g)) packs.push([file.replaceAll("\\", "/"), cmd, by]);
   }
-  assert.ok(packs.length >= 4, String(packs));
+  assert.ok(packs.length >= 3, String(packs));
   assert.deepEqual(packs.filter(([, , by]) => by !== "editCall"), []);
 });

@@ -45,35 +45,39 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
 - Add transparency from a PNG's alpha.
 
 ### Voicelines
-- Listen to every voice line, filtered by hero, kind, topic, length or text.
-- **Replace** lines with your own audio, or **mute** them.
+- Pick a hero and hear every voice line, by kind and topic, or search for its words.
+- **Pick several** with Ctrl or Shift, then replace, delete, save as MP3 or restore all of them at once. Right-click for everything a line can do.
+- **Cut** a line or change its **volume** before it goes in, and hear it first.
 - Drop several files on a group to spread them across its lines.
 - **My sounds:** a personal sound library with folders, multi-select and drag and drop.
 
 ### Recolor (ability effects)
-- Pick a hero and an ability effect, and see it play live with a before and after preview.
+- Pick an ability effect and see it play over the whole page, before and after side by side if you like.
 - Change its colors with a color wheel, hex codes or presets, including its child effects.
 - **Palette:** pick several colors, and each color of the effect takes one by how hot or cold it is, so multi-color recolors stay clean.
-- **Several at once:** tick effects in the list (Shift+click for a run of them) and recolor or hide all of them. Their main colors show in the list.
+- **Several at once:** tick effects in the list (Shift+click for a run of them), or take the whole hero, and recolor, hide or restore them together. Their main colors show in the list.
 - **Only some parts:** tick which parts of an effect change, such as the sparks and not the smoke.
 - **Hide in game:** make an effect invisible without deleting the file.
 
 ### Effects
 - Watch any game effect play by the game's own rules, and see which systems, emitters, operators and renderers it is made of.
-- **Inspect it part by part:** leave parts out, move control points, and pick the **cast** or **seed** that sets the random values.
-- **Edit this effect:** change its settings (lightning bolts and a particle's place in its rope included), add or copy parts and emitters, keep pieces for later, put the effect in an ability, and undo step by step.
+- **Parts:** see each layer alone, leave parts out, move control points, and pick the **cast** or **seed** that sets the random values.
+- **Edit:** change its settings (lightning bolts and a particle's place in its rope included), add or copy parts and emitters, keep pieces for later, put the effect in an ability, and undo step by step.
 - **Grades** say how close the preview is: Exact, Close to the game, Differs from the game, Only a sound, Not started by the game or Does not open here. Where it differs, the page says what and what you can do.
 - An effect marked **not named** (the list's filter says **Not named by the game**) is one that nothing in the game's files names. It is most likely left over and may never show up in a match.
 
 ### Animations
-- See which animation plays when, and swap clips between them.
+- See which animation plays when, watch your hero play it right on the page, and choose another one for that moment.
 
 ### Physics
-- Tune how a model's hair, skirt, cape or cloth moves, with a live preview that plays the model's own game animations.
+- Pick a strand on the model or in the list and tune how a model's hair, skirt, cape or cloth moves, with a live preview that plays the model's own game animations.
+- **Joint by joint:** set goal strength, damping, mass, drag, gravity and the rest for each joint, with the names Valve's own cloth editor uses.
 - **Add physics** to bones that have none, with presets for hair, skirts, capes, cloth and jiggle.
 
 ### Icons and HUD
-- Change hero portraits, cards, minimap icons, HUD and item images. Your image is resized to the size the game uses. A solid one of another shape is stretched, so crop it first; a see-through one is padded with clear space and stays whole.
+- Change hero portraits, cards, minimap icons, HUD, shop and item images, one or many at a time. Search by hero, item or file name.
+- **Make it fit your way:** show all of the picture, fill the frame, stretch it, or crop, zoom and turn it by hand. A small picture is enlarged and can be sharpened.
+- Save pictures as PNG, or only them as a VPK of their own.
 
 ### Hero select
 - Change a hero's title, name and art on the select screen.
@@ -82,11 +86,13 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
 ### Extractor
 - Get game models out as **`.glb`** (mesh, skeleton and textures, opens in Blender) or as the raw game files.
 - Browse by **Heroes** (with portraits; some unreleased or variant models show only a letter), Abilities, Weapons, NPCs, Items, Props or World.
-- A **live 3D preview** of every model, with its triangle, bone, material and animation counts, texture thumbnails and animation names.
-- Build an extract list and extract everything in one go.
+- A **live 3D preview** of every model, with its triangle, bone, material and animation counts.
+- Tick as many models as you like and extract them in one go.
 
 ### Mod Library
 - Every mod in your `addons` folder, with your own names, thumbnails, authors and licenses.
+- **Add mods** with the button, or drop `.vpk` and `.zip` files anywhere on the window. **Remove** one or several; they go to the recycle bin.
+- See which mods change the same files, so you know which one wins.
 - Turn mods on and off with one switch. A mod that is off waits in `addons/_disabled`. If its pak number was taken meanwhile, it comes back under the first free one.
 - **Put it together** gathers a mod whose files lie in both places.
 - **Export** any mod as a `.zip` that works with **Deadlock Mod Manager** (Add Local Mod).
@@ -94,9 +100,9 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
 ### Saving, testing and sharing
 - Every change is held until you press **Save**. **Ctrl+Z** undoes and **Ctrl+Y** redoes edits.
 - Deadforge asks before unsaved changes are lost, and offers your saved ones when you open the mod again. When you save over earlier changes you did not restore, **Keep both** sets the earlier ones aside, and you can bring them back under **Backups**. **Replace them** deletes them.
-- **Extract to VPK** from any page: once your changes are saved, put them in a mod file wherever you like.
+- Undo, **Save**, **Export** and **Test in game** are in the bar at the top of every page.
 - **Test in game:** packs your mod into the game's `addons` folder, and starts Deadlock when **start Deadlock after** is ticked.
-- **Export for Mod Manager:** a `.zip` with your mod's VPK inside, ready for Deadlock Mod Manager, GameBanana or a friend.
+- **Export:** a VPK wherever you like, or a `.zip` for Deadlock Mod Manager, GameBanana or a friend.
 - Packing, exporting, extracting and recoloring run in the background. You see their progress and can cancel them.
 
 ### Instant loading
@@ -118,7 +124,7 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
   - **Test in game** and **Pack into addons** write your mod there, and keep backups there of files they replace. Files that are not from Deadforge are always kept. Of your own earlier packs the newest 3 stay for each pak, plus any that saved changes were made on; a pack made since you started Deadforge is replaced without a new copy. **Put back** and deleting those backups work on the same folder.
   - The switches in **Mod Library** move a mod to `addons/_disabled` and back. A mod turned on again may get another pak number, and the number decides which mod wins.
   - **Put it together** moves the files of one mod to the same place.
-- Your edits stay in Deadforge until you pack, extract or export them. **Extract to VPK** and the exports write where you choose.
+- Your edits stay in Deadforge until you pack, extract or export them. The exports write where you choose.
 - The app loads nothing from the internet. Its only outside links, which open in your browser, are Ko-fi and the two sites in the "Looking for mods?" menu.
 - Animation edits keep the game's camera positions as they are, so nothing gives an unfair advantage.
 - Deadforge writes a log to `%APPDATA%\Deadforge\logs`, one file a day. Logs are kept for seven days and never sent anywhere.

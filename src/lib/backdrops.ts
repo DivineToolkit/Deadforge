@@ -18,8 +18,8 @@ export function shuffled<T>(list: readonly T[], random: () => number = Math.rand
 }
 
 /** The address of a game picture, "" when the game has none there. */
-async function gamePicture(path: string): Promise<string> {
-  const ask = () => call("extractor_image", { path, max: 1920 });
+export async function gamePicture(path: string, max = 1920): Promise<string> {
+  const ask = () => call("extractor_image", { path, max });
   try {
     return await ask();
   } catch {
@@ -30,7 +30,7 @@ async function gamePicture(path: string): Promise<string> {
 }
 
 /** The next of `paths` that has a picture, starting after place `at`; it is ready to show. None: null. */
-export async function nextPicture(paths: readonly string[], at: number, picture = gamePicture, ready = loaded): Promise<{ at: number; url: string } | null> {
+export async function nextPicture(paths: readonly string[], at: number, picture: (path: string) => Promise<string> = gamePicture, ready = loaded): Promise<{ at: number; url: string } | null> {
   for (let n = 1; n <= paths.length; n++) {
     const i = (at + n) % paths.length;
     try {

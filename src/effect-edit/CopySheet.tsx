@@ -4,6 +4,7 @@ import { effectName } from "../effects/list";
 import { placeKey } from "../effects/shown";
 import Still, { Picture } from "../effects/Still";
 import { rowsOf, wayTo, type Known, type Node } from "../effects/tree";
+import { useFocusBack } from "../lib/dialog";
 import { toast } from "../lib/toast";
 import { borrow, planBorrow } from "./api";
 import { ColorField, Num } from "./Controls";
@@ -25,6 +26,7 @@ type Props = {
 };
 
 export default function CopySheet({ from, root, place, known, close, done }: Props) {
+  useFocusBack();
   const [under, setUnder] = useState(place);
   const [plan, setPlan] = useState<CopyPlan | null>(null);
   const [fixes, setFixes] = useState<Record<number, Fix>>({});

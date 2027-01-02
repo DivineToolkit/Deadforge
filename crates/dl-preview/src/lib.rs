@@ -13,6 +13,7 @@ mod alpha_patch;
 pub mod cache;
 pub use s2_material::alpha::TextureUsers;
 mod equivalent;
+mod frame;
 mod glb;
 pub mod glb_pack;
 mod guard;
@@ -25,6 +26,7 @@ mod surface;
 #[cfg(test)]
 mod testing;
 pub use equivalent::same_ui_image;
+pub use frame::{frame_picture, Frame};
 pub use session::*;
 pub use sheet::{sprite_sheet, SheetSequence};
 

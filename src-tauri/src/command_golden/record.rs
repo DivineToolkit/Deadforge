@@ -11,10 +11,10 @@ use super::normalise::{aside_names, import_name, to_text, Normaliser};
 /// The undo labels of `src/lib/edits.ts`: the page saves a checkpoint before these.
 const EDIT_LABELS: [(&str, &str); 35] = [
     ("voice_replace", "replace voiceline"),
-    ("voice_revert", "undo voiceline"),
-    ("voice_mute_clips", "mute voicelines"),
-    ("voice_mute_matching", "mute voicelines"),
-    ("voice_revert_matching", "reset voicelines"),
+    ("voice_revert", "restore voicelines"),
+    ("voice_mute_clips", "delete voicelines"),
+    ("voice_mute_matching", "delete voicelines"),
+    ("voice_revert_matching", "restore voicelines"),
     ("voice_replace_spread", "replace voicelines"),
     ("vfx_apply", "recolor"),
     ("vfx_revert", "undo recolor"),

@@ -150,7 +150,7 @@ test("an undo that takes the open effect away closes it, in plain words", async 
   const { isOpen, words } = await p.now();
   assert.deepEqual([isOpen, page.told.length], [false, 1]);
   assert.match(page.told[0], /has “other” now/);
-  assert.match(words, /Pick an effect on the left/);
+  assert.match(words, /Pick an effect/);
   assert.doesNotMatch(words + page.told, /io error/);
   // It can be opened again once a redo brings it back.
   away.clear();

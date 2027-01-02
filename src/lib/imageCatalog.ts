@@ -63,7 +63,7 @@ export function pictureName(path: string, heroName: (raw: string) => string, oth
 /** The name a file is offered under. */
 export const fileStemFor = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
 
-/** Names for pictures that share one, told apart by their format: "Card (PNG)". `name` = null leaves a picture out. */
+/** Names for pictures that share one, told apart by their format, "Card (PNG)", or by a number. `name` = null leaves a picture out. */
 export function sameNames(paths: string[], name: (path: string) => { of: string; label: string } | null): Map<string, string> {
   const groups = new Map<string, string[]>();
   for (const p of paths) {
@@ -73,12 +73,14 @@ export function sameNames(paths: string[], name: (path: string) => { of: string;
   const out = new Map<string, string>();
   for (const same of groups.values()) {
     if (same.length < 2) continue;
+    const formatOf = (p: string) => /_(png|psd|tga)(?:_|\.|$)/.exec(p.slice(p.lastIndexOf("/") + 1))?.[1];
+    const several = new Set(same.map(formatOf)).size > 1;
     const said = new Map<string, number>();
     // The shorter file name is the plain one: it keeps the name without a number.
     for (const p of [...same].sort((a, b) => a.length - b.length)) {
-      const format = /_(png|psd|tga)(?:_|\.|$)/.exec(p.slice(p.lastIndexOf("/") + 1))?.[1];
+      const format = formatOf(p);
       if (!format) continue;
-      const label = `${name(p)!.label} (${format.toUpperCase()})`;
+      const label = name(p)!.label + (several ? ` (${format.toUpperCase()})` : "");
       const n = (said.get(label) ?? 0) + 1;
       said.set(label, n);
       out.set(p, n > 1 ? `${label} ${n}` : label);

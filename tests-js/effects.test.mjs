@@ -66,7 +66,7 @@ test("a mod whose effects store no color is told what to do, and that is no erro
   assert.equal(noColors([]), null);
   assert.equal(noColors([row(0), row(2)]), null);
   assert.deepEqual([noColors([row(0)]).bad, noColors([row(0), row(0)]).bad], [false, false]);
-  assert.match(noColors([row(0)]).text, /^The effect of your mod stores no color of its own.*Edit this effect/);
+  assert.match(noColors([row(0)]).text, /^The effect of your mod stores no color of its own.*pick “Edit”/);
   assert.deepEqual(noColors([row(0), row(null, "bad file")]), { bad: true, text: "1 of 2 could not be read: bad file" });
 });
 
@@ -80,6 +80,6 @@ test("the game itself starts with one hero, never all of them", () => {
 
 test("the page says that an ending changes too", () => {
   assert.equal(endsLine(0), null);
-  assert.match(endsLine(1), /^1 file of it plays only when the effect ends\. Apply, Hide and Undo change it too/);
-  assert.match(endsLine(2), /^2 files of it play only when the effect ends\. Apply, Hide and Undo change them too/);
+  assert.match(endsLine(1), /^1 file of it plays only when the effect ends\. Your changes reach it too/);
+  assert.match(endsLine(2), /^2 files of it play only when the effect ends\. Your changes reach them too/);
 });

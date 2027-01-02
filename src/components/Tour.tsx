@@ -4,21 +4,24 @@ import { useEffect, useLayoutEffect, useState } from "react";
 export type TourStep = { title: string; text: string; target?: string };
 
 export const TOUR: TourStep[] = [
-  { title: "Welcome to Deadforge", text: "A quick look at what everything does. It takes about a minute, and you can skip it any time." },
-  { target: "browser", title: "Start by opening a mod", text: "The VPK Browser opens a mod's .vpk file. You can look through every file, preview textures, models and sounds, and extract them." },
-  { target: "voicelines", title: "Voicelines", text: "Listen to any hero's lines, replace them with your own audio or mute them." },
-  { target: "vfx", title: "Recolor", text: "Change the colors of ability effects, with a before and after preview." },
-  { target: "effects", title: "Effects", text: "Watch any effect of the game and see what it is made of. Change its parts, or build a new effect of your own." },
-  { target: "anims", title: "Animations", text: "Watch a hero's animations, pick which one plays where (like hero select), and soften awkward neck turns." },
-  { target: "images", title: "Icons & HUD", text: "Change hero portraits, ability and item icons, and other pictures of the game's screens, or recolor many at once." },
-  { target: "select", title: "Hero select", text: "Change how a hero looks on the select screen: the title, the name and the pictures." },
-  { target: "physics", title: "Physics", text: "Tune how hair and cloth move, with a live preview." },
-  { target: "extract", title: "Extractor", text: "Get the game's models out, ready to open in Blender. No mod needed." },
-  { title: "Save your changes", text: "Once a mod is open, a bar at the top right counts your changes. Press Save there (or Ctrl+S) to keep them. Changes have to be saved before they go into the game." },
-  { target: "mods", title: "Mod Library", text: "Every mod in your game's addons folder, newest first. Name them, add a thumbnail, and note the author and license." },
-  { target: "opened", title: "Your opened mod", text: "The mod you're working on shows here. Each page has Test in game, which puts your changes into the game so you can check them." },
-  { target: "settings", title: "Settings and themes", text: "Pick a theme, change the interface size, and choose what Deadforge remembers between runs. You can replay this tour from here too." },
+  { title: "Welcome to Deadforge", text: "A quick look around. It takes about a minute, and you can skip it any time." },
+  { target: "opened", title: "Open a mod", text: "The mod you work on shows here. Click it to open one, or drop a .vpk or .zip anywhere on the window." },
+  { target: "browser", title: "VPK Browser", text: "Every file in the mod, with pictures. Pick one to look at it, replace it or extract it." },
+  { target: "mods", title: "Mod Library", text: "The mods in your game. Add new ones, switch them on and off, or remove them." },
+  { target: "voicelines", title: "Voicelines", text: "Listen to any hero, and replace or remove lines, one at a time or many at once." },
+  { target: "vfx", title: "Recolor", text: "Give ability effects other colors, and see before and after side by side." },
+  { target: "effects", title: "Effects", text: "Play any effect of the game, change its parts, or build one of your own." },
+  { target: "anims", title: "Animations", text: "Choose which animation plays where, such as on the hero select screen." },
+  { target: "images", title: "Icons & HUD", text: "Change portraits, icons and other pictures of the game's screens. Your picture is fitted for you." },
+  { target: "select", title: "Hero select", text: "Change a hero's title, name and art on the select screen." },
+  { target: "physics", title: "Physics", text: "Change how hair and cloth move, and watch it as you do." },
+  { target: "extract", title: "Extractor", text: "Get the game's models, ready for Blender. No mod needed." },
+  { target: "test", title: "See it in the game", text: "Save keeps your changes. Test in game puts them into Deadlock and starts it. Export makes a file to share." },
+  { target: "settings", title: "Settings", text: "Themes, sizes and preloading. You can take this tour again from there." },
 ];
+
+/** As wide as the style makes it. */
+const CARD = 340;
 
 export default function Tour({ onDone }: { onDone: () => void }) {
   const [i, setI] = useState(0);
@@ -46,11 +49,14 @@ export default function Tour({ onDone }: { onDone: () => void }) {
     return () => window.removeEventListener("keydown", key);
   }, [last, onDone]);
 
-  // Card next to the highlighted element (right of the sidebar), or in the middle.
+  // Card next to the highlighted element: right of the sidebar, under the top bar, or in the middle.
   const zoom = Number(getComputedStyle(document.documentElement).zoom) || 1;
-  const card: React.CSSProperties = box
-    ? { left: box.right / zoom + 16, top: Math.max(16, Math.min(box.top / zoom - 8, window.innerHeight / zoom - 220)) }
-    : { left: "50%", top: "40%", transform: "translate(-50%, -50%)" };
+  const wide = window.innerWidth / zoom;
+  const card: React.CSSProperties = !box
+    ? { left: "50%", top: "40%", transform: "translate(-50%, -50%)" }
+    : box.bottom / zoom < 60
+      ? { left: Math.max(16, Math.min(box.left / zoom, wide - CARD - 16)), top: box.bottom / zoom + 16 }
+      : { left: box.right / zoom + 16, top: Math.max(16, Math.min(box.top / zoom - 8, window.innerHeight / zoom - 220)) };
 
   return (
     <>

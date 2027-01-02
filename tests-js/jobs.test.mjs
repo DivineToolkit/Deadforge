@@ -113,7 +113,7 @@ test("the answer of a cancelled command is told apart from an error", () => {
 
 test("the voice jobs have names, and the strip says how one ended until its page does", () => {
   const kinds = ["voice_open", "voice_mute", "voice_replace"];
-  assert.deepEqual(kinds.map(jobName), ["Read voicelines", "Mute voicelines", "Replace voicelines"]);
+  assert.deepEqual(kinds.map(jobName), ["Read voicelines", "Delete voicelines", "Replace voicelines"]);
   const last = (kind, outcome) => run([ev(1, 1, 5, false, "a", kind), { ...ev(1, 1, 5, true, "", kind), outcome }])[0];
   // A page notes how a job ended while it is on screen (page-rows.test.mjs, animations-read.test.mjs).
   for (const kind of kinds) assert.equal(isShown(last(kind, "failed"), 0), true);
@@ -127,7 +127,7 @@ test("the voice page tells a cancel from an error", () => {
   const page = readFileSync(new URL("../src/pages/Voicelines.tsx", import.meta.url), "utf8");
   const part = (from, to) => page.slice(page.indexOf(from), page.indexOf(to));
   assert.match(part("const load = useCallback", "const seenEpoch"), /wasCancelled\(e\) \? READ_CANCELLED/);
-  assert.match(part("async function muteBranch", "async function saveClip"), /if \(wasCancelled\(e\)\)[^;]+Muting cancelled/);
+  assert.match(part("async function removeBranch", "async function saveClip"), /if \(wasCancelled\(e\)\)[^;]+Deleting cancelled/);
   assert.match(part("async function spread", "async function resetBranch"), /if \(wasCancelled\(e\)\)[^;]+Replacing cancelled/);
   // Without a message the page would start reading again at once.
   assert.match(page, /!loading && !loadError\) load\(\)/);
@@ -177,5 +177,5 @@ test("another mod's animations page does not keep the last mod's heroes", () => 
   const page = readFileSync(new URL("../src/pages/Animations.tsx", import.meta.url), "utf8");
   assert.match(page, /setHeroes\(null\);[^}]*readAll\(\);\s+\}, \[epoch\]\);/);
   // The older read's late failure is not said over the newer one.
-  assert.match(page, /editCall\("anim_heroes"\)\.catch\(\(e\) => \{\s+if \(!newest\(\)\) \{[^}]*blame\("animations", e\);\s+return null;/);
+  assert.match(page, /editCall\("anim_heroes", \{ repair: \[\] \}\)\.catch\(\(e\) => \{\s+if \(!newest\(\)\) \{[^}]*blame\("animations", e\);\s+return null;/);
 });

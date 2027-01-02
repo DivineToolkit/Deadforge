@@ -1,24 +1,20 @@
 import { useEffect, useState } from "react";
-import { AudioLines, FolderOpen, LayoutGrid, Palette, ArrowRight, Clock, Sparkles, type LucideIcon } from "lucide-react";
+import { Package } from "lucide-react";
 import { call } from "../lib/call";
 import { recentVpks, type Opened, type Recent } from "./Browser";
-import { HeroArt } from "../components/ThemeArt";
+import HomeArt from "../components/HomeArt";
+import { hasArt, ThemeArt } from "../components/ThemeArt";
 import { useSettings } from "../lib/settings";
 import { editsCard, type AddonsInfo } from "../lib/pack";
 import { useEditAnswer } from "../lib/edits";
+import { modHeroes, useModLabels } from "../lib/modLabel";
+import { savedGame } from "../lib/gamePath";
+import { pageInfo, type PageId } from "../lib/pages";
 import { fileCount } from "../components/fileTypes";
 import { isGamePak, shortFolder } from "../lib/recent";
+import "./home.css";
 
-type Go = "browser" | "voicelines" | "vfx" | "mods";
-
-export const mods = (n: number) => `${n} mod${n === 1 ? "" : "s"} in addons`;
-const gameVpk = () => {
-  try {
-    return localStorage.getItem("dl.gameVpk");
-  } catch {
-    return null;
-  }
-};
+export const mods = (n: number) => `${n} mod${n === 1 ? "" : "s"} turned on`;
 export const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 export function ago(t: number) {
   const m = Math.round((Date.now() - t) / 60000);
@@ -30,37 +26,10 @@ export function ago(t: number) {
   return d === 1 ? "yesterday" : `${d} days ago`;
 }
 
-const TOOLS: { id: Go; title: string; text: string; art: LucideIcon; needsVpk: boolean; later?: boolean }[] = [
-  {
-    id: "voicelines",
-    title: "Voicelines",
-    text: "Listen to every line, replace it with your own audio or mute it. Drop several files on a group to spread them.",
-    art: AudioLines,
-    needsVpk: true,
-  },
-  {
-    id: "vfx",
-    title: "Recolor",
-    text: "Change the colors of ability effects with a live before and after preview, then save them into the mod.",
-    art: Palette,
-    needsVpk: true,
-  },
-  {
-    id: "browser",
-    title: "VPK Browser",
-    text: "Look through every file in a mod, preview textures, models and sounds, and extract what you need.",
-    art: FolderOpen,
-    needsVpk: false,
-  },
-  {
-    id: "mods",
-    title: "Mod Library",
-    text: "Every mod in your addons folder, with your own names, thumbnails, authors and licenses.",
-    art: LayoutGrid,
-    needsVpk: false,
-  },
-];
+/** What can be changed, in the order people ask for it. */
+const TOOLS: PageId[] = ["vfx", "voicelines", "images", "select", "effects", "anims", "physics", "extract"];
 
+const greeting = (h = new Date().getHours()) => (h >= 5 && h < 12 ? "Good morning" : h >= 12 && h < 18 ? "Good afternoon" : "Good evening");
 /** What Home shows of the recent mods, the edits and the game. */
 export function useHomeInfo(active: boolean, opened: Opened | null, epoch: number) {
   const [recent, setRecent] = useState<Recent[]>([]);
@@ -80,7 +49,7 @@ export function useHomeInfo(active: boolean, opened: Opened | null, epoch: numbe
       .then((i) => setGame(i as AddonsInfo))
       .catch(() => {
         setGame(null);
-        return call("library_scan", { gameVpk: gameVpk() }).then((l) => setFound({ dir: l.dir, mods: l.paks.filter((p) => p.enabled).length }));
+        return call("library_scan", { gameVpk: savedGame() }).then((l) => setFound({ dir: l.dir, mods: l.paks.filter((p) => p.enabled).length }));
       })
       .catch(() => setFound(null))
       .finally(() => setAsking(false));
@@ -91,152 +60,92 @@ export function useHomeInfo(active: boolean, opened: Opened | null, epoch: numbe
   return { recent, game, found, asking, card };
 }
 
-export default function Home({
-  active,
-  opened,
-  epoch,
-  go,
-  openVpk,
-  startTour,
-}: {
-  active: boolean;
-  epoch: number;
-  opened: Opened | null;
-  go: (id: Go) => void;
-  openVpk: (path?: string) => void;
-  startTour?: () => void;
-}) {
-  const { theme } = useSettings();
+export default function Home({ active, opened, epoch, go, openVpk }: { active: boolean; epoch: number; opened: Opened | null; go: (id: PageId) => void; openVpk: (path?: string) => void }) {
+  const { theme, userName } = useSettings();
   const { recent, game, found, asking, card } = useHomeInfo(active, opened, epoch);
+  const addons = game?.dir ?? found?.dir ?? null;
+  // The game's files lie beside the addons folder: a new mod can be made from them alone.
+  const pak = addons?.replace(/([\\/])addons[\\/]?$/i, "$1pak01_dir.vpk");
+  const others = recent.filter((r) => r.path !== opened?.path).slice(0, 5);
+  const count = game?.dir ? game.paks.length : (found?.mods ?? 0);
+  const nameOf = useModLabels([...(opened ? [opened.path] : []), ...others.map((r) => r.path)]);
 
   return (
     <div className="home">
       <section className="hero">
         <div className="hero-text">
-          <div className="hero-kicker"><Sparkles size={14} /> Deadforge · Deadlock mod editor</div>
-          <h1>
-            Make Deadlock <span>yours</span>.
-          </h1>
-          <p>Swap voicelines, recolor ability effects and test them in the game in a couple of clicks.</p>
-          <div className="hero-actions">
-            <button className="primary big" onClick={() => openVpk()}>
-              {opened ? "Open another VPK…" : "Open a VPK…"}
-            </button>
-            {opened && (
-              <button className="big" onClick={() => go("vfx")}>
-                Continue editing {fileName(opened.path)}
-              </button>
-            )}
-            {startTour && (
-              <button className="big ghost" onClick={startTour}>
-                Take the tour
-              </button>
-            )}
-          </div>
-        </div>
-        <HeroArt theme={theme} />
-      </section>
-
-      <section className="stats">
-        <div className="stat">
-          <div className="stat-label">
-            <span className={"dot" + (opened ? " on" : "")} /> Opened mod
-          </div>
+          <p className="hm-hi">{userName ? `${greeting()}, ${userName}` : greeting()}</p>
           {opened ? (
             <>
-              <div className="stat-value" title={opened.path}>
-                {fileName(opened.path)}
-              </div>
-              <div className="stat-sub">
-                {fileCount(opened.files)} · {opened.game ? "game files linked" : isGamePak(opened.path) ? "the game's own files" : "no game VPK linked"}
-              </div>
+              <h1 title={opened.path}>{nameOf(opened.path)}</h1>
+              <p>{card.edits ? `${card.edits} file${card.edits === 1 ? "" : "s"} changed${card.text ? `: ${card.text}` : ""}.` : `${fileCount(opened.files)}, nothing changed yet.`}</p>
             </>
           ) : (
             <>
-              <div className="stat-value muted">Nothing open</div>
-              <div className="stat-sub">Open a mod's VPK to start editing.</div>
+              <h1>
+                Make Deadlock <span>yours</span>
+              </h1>
+              <p>Open a mod to change it, or make a new one from the game's own files.</p>
             </>
           )}
+          <div className="hero-actions">
+            <button className={opened ? "" : "primary"} onClick={() => openVpk()} title="Open a .vpk or .zip (Ctrl+O)">
+              {opened ? "Open another mod…" : "Open a mod…"}
+            </button>
+            {pak && pak !== addons && !(opened && isGamePak(opened.path)) && <button onClick={() => openVpk(pak)}>New mod from the game</button>}
+            {opened && <button onClick={() => go("browser")}>See its files</button>}
+          </div>
         </div>
-        <div className="stat">
-          <div className="stat-label">
-            <span className={"dot" + (card.edits ? " warn" : "")} /> Edits to pack
-          </div>
-          <div className="stat-value">{card.title}</div>
-          <div className="stat-sub">{card.text}</div>
-        </div>
-        <div className="stat">
-          <div className="stat-label">
-            <span className={"dot" + (game?.dir ? (game.running ? " warn" : " on") : found?.dir ? " on" : "")} /> Game
-          </div>
-          <div className="stat-value">{game?.dir ? (game.running ? "Deadlock is running" : "Ready to test") : found?.dir ? "Deadlock found" : "Not found yet"}</div>
-          <div className="stat-sub">
-            {asking
-              ? "Checking…"
-              : game?.dir
-              ? `${mods(game.paks.length)}${game.enabled ? "" : " · addons not enabled in gameinfo.gi"}`
-              : found?.dir
-                ? `${mods(found.mods)} · open one to change and test it`
-                : "Found once a mod with the game's files is open."}
-          </div>
+        {hasArt(theme) ? <ThemeArt theme={theme} /> : <HomeArt hero={(opened && modHeroes(opened.path)[0]) || null} mod={opened?.path ?? null} />}
+      </section>
+
+      <section>
+        <h2 className="home-h">What do you want to change?</h2>
+        <div className="tiles">
+          {TOOLS.map((id) => {
+            const p = pageInfo(id);
+            return (
+              <button key={id} className="tile" onClick={() => go(id)}>
+                <p.icon size={20} strokeWidth={1.8} />
+                <span className="tile-title">{p.label}</span>
+                <span className="tile-text">{p.hint}</span>
+              </button>
+            );
+          })}
         </div>
       </section>
 
-      <div className="home-cols">
+      {others.length > 0 && (
         <section>
-          <h2 className="home-h">Tools</h2>
-          <div className="tiles">
-            {TOOLS.map((t) => (
-              <button
-                key={t.id}
-                className={"tile" + (t.later ? " later" : "")}
-                onClick={() => (t.needsVpk && !opened ? openVpk() : go(t.id))}
-                title={t.needsVpk && !opened ? "Opens a VPK first" : ""}
-              >
-                <span className="tile-icon"><t.art size={18} strokeWidth={2} /></span>
-                <span className="tile-title">
-                  {t.title}
-                  {t.later && <span className="tag">soon</span>}
-                </span>
-                <span className="tile-text">{t.text}</span>
-                {!t.later && <ArrowRight className="tile-go" size={16} />}
+          <h2 className="home-h">Opened before</h2>
+          <div className="hm-recent">
+            {others.map((r) => (
+              <button key={r.path} onClick={() => openVpk(r.path)} title={r.path}>
+                <Package size={16} />
+                <b>{nameOf(r.path)}</b>
+                <span>{shortFolder(r.path)}</span>
+                <small>{ago(r.at)}</small>
               </button>
             ))}
           </div>
         </section>
+      )}
 
-        <section>
-          <h2 className="home-h">Recent mods</h2>
-          <div className="recent">
-            {recent.length === 0 && <p className="muted small recent-empty">Mods you open show up here.</p>}
-            {recent.map((r) => (
-              <button
-                key={r.path}
-                className={"recent-row" + (opened?.path === r.path ? " on" : "")}
-                onClick={() => (opened?.path === r.path ? go("browser") : openVpk(r.path))}
-                title={r.path}
-              >
-                <span className="recent-name">{fileName(r.path)}{isGamePak(r.path) && " · the game's own"}</span>
-                <span className="recent-dir">{shortFolder(r.path)}</span>
-                <span className="recent-meta"><Clock size={12} /> {opened?.path === r.path ? "open now" : ago(r.at)}</span>
-              </button>
-            ))}
-          </div>
-
-          <h2 className="home-h">How it works</h2>
-          <ol className="steps">
-            <li>
-              <b>Open</b> your mod's <code>pakNN_dir.vpk</code>, or the game's <code>pak01_dir.vpk</code>.
-            </li>
-            <li>
-              <b>Edit</b> voicelines or effect colors.
-            </li>
-            <li>
-              <b>Test in game</b>: one button packs it into addons and starts Deadlock.
-            </li>
-          </ol>
-        </section>
-      </div>
+      <p className="hm-game" role="status">
+        <span className={"dot" + (addons ? " on" : "")} />
+        {asking && !addons
+          ? "Looking for Deadlock…"
+          : !addons
+            ? "Deadlock was not found. It is found once a mod is open together with the game's files."
+            : game?.dir && !game.enabled
+              ? "Deadlock does not load mods yet. Test in game sets that up."
+              : `Deadlock found${game?.running ? " and running" : ""}, with ${count ? mods(count) : "no mods turned on"}.`}
+        {addons && (
+          <button className="link-btn" onClick={() => go("mods")}>
+            Your mods
+          </button>
+        )}
+      </p>
     </div>
   );
 }

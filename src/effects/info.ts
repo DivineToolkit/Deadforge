@@ -2,6 +2,7 @@
 import { className, plainName } from "./classes.ts";
 import { brokenText, pointNames, words } from "./remarks.ts";
 import type { Setting } from "./settings";
+import type { Known } from "./tree";
 
 export { brokenText, verdict } from "./remarks.ts";
 
@@ -348,7 +349,9 @@ export function mayGoOn(info: EffectInfo | JointInfo): boolean {
   const lists = "members" in info ? shownMembers(info).flatMap((m) => m.lists) : info.lists;
   return lists.some((l) => running([l], l.name).some((p) => p.state === "missing" && !sounds(p)));
 }
-/** What is said once it has ended. `byYou`: it was told to end. `unsure`: it was changed by hand or may go on in the game. */
+/** Whether the game is known to play it. `known`: what the index says of it, if it is read. */
+export const isPlayed = (info: Pick<EffectInfo, "unstarted">, known: Pick<Known, "unnamed"> | undefined) => !info.unstarted && known?.unnamed === false;
+/** What is said once it has ended. `byYou`: it was told to end. `unsure`: it was changed by hand, or the game may go on or never play it. */
 export function endedText({ seconds, byYou, unsure }: { seconds: number; byYou: boolean; unsure: boolean }): string {
   const after = `after ${seconds.toFixed(2)} s`;
   if (byYou) return `You ended it, and the preview is over ${after}.`;

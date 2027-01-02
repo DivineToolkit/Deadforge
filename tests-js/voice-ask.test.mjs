@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { alsoWords, groupWords, replacePlan, rowAlso, takesOf as ofRow } from "../src/lib/voiceAsk.ts";
+import { alsoWords, groupWords, manyAlso, replacePlan, rowAlso, rowTakes, takesOf as ofRow } from "../src/lib/voiceAsk.ts";
 
 const none = { hero: null, category: null, perspective: null, group: null, sub: null, topic: null, edited: null, origin: null, text: "", min_duration: null, max_duration: null, only_with_clips: false };
 const line = (hero, group, text, ...clips) => ({ hero, group, text, clips });
@@ -53,7 +53,7 @@ test("lines elsewhere that share the takes are counted and named, and left out w
   assert.match(alsoWords(some(12), label), /^12 more lines elsewhere .*"line 3", 9 more\.$/);
   assert.equal(alsoWords(some(1), label, true), '1 more line elsewhere shares these takes, silent there too: Haze "line 1".');
   const page = readFileSync(new URL("../src/pages/Voicelines.tsx", import.meta.url), "utf8");
-  assert.match(page, /const also = mute \? alsoWords\(\(await countLines\(lines\)\)\.touched\?\.also \?\? \[\], label, true\) : "";\s+const n = await editCall\("voice_mute_matching", \{ filter: lines, mute \}\);/);
+  assert.match(page, /const also = alsoWords\(\(await countLines\(those\)\)\.touched\?\.also \?\? \[\], label, true\);\s+const n = await editCall\("voice_mute_matching", \{ filter: those, mute: true \}\);/);
 });
 
 test("a change from a row names the other lines that play its takes", async () => {
@@ -71,11 +71,25 @@ test("a change from a row names the other lines that play its takes", async () =
   assert.deepEqual(asked[0], { event: "laugh one", source: "a", clips: ["v1", "v2"] });
   // Every way the page changes a line counts before it and says it after.
   const page = readFileSync(new URL("../src/pages/Voicelines.tsx", import.meta.url), "utf8");
-  assert.match(page, /const also = await rowAlso\(countLine, line, label\);\s+const r = await editCall\("voice_replace", /);
-  assert.match(page, /const also = mute \? await rowAlso\(countLine, line, label, true\) : "";\s+const n = await editCall\("voice_mute_clips", \{ clips: line\.clips, mute \}\);/);
+  assert.match(page, /const also = await manyAlso\(countLine, targets, label\);\s+let long = 0;\s+if \(used\.length === 1\) long = \(await editCall\("voice_replace", /);
+  assert.match(page, /const also = await manyAlso\(countLine, targets, label, true\);\s+const n = await editCall\("voice_mute_clips", \{ clips, mute: true \}\);/);
   assert.match(page, /const also = line \? await rowAlso\(countLine, line, label\) : "";\s+const r = await editCall\("voice_replace_spread", /);
   assert.equal(page.split("${also}`").length, 4);
   assert.match(page, /\$\{n \? also : ""\}`/);
+});
+
+test("a change of several lines names the lines outside the selection only", async () => {
+  const row = (l) => ({ ...l, event: l.text, source: "a", label: l.text });
+  const count = async (line) => whole({ also: LINES.filter((l) => l.text !== line.event && l.clips.some((c) => line.clips.includes(c))).map((l) => ({ speaker: l.hero, label: l.text })) });
+  const [laugh, taunt] = [LINES[0], LINES.find((l) => l.text === "taunt")].map((l) => rowTakes(row(l)));
+  assert.equal(await manyAlso(count, [laugh, taunt], label), "");
+  assert.equal(await manyAlso(count, [laugh], label), await rowAlso(count, laugh, label));
+  const other = rowTakes(row(LINES.find((l) => !l.clips.some((c) => [...laugh.clips, ...taunt.clips].includes(c)))));
+  assert.match(await manyAlso(count, [laugh, other], label), /^ 1 more line elsewhere shares these takes and changes too: Violet "taunt"\.$/);
+  // Counting takes a question for each line.
+  let asked = 0;
+  assert.equal(await manyAlso(async () => (asked++, whole({ also: [] })), Array(41).fill(laugh), label), "");
+  assert.equal(asked, 0);
 });
 
 test("nothing is asked where no line has a sound", async () => {

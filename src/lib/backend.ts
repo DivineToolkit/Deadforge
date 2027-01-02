@@ -15,7 +15,7 @@ export async function fetchOpening(path: string, game = false) {
   return buf.byteLength ? clipOf(buf) : null;
 }
 
-function clipOf(buf: ArrayBuffer): { info: ClipInfo; glb: ArrayBuffer } {
+export function clipOf(buf: ArrayBuffer): { info: ClipInfo; glb: ArrayBuffer } {
   const jsonLen = new DataView(buf).getUint32(0, true);
   const info = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, jsonLen))) as ClipInfo;
   return { info, glb: buf.slice(4 + jsonLen) };

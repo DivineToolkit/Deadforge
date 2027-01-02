@@ -26,17 +26,17 @@ export default function EffectActions({ root, node, busy, use, gone }: Props) {
     toast([`“${name}” is saved on this computer. The library shows it under “My pieces”, in every mod.`, ...made.notes].join(" "));
   };
   return (
-    <section className="fxe">
-      <button className="fxe-start" disabled={busy} onClick={use}>
-        <Swords size={13} /> {node === root ? "Use it" : `Use “${effectName(root.path)}”`} for an ability…
-      </button>
+    <section className="fxe fxe-foot">
       <div className="fxe-line">
-        <button className="small-btn" disabled={busy} title="Keeps it on this computer, with what it starts, to copy into any mod" onClick={() => setNaming(true)}>
-          <Bookmark size={12} /> Save {node === root ? "the effect" : "this emitter"} as a piece
+        <button className="fxe-start" disabled={busy} title={node === root ? undefined : effectName(root.path)} onClick={use}>
+          <Swords size={15} /> Use for an ability…
+        </button>
+        <button className="icon-btn" disabled={busy} aria-label={`Save ${node === root ? "the effect" : "this emitter"} as a piece`} title={`Save ${node === root ? "the effect" : "this emitter"} as a piece, to copy into any mod`} onClick={() => setNaming(true)}>
+          <Bookmark size={16} />
         </button>
         {isMade(root.path) && (
-          <button className="small-btn" disabled={busy} onClick={() => void deleteEffect(root.path).then(gone, (e) => setWhy(refusalOf(e).said))}>
-            <Trash2 size={12} /> Delete this effect
+          <button className="icon-btn" disabled={busy} aria-label="Delete this effect" title="Delete this effect" onClick={() => void deleteEffect(root.path).then(gone, (e) => setWhy(refusalOf(e).said))}>
+            <Trash2 size={16} />
           </button>
         )}
       </div>

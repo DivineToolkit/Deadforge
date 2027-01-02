@@ -95,7 +95,8 @@ const run = async (answer: Promise<CacheInfo>) => {
     set(await answer);
   } catch (e) {
     showError(e);
-    set(await call("cache_info"));
+    const now = await call("cache_info").catch(() => null);
+    if (now) set(now);
   }
 };
 export const startCache = (mode?: CacheMode) => run(call("cache_start", { mode: mode ?? null, launch: false }));

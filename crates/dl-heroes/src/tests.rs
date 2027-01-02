@@ -130,7 +130,7 @@ fn a_title_and_a_name_are_edits_until_they_are_what_they_were() {
 #[test]
 fn what_cannot_be_changed_is_said() {
     let g = game("refused", "a.txt");
-    let bare = list::Hero { code: "x".into(), in_mod: false, titles: vec![], pictures: vec![] };
+    let bare = list::Hero { code: "x".into(), in_mod: false, titles: vec![], pictures: vec![], model: None };
     assert_eq!(titled(&g.1, &bare, OLD).unwrap_err().to_string(), "the game has no title picture for this hero");
     let v = View::new(g.1.clone());
     assert_eq!(names::rename(&v, "nobody", Some("Bob")).unwrap_err().to_string(), "the game's name files were not found: link the game VPK first");

@@ -1,26 +1,25 @@
-/* The GMod theme: a full-screen main menu in the manner of Garry's Mod. A big picture with plain
-   white lines over it, and pages as flat panels in front of the blurred picture. Its colors are in
-   themes.css. Loaded last. */
+/* The GMod theme: a full-screen main menu. A big picture with plain white lines over it, and pages
+   as flat panels in front of the blurred picture. Its colors are in themes.css. Loaded last. */
 
 :root { --bar: 52px; --ink: rgba(0,0,0,.62); --glow: var(--lilac); }
 
 /* ---------- backdrop ---------- */
-.backdrop { position: fixed; inset: 0; z-index: 0; overflow: hidden; background: #08060c; }
+/* The game's art is see-through on its left half: this purple is what shows there, and until the art is read. */
+.backdrop { position: fixed; inset: 0; z-index: 0; overflow: hidden; background: radial-gradient(110% 120% at 80% 30%, #2c1656, #180c30 50%, #0c0718); }
 .backdrop-pic { position: absolute; inset: -14px; background: center / cover no-repeat; animation: bd-in 1.6s linear both; }
 .backdrop.menu .backdrop-pic { animation: bd-in 1.6s linear both, bd-drift 30s ease-out both; }
-/* The scenes of our own are toned to the theme; the game's art is shown as it is. */
-.backdrop-pic.own::after { content: ""; position: absolute; inset: 0; background: linear-gradient(rgba(87,48,154,.55), rgba(20,8,40,.7)); }
+.backdrop .backdrop-pic.out { opacity: 0; animation-name: bd-out, bd-drift; animation-duration: 1.6s, 30s; }
 .backdrop:not(.menu) .backdrop-pic { filter: blur(12px) brightness(.45); }
-.backdrop.menu::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(5,3,9,.82), rgba(5,3,9,.4) 36%, transparent 66%), linear-gradient(0deg, rgba(5,3,9,.65), transparent 40%); }
+.backdrop.menu::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(5,3,9,.6), rgba(5,3,9,.3) 36%, transparent 60%), linear-gradient(0deg, rgba(5,3,9,.6), transparent 40%); }
 @keyframes bd-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes bd-out { from { opacity: 1; } to { opacity: 0; } }
 @keyframes bd-drift { from { transform: scale(1.01); } to { transform: scale(1.09) translate(-1.2%, .8%); } }
 
 /* ---------- the window ---------- */
 html[data-theme="gmod"] .shell { position: relative; flex-direction: column; }
 html[data-theme="gmod"] .content { position: relative; z-index: 1; min-height: 0; }
 .content.paged { margin: 14px 16px; background: var(--bg); border-radius: 4px; overflow: hidden; box-shadow: 0 6px 40px rgba(0,0,0,.45); }
-html[data-theme="gmod"] .edit-toast { bottom: calc(var(--bar) + 14px); }
-html[data-theme="gmod"] .pick-bar { bottom: calc(var(--bar) + 26px); }
+html[data-theme="gmod"] .edit-toast { bottom: calc(var(--bar) + 76px); }
 
 /* ---------- main menu ---------- */
 .mm { flex: 1; min-height: 0; overflow: auto; display: flex; justify-content: space-between; align-items: stretch; gap: 32px; padding: 34px 40px 20px 48px; color: #fff; }
@@ -30,28 +29,30 @@ html[data-theme="gmod"] .pick-bar { bottom: calc(var(--bar) + 26px); }
 .mm-list { display: flex; flex-direction: column; gap: 14px; margin: auto 0; }
 .mm-group { display: flex; flex-direction: column; align-items: flex-start; }
 html .shell .mm-item {
-  padding: 2px 6px; margin-left: -6px; border: 0; border-radius: 3px; background: none; box-shadow: none; color: #fff;
-  font: inherit; font-size: 20px; line-height: 27px; font-weight: 700; letter-spacing: -.3px; text-align: left; text-transform: none;
-  text-shadow: 0 1px 2px rgba(0,0,0,.75), 0 0 12px var(--ink); max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  height: auto; min-height: 0; padding: 2px 6px; margin-left: -6px; border: 0; border-radius: 3px; background: none; box-shadow: none; color: #fff;
+  font: inherit; font-size: clamp(16px, 2.45vh, 27px); line-height: 1.35; font-weight: 700; letter-spacing: -.3px; text-align: left; text-transform: none;
+  text-shadow: 0 1px 2px rgba(0,0,0,.75), 0 0 12px var(--ink); max-width: min(420px, 44vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 html .shell .mm-item:hover { background: none; color: var(--glow); box-shadow: none; }
 html .shell .mm-item:active { transform: none; }
 html .shell .mm-item:focus-visible { outline: 2px solid var(--glow); outline-offset: 0; }
 .mm-file { font-weight: 500; opacity: .85; }
-.mm-side { width: 300px; flex: none; align-self: flex-end; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.mm-box { background: rgba(9,6,15,.82); border-radius: 4px; padding: 12px; color: #fff; }
-.mm-box h2 { margin: 0 0 8px; font-size: 14px; font-weight: 700; color: #fff; background: none; }
-.mm-none { margin: 0; color: #c9d2d8; }
-.mm-recent { display: flex; flex-direction: column; max-height: 264px; overflow: auto; margin: 0 -12px -6px; }
-html .shell .mm-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; padding: 5px 12px; border: 0; border-radius: 0; background: none; box-shadow: none; color: #fff; text-align: left; transform: none; }
-html .shell .mm-row:hover { background: rgba(255,255,255,.14); box-shadow: none; }
-.mm-row b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mm-row span { grid-column: 1; font-weight: 400; font-size: 12px; color: #c9d2d8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-side { width: 340px; flex: none; align-self: flex-end; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.mm-recent, .mm-state { background: rgba(9,6,15,.82); border-radius: 6px; color: #fff; }
+.mm-recent { display: flex; flex-direction: column; padding: 14px 0 8px; }
+.mm-recent h2 { margin: 0 16px 6px; font-size: 14px; font-weight: 700; color: #fff; background: none; }
+/* Never squeezed: when the window is too low the whole menu scrolls. */
+html .shell .mm-row { flex: none; height: auto; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; padding: 7px 16px; border: 0; border-radius: 0; background: none; box-shadow: none; color: #fff; text-align: left; transform: none; }
+html .shell .mm-row:hover { background: rgba(255,255,255,.12); box-shadow: none; }
+html .shell .mm-row:focus-visible { outline: 2px solid var(--glow); outline-offset: -2px; }
+.mm-row b { font-size: 14px; line-height: 20px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-row span { grid-column: 1; font-weight: 400; font-size: 12px; line-height: 17px; color: #c9d2d8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mm-row i { grid-column: 2; grid-row: 1 / 3; align-self: center; font-style: normal; font-weight: 400; font-size: 12px; color: #c9d2d8; }
-.mm-row.on i { color: #86e6a3; }
-.mm-state { display: flex; flex-direction: column; gap: 8px; }
-.mm-state p { display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: baseline; margin: 0; }
-.mm-state p > span:last-child { grid-column: 2; font-size: 12px; line-height: 17px; color: #c9d2d8; }
+.mm-state { display: flex; align-items: baseline; gap: 9px; margin: 0; padding: 11px 16px; font-size: 13px; line-height: 18px; }
+
+/* The changes, over whatever the picture has in that corner. */
+.topbar.plain .edit-bar { padding: 4px; border-radius: 6px; background: rgba(9,6,15,.82); }
+.topbar.plain .edit-bar:not(:has(button:not(:disabled))) { display: none; }
 
 /* ---------- bottom bar ---------- */
 .bar { position: relative; z-index: 2; flex: none; height: var(--bar); display: flex; align-items: center; gap: 12px; padding: 0 12px; background: rgba(7,5,11,.92); color: #fff; white-space: nowrap; }
@@ -60,35 +61,34 @@ html .shell .bar button:hover:not(:disabled) { background: rgba(255,255,255,.16)
 html .shell .bar button:focus-visible { outline: 2px solid var(--glow); }
 html .shell .bar .bar-back { flex: none; padding: 0 14px 0 8px; font-size: 14px; font-weight: 700; background: rgba(255,255,255,.12); color: #fff; }
 .bar-pages { display: flex; flex: none; gap: 1px; }
+/* Their names stand beside the pictures, or under them, or only the page's own does: as there is room. */
+.bar-pages span { display: none; }
 html .shell .bar .bar-pages button.on { background: var(--accent); color: var(--on-accent); }
 .bar-title { flex: none; font-size: 14px; }
+@media (min-width: 1100px) { .bar-pages span { display: inline; } .bar-title { display: none; } }
+@media (min-width: 1100px) and (max-width: 1639px) {
+  html .shell .bar .bar-pages button { flex-direction: column; gap: 3px; height: 44px; min-width: 58px; padding: 0 6px; font-size: 12px; line-height: 14px; }
+}
 .bar-mod { display: flex; align-items: center; gap: 8px; min-width: 0; margin-left: auto; padding: 4px; }
 .bar-mod:first-child { margin: 0 auto 0 28px; }
 .bar-mod-name { min-width: 60px; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .bar-mod-about { color: #b7c2c9; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
-.mm-box .dot, .bar .dot { flex: none; background: #7d8a93; }
-.mm-box .dot.on, .bar .dot.on { background: #3ecf6c; }
-.mm-box .dot.warn { background: #ffc53d; box-shadow: none; }
+.mm-state .dot, .bar .dot { flex: none; background: #7d8a93; }
+.mm-state .dot.on, .bar .dot.on { background: #3ecf6c; }
+.mm-state .dot.warn { background: #ffc53d; box-shadow: none; }
 .bar-tools { display: flex; align-items: center; gap: 2px; flex: none; }
 html .shell .bar .bar-kofi { color: #ff8f8c; }
-.bar-open { display: inline-flex; margin-left: 6px; }
-html .shell .bar .bar-open button { background: var(--accent); color: var(--on-accent); }
-html .shell .bar .bar-open button:hover { background: var(--accent-2); color: var(--on-accent); }
-html .shell .bar .bar-open button:first-child { border-radius: 3px 0 0 3px; }
-html .shell .bar .bar-open button:last-child { border-radius: 0 3px 3px 0; min-width: 26px; padding: 0 5px; border-left: 1px solid rgba(255,255,255,.3); }
 html .shell .bar .gc-status { width: 164px; flex: none; margin: 0; flex-direction: column; align-items: stretch; gap: 3px; }
 
-/* ---------- the opening screen, over the picture ---------- */
-html[data-theme="gmod"] .welcome { background: linear-gradient(rgba(6,10,14,.45), rgba(6,10,14,.45)); }
-html[data-theme="gmod"] .welcome-card { padding: 28px 32px; background: var(--bg); border-radius: 4px; box-shadow: 0 6px 40px rgba(0,0,0,.5); }
+html .shell .bar .gc-label { justify-content: space-between; }
+html .shell .bar .gc-label span { display: inline; }
 
 /* ---------- narrow windows ---------- */
-@media (max-width: 1500px) { .bar-title ~ .bar-mod .bar-mod-about, .bar-title ~ .bar-tools > .bar-word span { display: none; } }
-@media (max-width: 1240px) { .bar-title ~ .bar-tools .bar-word span, .bar-title ~ .gc-status { display: none !important; } }
+@media (max-width: 1240px) { .bar-title ~ .gc-status { display: none !important; } }
 @media (max-width: 1100px) {
   .bar { gap: 8px; }
   .bar-title { display: none; }
-  .mm-side { width: 260px; }
+  .mm-side { width: 290px; }
 }
 @media (max-width: 1040px) { .bar-back span { display: none; } html[data-theme="gmod"] .content.paged { margin: 8px; } }
 @media (max-height: 740px) {
@@ -96,5 +96,5 @@ html[data-theme="gmod"] .welcome-card { padding: 28px 32px; background: var(--bg
   .mm-logo { font-size: 40px; margin-bottom: 12px; }
   .mm-logo img { width: 44px; height: 44px; }
   .mm-list { gap: 9px; }
-  html .shell .mm-item { font-size: 17px; line-height: 22px; padding-top: 1px; padding-bottom: 1px; }
+  html .shell .mm-item { padding-top: 1px; padding-bottom: 1px; }
 }

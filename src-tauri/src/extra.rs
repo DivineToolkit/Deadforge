@@ -600,11 +600,17 @@ pub fn game_pak() -> Option<PathBuf> {
 
 /// The game's archive around the file `opened`, else the installed one.
 pub fn game_for(opened: &Path) -> Option<PathBuf> {
-    let found = dl_game::guess_game_vpk(opened);
+    // Any folder above can hold some other pak01, such as a mod in Downloads.
+    let found = dl_game::guess_game_vpk(opened).filter(|p| is_the_games(p)).or_else(|| dl_game::GameInstall::discover().ok().map(|g| g.game_vpk()));
     // As in `game_pak`.
     #[cfg(test)]
     let found = found.filter(|p| held(&super::seams::HOME).is_some() || dl_game::GameInstall::discover().map(|g| g.game_vpk()).ok().as_ref() != Some(p));
     found
+}
+
+/// Whether a `pak01_dir.vpk` is where the game keeps it.
+fn is_the_games(pak: &Path) -> bool {
+    pak.parent().is_some_and(|d| d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("citadel")) || d.join("gameinfo.gi").is_file())
 }
 
 /// Hero code names (`astro`) -> their names in game (`Holliday`).

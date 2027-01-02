@@ -1,6 +1,7 @@
 //! The mods in the game's addons folder: which there are, which files each is made of, and moving them so that
 //! none is torn and no file is written over.
 
+mod add;
 mod error;
 mod files;
 pub mod moves;
@@ -12,8 +13,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+pub use add::Put;
 pub use error::AddonsError;
-pub use files::{backups_of, content_of, in_one_file, is_pak_name, list_backups, listing, place, same_place};
+pub use files::{backups_of, content_of, cut_off, in_one_file, is_pak_name, list_backups, listing, place, same_place};
 pub use slots::{every_pak_name, first_free, mounted, reads_addons};
 pub use switch::{told_back, Switched};
 pub use torn::{missing_parts, with_parts_of, Torn};
@@ -67,7 +69,14 @@ impl<'a> Addons<'a> {
             let mut parts = files::pak_files(dir, &name[3..5]);
             // Parts in the other folder are this one's when no list of the same number is there.
             for other in self.folders().iter().filter(|d| *d != dir && !d.join(&name).exists()) {
-                parts.extend(files::pak_files(other, &name[3..5]));
+                for part in files::pak_files(other, &name[3..5]) {
+                    match parts.iter_mut().find(|p| files::name_of(p).eq_ignore_ascii_case(&files::name_of(&part))) {
+                        // Only one of the two is its own.
+                        Some(beside) if torn::only_away_fits(&e.path(), beside, &part) => *beside = part,
+                        Some(_) => {}
+                        None => parts.push(part),
+                    }
+                }
             }
             let bytes = parts.iter().map(|f| std::fs::metadata(f).map_or(0, |m| m.len())).sum();
             Some(LibraryPak { id, enabled, name, bytes, modified: since.map_or(0, |d| d.as_millis() as u64), torn })
@@ -86,10 +95,15 @@ impl<'a> Addons<'a> {
 
     /// Every file of the mod with this library id, to copy: its list and its numbered parts.
     pub fn files_of(&self, id: &str) -> Result<Vec<PathBuf>, AddonsError> {
+        self.own_files(id, "zipped")
+    }
+
+    /// Every file of the mod, for what is told as `done` to it.
+    fn own_files(&self, id: &str, done: &str) -> Result<Vec<PathBuf>, AddonsError> {
         let pak = self.mod_at(id)?;
         let name = files::name_of(&pak);
         let slot = dl_game::addons::parse_slot(&name).ok_or_else(|| AddonsError::NotMounted(name.clone()))?;
-        let refused = |why: String| AddonsError::Refused(format!("{name} was not zipped. {why}"));
+        let refused = |why: String| AddonsError::Refused(format!("{name} was not {done}. {why}"));
         if let Some(t) = self.look(&pak) {
             return Err(refused(t.with_way_out()));
         }

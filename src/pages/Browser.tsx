@@ -1,53 +1,42 @@
+import { copyText } from "../lib/copyText";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
-import { leaveMod, notifyEdits, offerSaved, useExternalEdits, undoLast } from "../lib/edits";
+import { leaveMod, notifyEdits, offerSaved, useExternalEdits } from "../lib/edits";
 import { showError } from "../lib/call";
 import { editCall } from "../lib/editCall";
-import type { ModelEditInfo, TexCards } from "../lib/commands.gen";
 import { afterPending } from "../lib/pending";
-import { cardUndo, droppedHead, droppedText, type Dropped } from "../lib/dropped";
 import { listen } from "../lib/listen";
 import { open } from "@tauri-apps/plugin-dialog";
 import FolderTree, { folderLabel } from "../components/FolderTree";
 import { useHeroNames } from "../lib/heroes";
-import { isStretched } from "../lib/shapeNote";
-import { heroQuery } from "../lib/heroSearch";
-import GameTest from "../components/GameTest";
-import Preview from "../components/Preview";
+import { heroTexts } from "../lib/heroSearch";
+import { imageIn, replaceImages } from "../lib/imageEdits";
+import { howOf, NOTHING, pick, reached, step, tick, type Picks } from "../lib/pick";
+import FileDetails, { type EntryInfo } from "../components/FileDetails";
+import FindBox from "../components/FindBox";
+import { usePane } from "../components/PaneGrip";
+import Popover from "../components/Popover";
 import { fileCount, fileKind, fmtSize, KIND_ORDER } from "../components/fileTypes";
 import ShaderToggle from "../components/ShaderToggle";
-import { Boxes, Check, ImageUp, ChevronRight, Copy, Download, Droplet, Undo2, Folder, FolderOpen, LayoutGrid, Link2, List, Package, PackagePlus, Play, Search, SquareCheck, Unlink, X } from "lucide-react";
+import { ArrowUp, Boxes, ChevronRight, Copy, Download, Folder, FolderOpen, Info, LayoutGrid, Link2, List, MoreHorizontal, Package, PackagePlus, PanelLeft, Play, SlidersHorizontal, SquareCheck, TriangleAlert, Unlink, X } from "lucide-react";
 import FileThumb from "../components/FileThumb";
+import { rememberGame, savedGame } from "../lib/gamePath";
 import { openMenu, type MenuItem } from "../components/ContextMenu";
 import { filesToVpk, toFolder } from "../lib/extract";
 import { noted, wasCancelled } from "../lib/jobs";
 import { useSaidHere } from "../lib/saidHere";
 import { OnPage } from "../lib/onPage";
 import { latest, listReplies } from "../lib/latest";
+import OpenedBefore from "../components/OpenedBefore";
 import { reloadedText, withMoved, withOpened, type Opened, type Recent } from "../lib/recent";
 import { toast } from "../lib/toast";
-import { shortPath } from "../lib/shortPath";
 import VpkOverview from "../components/VpkOverview";
 import type { LayerInfo } from "../types";
 import { grouped } from "../lib/numbers";
+import "./images.css";
+import "./browser.css";
 
-type EntryInfo = { path: string; size: number; ext: string; origin: "mod" | "game" };
 type SearchResult = { total_files: number; matches: number; exts: Record<string, number>; rows: EntryInfo[]; layers: LayerInfo };
 
-const GAME_KEY = "dl.gameVpk";
-const saved = () => {
-  try {
-    return localStorage.getItem(GAME_KEY);
-  } catch {
-    return null;
-  }
-};
-const remember = (p: string | null) => {
-  try {
-    if (p) localStorage.setItem(GAME_KEY, p);
-  } catch {
-    /* storage is optional */
-  }
-};
 type DirResult = { folders: { name: string; file_count: number }[]; files: EntryInfo[] };
 
 const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
@@ -77,13 +66,17 @@ function setRecent(list: Recent[]) {
 export type OpenRequest = { n: number; path?: string };
 
 let player: HTMLAudioElement | null = null;
+let asked = 0;
 /** Play a sound from its tile (again = stop). */
 function playSound(path: string) {
   const same = player && !player.paused && player.dataset.path === path;
   player?.pause();
+  // One that is still being read must not start beside the next.
+  const mine = ++asked;
   if (same) return;
   editCall("voice_audio", { clip: path })
     .then((b) => {
+      if (mine !== asked) return;
       const url = URL.createObjectURL(new Blob([b], { type: "audio/mpeg" }));
       player = new Audio(url);
       player.dataset.path = path;
@@ -105,8 +98,13 @@ export default function Browser({ mod, onChanged, onMoved, onCounted, request }:
   const [search, setSearch] = useState<SearchResult | null>(null);
   const [dir, setDir] = useState("");
   const [listing, setListing] = useState<DirResult | null>(null);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [focused, setFocused] = useState<EntryInfo | null>(null);
+  // What is picked, over the folders: a plain click takes one file and leaves the rest.
+  const [sel, setSel] = useState<Picks>(NOTHING);
+  // The files that were seen, to know what is picked in a folder that was left.
+  const met = useRef(new Map<string, EntryInfo>()).current;
+  const [about, setAbout] = useState(false);
+  const { pane, grip } = usePane("files", [170, 460]);
+  const [tree, setTree] = useState(() => localStorage.getItem("df.browser.tree") !== "0");
   const [status, setStatus] = useState("");
   const said = useSaidHere(useContext(OnPage));
   useEffect(() => {
@@ -124,8 +122,6 @@ export default function Browser({ mod, onChanged, onMoved, onCounted, request }:
     setView(v);
     localStorage.setItem("df.browser.view", v);
   };
-  // Changed textures (path -> share see-through).
-  const [texEdits, setTexEdits] = useState<Map<string, number>>(new Map());
   const [previewVer, setPreviewVer] = useState(0);
   // Every file changed in the mod, in lowercase.
   const [changed, setChanged] = useState<Set<string>>(new Set());
@@ -148,14 +144,6 @@ export default function Browser({ mod, onChanged, onMoved, onCounted, request }:
   const isChanged = (path: string) => changed.has(path.toLowerCase());
   // Bumped when the opened file is another one: the folder tree starts over.
   const [reloads, setReloads] = useState(0);
-  const loadTexEdits = useCallback(async () => {
-    try {
-      const l = await editCall("texture_edits");
-      setTexEdits(new Map(l.map((e) => [e.path, e.transparent])));
-    } catch {
-      /* nothing open yet */
-    }
-  }, []);
   const heroNames = useHeroNames();
   // Show the game's own files next to the mod's (to replace things the mod does not have yet).
   const [gameFiles, setGameFiles] = useState(() => localStorage.getItem("df.browser.game") === "1");
@@ -174,7 +162,6 @@ export default function Browser({ mod, onChanged, onMoved, onCounted, request }:
   // Bumped when an undo or a restore changed edits: the details card starts over.
   const [undoVer, setUndoVer] = useState(0);
   useExternalEdits(() => {
-    void loadTexEdits();
     setPreviewVer((v) => v + 1);
     setUndoVer((v) => v + 1);
   });
@@ -231,7 +218,8 @@ export default function Browser({ mod, onChanged, onMoved, onCounted, request }:
       const list = (await editCall("list_dir", { dir: d, game: gameRef.current })) as DirResult;
       if (!request.apply(d === dirRef.current)) return;
       setListing(list);
-      if (d !== dirRef.current) setFocused(null);
+      // One file goes with its folder; several were gathered on purpose.
+      if (d !== dirRef.current) setSel((s) => (s.set.size > 1 ? { ...s, at: null } : NOTHING));
       setDir(d);
       dirRef.current = d;
       setKind(null);
@@ -263,7 +251,7 @@ export default function Browser({ mod, onChanged, onMoved, onCounted, request }:
       const discard = leave === "discard";
       setStatus("Opening…");
       // Prefer the game VPK picked last time; fall back to the backend's own search.
-      const prev = saved();
+      const prev = savedGame();
       let r: SearchResult;
       try {
         r = (await editCall("open_vpk", { path: picked, gamePath: prev, discard })) as SearchResult;
@@ -271,7 +259,7 @@ export default function Browser({ mod, onChanged, onMoved, onCounted, request }:
         if (!prev) throw e;
         r = (await editCall("open_vpk", { path: picked, discard })) as SearchResult;
       }
-      if (r.layers.game_path) remember(r.layers.game_path);
+      if (r.layers.game_path) rememberGame(r.layers.game_path);
       setLayers(r.layers);
       setVpkPath(picked);
       setReloads((n) => n + 1);
@@ -279,9 +267,8 @@ export default function Browser({ mod, onChanged, onMoved, onCounted, request }:
       setTotalFiles(r.total_files);
       setQuery("");
       setSearch(null);
-      setSelected(new Set());
-      setFocused(null);
-      setTexEdits(new Map());
+      setSel(NOTHING);
+      met.clear();
       await loadDir("");
       setStatus("");
       setRecent(withOpened(recentVpks(), picked, r.total_files, Date.now()));
@@ -308,12 +295,12 @@ export default function Browser({ mod, onChanged, onMoved, onCounted, request }:
     try {
       setStatus("Updating…");
       const r = (await afterPending(() => editCall("set_game_vpk", { path: picked }))) as SearchResult;
-      if (picked) remember(picked);
+      if (picked) rememberGame(picked, true);
       setLayers(r.layers);
       setReloads((n) => n + 1);
       setTotalFiles(r.total_files);
       setSearch(query.trim() ? await find(query, kind) : null);
-      setFocused(null);
+      setSel(NOTHING);
       await loadDir(dir);
       setStatus("");
       if (vpkPath) onChanged({ path: vpkPath, files: r.total_files, game: r.layers.game_path });
@@ -321,10 +308,6 @@ export default function Browser({ mod, onChanged, onMoved, onCounted, request }:
       setStatus(`Error: ${e}`);
     }
   }
-
-  useEffect(() => {
-    if (vpkPath) void loadTexEdits();
-  }, [vpkPath, loadTexEdits]);
 
   useEffect(() => {
     if (!mod) return;
@@ -353,8 +336,8 @@ export default function Browser({ mod, onChanged, onMoved, onCounted, request }:
 
   /** Files with every word of `q`; `only` = of one type. */
   const find = async (q: string, only: string | null) => {
-    const byCode = heroQuery(q, heroNames);
-    const search = async (exts?: string[]) => (await editCall("search_vpk", { query: q, also: byCode === q ? null : byCode, exts, game: gameRef.current })) as SearchResult;
+    const also = heroTexts(q, heroNames);
+    const search = async (exts?: string[]) => (await editCall("search_vpk", { query: q, also, exts, game: gameRef.current })) as SearchResult;
     const all = await search();
     const exts = only ? Object.keys(all.exts).filter((x) => fileKind(x).id === only) : [];
     return exts.length ? search(exts) : all;
@@ -368,6 +351,7 @@ export default function Browser({ mod, onChanged, onMoved, onCounted, request }:
       return;
     }
     const id = ++reqId.current;
+    setMost(400);
     const t = setTimeout(async () => {
       try {
         const r = await find(query, kind);
@@ -379,22 +363,13 @@ export default function Browser({ mod, onChanged, onMoved, onCounted, request }:
     return () => clearTimeout(t);
   }, [query, kind, vpkPath, gameFiles, reloads, heroNames]);
 
-  function toggle(path: string) {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
-      return next;
-    });
-  }
-
   async function extractPaths(paths: string[]) {
-    const out = await open({ directory: true, multiple: false });
+    const out = await open({ directory: true, multiple: false, title: "Where to extract to" });
     if (typeof out !== "string") return;
     try {
       setStatus("");
       const n = await editCall("extract_entries", { paths, outDir: out });
-      setStatus(`Extracted ${n} file(s) to ${out}`);
+      toast(`Extracted ${fileCount(n)} to ${out}`);
     } catch (e) {
       if (!wasCancelled(e)) return said.ended("extract", e), setStatus(`Error: ${e}`);
       noted("extract", "cancelled", e);
@@ -404,6 +379,7 @@ export default function Browser({ mod, onChanged, onMoved, onCounted, request }:
 
   const searching = query.trim() !== "";
   const allRows: EntryInfo[] = searching ? (search?.rows ?? []) : (listing?.files ?? []);
+  for (const r of allRows) met.set(r.path, r);
   // Types present here, for the filter chips.
   const kindCounts = new Map<string, number>();
   const count = (ext: string, n: number) => kindCounts.set(fileKind(ext).id, (kindCounts.get(fileKind(ext).id) ?? 0) + n);
@@ -414,23 +390,28 @@ export default function Browser({ mod, onChanged, onMoved, onCounted, request }:
   const unsorted = activeKind ? allRows.filter((r) => fileKind(r.ext).id === activeKind) : allRows;
   const sorted = sort === "name" ? unsorted : [...unsorted].sort((a, b) => (sort === "size" ? sizeOf(b) - sizeOf(a) : fileKind(a.ext).label.localeCompare(fileKind(b.ext).label) || a.path.localeCompare(b.path)));
   const rows = sorted.slice(0, most);
+  const order = sorted.map((r) => r.path);
+  const picked = [...sel.set].flatMap((p) => met.get(p) ?? []);
+  const one = picked.length === 1 ? picked[0] : null;
+  const elsewhere = picked.filter((r) => !order.includes(r.path)).length;
   const thumbVer = `${vpkPath}:${previewVer}`;
   const openModel = (path: string) => void editCall("open_viewer_window", { path }).catch((e) => showError(e));
-  /** Right click on a file: it, or everything ticked when it is one of those. */
+  const copy = (text: string) => void copyText(text);
+  const vpkName = (paths: string[]) => (paths.length === 1 ? baseName(paths[0]).replace(/\..*$/, "") : "files");
+  /** Right click on a file: it, or everything picked when it is one of those. */
   const fileMenu = (e: React.MouseEvent, r: EntryInfo) => {
-    const many = selected.has(r.path) && selected.size > 1;
-    const paths = many ? [...selected] : [r.path];
-    const what = many ? `${grouped(paths.length)} files` : baseName(r.path);
-    if (!many) setFocused(r);
+    const paths = sel.set.has(r.path) ? [...sel.set] : [r.path];
+    const many = paths.length > 1;
+    if (!sel.set.has(r.path)) setSel({ set: new Set([r.path]), at: r.path });
     const items: MenuItem[] = [
-      { title: what },
-      ...(!many && r.ext === "vmdl_c" ? [{ label: "Open in the model viewer", icon: Boxes, run: () => openModel(r.path) }] : []),
-      ...(!many && r.ext === "vsnd_c" ? [{ label: "Play", icon: Play, run: () => playSound(r.path) }] : []),
-      { label: many ? "Extract the ticked files…" : "Extract…", icon: Download, run: () => void extractPaths(paths) },
-      { label: "Extract to VPK…", icon: PackagePlus, run: () => void filesToVpk(many ? "files" : baseName(r.path).replace(/\..*$/, ""), { paths }) },
+      { title: many ? `${grouped(paths.length)} files` : baseName(r.path) },
+      ...(!many && r.ext === "vmdl_c" ? [{ label: "Open in the model viewer", icon: Boxes, keys: "Enter", run: () => openModel(r.path) }] : []),
+      ...(!many && r.ext === "vsnd_c" ? [{ label: "Play", icon: Play, keys: "Enter", run: () => playSound(r.path) }] : []),
+      { label: "Extract…", icon: Download, run: () => void extractPaths(paths) },
+      { label: many ? "Save them as a VPK…" : "Save as its own VPK…", icon: PackagePlus, run: () => void filesToVpk(vpkName(paths), { paths }) },
       "line",
-      { label: selected.has(r.path) ? "Untick" : "Tick", icon: SquareCheck, run: () => toggle(r.path) },
-      { label: "Copy path", icon: Copy, run: () => void navigator.clipboard?.writeText(paths.join("\n")).then(() => toast("Copied")) },
+      ...(searching && !many ? [{ label: "Show in its folder", icon: Folder, run: () => showIn(r) }] : []),
+      { label: many ? "Copy paths" : "Copy path", icon: Copy, run: () => copy(paths.join("\n")) },
     ];
     openMenu(e, items);
   };
@@ -440,798 +421,340 @@ export default function Browser({ mod, onChanged, onMoved, onCounted, request }:
       { title: full },
       { label: "Open", icon: FolderOpen, run: () => void loadDir(full) },
       { label: "Extract folder…", icon: Download, run: () => void toFolder((out) => editCall("extract_folder", { dir: full, outDir: out, game: gameFiles }).then((n) => `Extracted ${fileCount(n)} to ${out}`)) },
-      { label: "Extract folder to VPK…", icon: PackagePlus, run: () => void filesToVpk(name, { folders: [full], game: gameFiles }) },
+      { label: "Save folder as a VPK…", icon: PackagePlus, run: () => void filesToVpk(name, { folders: [full], game: gameFiles }) },
       "line",
-      { label: "Copy path", icon: Copy, run: () => void navigator.clipboard?.writeText(full).then(() => toast("Copied")) },
+      { label: "Copy path", icon: Copy, run: () => copy(full) },
     ]);
   };
-  /** Arrow keys walk the files, Space ticks, Enter opens, Backspace goes up. */
+  const setGame = (on: boolean) => {
+    gameRef.current = on;
+    setGameFiles(on);
+    localStorage.setItem("df.browser.game", on ? "1" : "0");
+    void loadDir(dir);
+  };
+  const showTree = (on: boolean) => {
+    setTree(on);
+    localStorage.setItem("df.browser.tree", on ? "1" : "0");
+  };
+  const up = () => void loadDir(dir.split("/").slice(0, -1).join("/"));
+  const showIn = (r: EntryInfo) => {
+    setQuery("");
+    void loadDir(r.path.slice(0, Math.max(0, r.path.lastIndexOf("/")))).then(() => setSel({ set: new Set([r.path]), at: r.path }));
+  };
+  const goTo = (d: string) => {
+    setQuery("");
+    void loadDir(d);
+  };
+  const pageMenu = (e: React.MouseEvent) =>
+    openMenu(e, [
+      { label: about ? "Hide what is in this mod" : "What is in this mod", icon: Info, run: () => (setAbout(!about), setSel(NOTHING)) },
+      { label: "Pick everything shown", icon: SquareCheck, keys: "Ctrl+A", off: !order.length, run: () => setSel({ set: new Set(order), at: null }) },
+      "line",
+      { title: layers?.game_path ? "The game's files are linked" : "The game's files are not linked" },
+      { label: layers?.game_path ? "Use another game VPK…" : "Link the game VPK…", icon: Link2, run: () => void changeGameVpk(false) },
+      ...(layers?.game_path ? [{ label: "Unlink the game", icon: Unlink, run: () => void changeGameVpk(true) }] : []),
+      "line",
+      { label: "Open another mod…", icon: FolderOpen, keys: "Ctrl+O", run: () => void openVpk() },
+    ]);
+  /** Arrow keys walk the files, Enter opens, Backspace goes up. */
   const onKeys = (e: React.KeyboardEvent) => {
     if ((e.target as HTMLElement).tagName === "INPUT") return;
-    if (e.key === "Backspace" && dir && !searching) {
-      e.preventDefault();
-      void loadDir(dir.split("/").slice(0, -1).join("/"));
-      return;
-    }
-    const i = rows.findIndex((r) => r.path === focused?.path);
+    // A folder keeps its own Enter and Space, whatever file is picked.
+    if ((e.target as HTMLElement).closest("button") && (e.key === "Enter" || e.key === " ")) return;
     const cols = view === "grid" && gridRef.current ? getComputedStyle(gridRef.current).gridTemplateColumns.split(" ").length : 1;
-    const step: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols };
-    if (e.key in step && rows.length) {
-      e.preventDefault();
-      const r = rows[Math.max(0, Math.min(rows.length - 1, i < 0 ? 0 : i + step[e.key]))];
-      setFocused(r);
-      gridRef.current?.querySelector(`[data-p="${CSS.escape(r.path)}"]`)?.scrollIntoView({ block: "nearest" });
-    } else if (e.key === " " && i >= 0) {
-      e.preventDefault();
-      toggle(rows[i].path);
-    } else if (e.key === "Enter" && i >= 0 && rows[i].ext === "vmdl_c") openModel(rows[i].path);
+    const by: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols, Home: -1e9, End: 1e9 };
+    if (e.key in by) {
+      const here = rows.map((r) => r.path);
+      const to = step(here, reached(sel, here, e.shiftKey), by[e.key]);
+      if (!to) return;
+      setSel((s) => pick(s, order, to, { shift: e.shiftKey }));
+      gridRef.current?.querySelector(`[data-p="${CSS.escape(to)}"]`)?.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Backspace" && dir && !searching) up();
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") setSel({ set: new Set(order), at: sel.at });
+    else if (e.key === "Escape") setSel(NOTHING);
+    else if (e.key === "Enter" && one?.ext === "vmdl_c") openModel(one.path);
+    else if ((e.key === "Enter" || e.key === " ") && one?.ext === "vsnd_c") playSound(one.path);
+    else return;
+    e.preventDefault();
   };
+  /** A picture dropped on a texture takes its place. */
+  const dropOn = (r: EntryInfo) =>
+    r.ext !== "vtex_c" && r.ext !== "vmat_c"
+      ? {}
+      : {
+          onDragOver: (e: React.DragEvent) => (e.preventDefault(), e.currentTarget.classList.add("drop")),
+          onDragLeave: (e: React.DragEvent) => e.currentTarget.classList.remove("drop"),
+          onDrop: (e: React.DragEvent) => {
+            e.currentTarget.classList.remove("drop");
+            const f = imageIn(e.dataTransfer);
+            if (!f) return;
+            e.preventDefault();
+            setSel({ set: new Set([r.path]), at: r.path });
+            void replaceImages([r.path], f, () => baseName(r.path)).then((x) => x && patched(), (er) => showError(er));
+          },
+        };
+  const patched = () => setPreviewVer((v) => v + 1);
+  const rowProps = (r: EntryInfo) => ({
+    "data-p": r.path,
+    role: "option",
+    "aria-selected": sel.set.has(r.path),
+    title: r.path,
+    onClick: (e: React.MouseEvent) => (gridRef.current?.focus({ preventScroll: true }), setSel((s) => pick(s, order, r.path, howOf(e)))),
+    onDoubleClick: () => (r.ext === "vmdl_c" ? openModel(r.path) : r.ext === "vsnd_c" ? playSound(r.path) : r.ext === "vtex_c" ? setWide(true) : undefined),
+    onContextMenu: (e: React.MouseEvent) => fileMenu(e, r),
+    ...dropOn(r),
+  });
+  const box = (r: EntryInfo) => (
+    <input type="checkbox" tabIndex={-1} aria-label={`Pick ${baseName(r.path)}`} checked={sel.set.has(r.path)} onChange={() => {}} onClick={(e) => (e.stopPropagation(), setSel((s) => tick(s, order, r.path, howOf(e))))} />
+  );
   const crumbs = dir ? dir.split("/") : [];
   const folders = !searching && !activeKind ? (listing?.folders ?? []) : [];
-  const allTicked = sorted.length > 0 && sorted.every((r) => selected.has(r.path));
+  const nothing = searching ? (search && !search.matches ? "Nothing has that name." : null) : listing && !folders.length && !rows.length ? "This folder is empty." : null;
+  const moreRows =
+    sorted.length > rows.length ? (
+      <button className="fb-rest" onClick={() => setMost((n) => n + 400)}>
+        Show {grouped(Math.min(400, sorted.length - rows.length))} more of {grouped(sorted.length)}
+      </button>
+    ) : (
+      searching && search && search.matches > search.rows.length && !activeKind && <p className="fb-rest muted">These are the first {grouped(search.rows.length)}. Type more of the name to narrow it down.</p>
+    );
+  const bad = status.startsWith("Error");
+  const note = status && (
+    <div className={"lib-note" + (bad ? " bad" : "")} role={bad ? "alert" : "status"}>
+      {bad && <TriangleAlert size={15} />}
+      <span>{status.replace(/^Error: /, "")}</span>
+      <button className="icon-btn" title="Close" aria-label="Close" onClick={() => setStatus("")}>
+        <X size={15} />
+      </button>
+    </div>
+  );
 
-  return (
-    <div className="browser">
-      <header className="toolbar">
-        <button className={vpkPath ? "" : "primary"} onClick={() => openVpk()}>
-          <FolderOpen size={15} /> {vpkPath ? "Open another…" : "Open VPK…"}
-        </button>
-        <label className="search-box">
-          <Search size={15} />
-          <input
-            className="search"
-            placeholder={vpkPath ? "Search every file path, e.g. vo/abrams or .vpcf_c" : "Open a VPK to search it"}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            disabled={!vpkPath}
-          />
-          {query && (
-            <button className="search-clear" onClick={() => setQuery("")} title="Clear search">
-              <X size={14} />
+  if (!vpkPath) {
+    return (
+      <div className="ip fb">
+        <div className="ip-main">
+          {note}
+          <div className="lib-none">
+            <Package size={34} strokeWidth={1.5} />
+            <b>Open a mod to look at its files</b>
+            <p>A mod is a .vpk file, or a .zip with one in it. To start from the game itself, open its pak01_dir.vpk.</p>
+            <button className="primary" onClick={() => void openVpk()}>
+              Open a mod…
             </button>
-          )}
-        </label>
-      </header>
-      {selected.size > 0 && (
-        <div className="pick-bar">
-          <b>{grouped(selected.size)} ticked</b>
-          <button className="primary" onClick={() => extractPaths([...selected])} title="Copy the ticked files out to a folder">
-            <Download size={15} /> Extract
-          </button>
-          <button onClick={() => filesToVpk("files", { paths: [...selected] })} title="Put the ticked files in a VPK of their own">
-            <PackagePlus size={15} /> To VPK
-          </button>
-          <button className="ghost" onClick={() => setSelected(new Set())}>
-            Clear
-          </button>
-        </div>
-      )}
-
-      {status && <div className={"banner" + (status.startsWith("Error") ? " bad" : status === EXTRACT_CANCELLED ? " muted" : "")}>{status}</div>}
-
-      {!vpkPath && (
-        <div className="empty-page">
-          <div className="empty-card">
-            <h1>Open a VPK to start</h1>
-            <p>A VPK is the file a Deadlock mod (or the game itself) keeps its files in.</p>
-            <ol className="how">
-              <li>
-                <b>Open your mod's VPK</b>, for example a <code>pakNN_dir.vpk</code> from <code>game/citadel/addons</code>. To edit
-                the game's own lines and effects, open <code>game/citadel/pak01_dir.vpk</code>.
-              </li>
-              <li>
-                <b>Edit</b> on the <b>Voicelines</b> or <b>Recolor</b> page.
-              </li>
-              <li>
-                <b>Test in game</b>: both pages can pack your changes into the game and start Deadlock.
-              </li>
-            </ol>
-            <button className="primary" onClick={() => openVpk()}>
-              Open VPK…
-            </button>
+            <OpenedBefore recent={recentVpks().slice(0, 6)} open={(path) => void openVpk(path)} />
           </div>
         </div>
+      </div>
+    );
+  }
+  return (
+    <div className="ip fb">
+      {tree && (
+        <aside className={"fb-tree " + pane.className} style={pane.style} aria-label="Folders">
+          <FolderTree key={`${reloads} ${gameFiles ? "game" : "mod"}`} selected={searching ? "\0" : dir} onSelect={goTo} loadChildren={(d) => listDirFolders(d, gameFiles)} />
+          {grip}
+        </aside>
       )}
-
-      {vpkPath && layers && (
-        <div className="infobar">
-          <span className="chip" title={vpkPath}>
-            <Package size={13} /> <b>{fileName(vpkPath)}</b>
-            <span className="muted">{fileCount(layers.mod_files)}</span>
-          </span>
-          {layers.game_path ? (
-            <span
-              className="chip ok"
-              title={`${layers.game_path}
-Used for your hero's voicelines, game effects and missing model textures. Only your mod's own files are listed here.`}
-            >
-              <Link2 size={13} /> Game files linked
-            </span>
-          ) : (
-            <span className="chip warn" title="Needed to list your hero's voicelines and game effects when the VPK is a mod.">
-              <Unlink size={13} /> No game VPK linked
-            </span>
-          )}
-          <button className="small-btn" onClick={() => changeGameVpk(false)}>
-            {layers.game_path ? "Change…" : "Link game VPK…"}
+      <div className="ip-main">
+        <div className="ip-top">
+          <button className={"icon-btn" + (tree ? " on" : "")} aria-pressed={tree} title="Folders" aria-label="Folders" onClick={() => showTree(!tree)}>
+            <PanelLeft size={16} />
           </button>
-          {layers.game_path && (
-            <button className="small-btn ghost" onClick={() => changeGameVpk(true)}>
-              Unlink
-            </button>
-          )}
-        </div>
-      )}
-
-      {vpkPath && (
-        <div className="panes">
-          <aside className="tree">
-            <FolderTree key={`${reloads} ${gameFiles ? "game" : "mod"}`} selected={dir} onSelect={loadDir} loadChildren={(d) => listDirFolders(d, gameFiles)} />
-          </aside>
-
-          <section className="files">
-            <div className="crumbs">
-              {searching ? (
-                <span className="crumb-search">
-                  <Search size={14} />
-                  <span className="crumb-text">
-                  {search ? grouped(search.matches) : "…"} result
-                  {search?.matches === 1 ? "" : "s"} for <b>“{query.trim()}”</b>
-                  {search && search.matches > search.rows.length && (
-                    <span className="muted"> · first {grouped(search.rows.length)} shown</span>
-                  )}
+          <button className="icon-btn" disabled={!dir || searching} title="Up one folder (Backspace)" aria-label="Up one folder" onClick={up}>
+            <ArrowUp size={16} />
+          </button>
+          <nav className="fb-crumbs" aria-label="Where you are">
+            {searching ? (
+              <span className="fb-found">
+                {search ? `${grouped(search.matches)} found` : "Searching…"}
+              </span>
+            ) : (
+              <>
+                <button aria-current={!dir ? "page" : undefined} onClick={() => void loadDir("")}>
+                  All files
+                </button>
+                {crumbs.map((c, i) => (
+                  <span key={i}>
+                    <ChevronRight size={13} />
+                    <button aria-current={i === crumbs.length - 1 ? "page" : undefined} title={c} onClick={() => void loadDir(crumbs.slice(0, i + 1).join("/"))}>
+                      {c}
+                    </button>
                   </span>
-                </span>
-              ) : (
-                <>
-                  <button className="crumb crumb-root" onClick={() => loadDir("")} title="All files">
-                    <Package size={14} />
-                  </button>
-                  {crumbs.map((c, i) => (
-                    <span key={i} className="crumb-step">
-                      <ChevronRight size={13} className="crumb-sep" />
-                      <button className="crumb" onClick={() => loadDir(crumbs.slice(0, i + 1).join("/"))}>
-                        {c}
-                      </button>
-                    </span>
-                  ))}
-                </>
-              )}
-              <span className="view-tools">
-                {(rows.some(r => r.ext === "vmdl_c") ||
-                  (view === "grid" && folders.some(f => samples[f.name]?.some(path => path.endsWith(".vmdl_c"))))) &&
-                  <ShaderToggle />}
-        {vpkPath && (
-          <label className="small game-toggle" title="Also list the game's own files, so you can replace things your mod does not have yet (like models/abilities/astro_explosive)">
-            <input
-              type="checkbox"
-              checked={gameFiles}
-              onChange={(e) => {
-                const on = e.target.checked;
-                gameRef.current = on;
-                setGameFiles(on);
-                localStorage.setItem("df.browser.game", on ? "1" : "0");
-                void loadDir(dir);
-              }}
-            />{" "}
-            Game files
-          </label>
-        )}
-                <select className="view-sort" value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} title="Sort by">
-                  <option value="name">Name</option>
-                  <option value="size">Biggest</option>
-                  <option value="type">Type</option>
-                </select>
-                {view === "grid" && (
-                  <input
-                    type="range"
-                    min={80}
-                    max={280}
-                    step={10}
-                    value={tile}
-                    title="Thumbnail size"
-                    onChange={(e) => {
-                      setTile(+e.target.value);
-                      localStorage.setItem("df.browser.tile", e.target.value);
-                    }}
-                  />
-                )}
-              </span>
-              <span className="view-toggle">
-                <button className={view === "list" ? "on" : ""} onClick={() => setViewSaved("list")} title="List">
-                  <List size={14} />
-                </button>
-                <button className={view === "grid" ? "on" : ""} onClick={() => setViewSaved("grid")} title="Grid with thumbnails">
-                  <LayoutGrid size={14} />
-                </button>
-              </span>
-            </div>
-
-            {kinds.length > 1 && (
-              <div className="kind-chips">
-                <button className={"kchip" + (!activeKind ? " on" : "")} onClick={() => setKind(null)}>
-                  All <span>{[...kindCounts.values()].reduce((a, b) => a + b, 0)}</span>
-                </button>
-                {kinds.map((k) => (
-                  <button
-                    key={k.id}
-                    className={`kchip ft-${k.tone}` + (activeKind === k.id ? " on" : "")}
-                    onClick={() => setKind(activeKind === k.id ? null : k.id)}
-                  >
-                    <k.icon size={13} /> {k.label} <span>{kindCounts.get(k.id)}</span>
-                  </button>
                 ))}
-              </div>
+              </>
             )}
-
-            {view === "list" && (
-            <div className="list-head">
-              <input
-                type="checkbox"
-                checked={allTicked}
-                disabled={rows.length === 0}
-                title={allTicked ? "Untick these files" : "Tick every file listed"}
-                onChange={() =>
-                  setSelected((prev) => {
-                    const next = new Set(prev);
-                    for (const r of sorted) {
-                      if (allTicked) next.delete(r.path);
-                      else next.add(r.path);
-                    }
-                    return next;
-                  })
-                }
-              />
-              <span>Name</span>
-              <span>Type</span>
-              <span className="r">Size</span>
+          </nav>
+          <FindBox shortcut label="Search all files" placeholder="Search all files" value={query} onChange={setQuery} />
+          <button className={"chip" + (gameFiles ? " on" : "")} aria-pressed={gameFiles} title="Also list the game's own files, to replace things your mod does not have yet" onClick={() => setGame(!gameFiles)}>
+            Game files
+          </button>
+          <Popover bare className="icon-btn" panel="fb-view" title="View" label={<SlidersHorizontal size={16} aria-label="View" />}>
+            <div className="seg" role="group" aria-label="View">
+              <button className={view === "grid" ? "on" : ""} aria-pressed={view === "grid"} onClick={() => setViewSaved("grid")}>
+                <LayoutGrid size={14} /> Pictures
+              </button>
+              <button className={view === "list" ? "on" : ""} aria-pressed={view === "list"} onClick={() => setViewSaved("list")}>
+                <List size={14} /> List
+              </button>
             </div>
+            <label className="lib-field">
+              Sort by
+              <select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
+                <option value="name">Name</option>
+                <option value="size">Size, largest first</option>
+                <option value="type">Type</option>
+              </select>
+            </label>
+            {view === "grid" && (
+              <label className="lib-field">
+                Size of the pictures
+                <input
+                  type="range"
+                  min={80}
+                  max={280}
+                  step={10}
+                  value={tile}
+                  onChange={(e) => {
+                    setTile(+e.target.value);
+                    localStorage.setItem("df.browser.tile", e.target.value);
+                  }}
+                />
+              </label>
             )}
-
-            {view === "grid" ? (
-              <div className="fgrid" ref={gridRef} tabIndex={0} onKeyDown={onKeys} style={{ "--tile": `${tile}px` } as React.CSSProperties}>
+            <ShaderToggle />
+          </Popover>
+          <button className="icon-btn" title="More" aria-label="More" aria-haspopup="menu" onClick={pageMenu}>
+            <MoreHorizontal size={16} />
+          </button>
+        </div>
+        {kinds.length > 1 && (
+          <div className="ip-cats">
+            <div className="chips" role="group" aria-label="Which files to show">
+              <button className={"chip" + (!activeKind ? " on" : "")} aria-pressed={!activeKind} onClick={() => setKind(null)}>
+                All <span className="muted">{grouped([...kindCounts.values()].reduce((a, b) => a + b, 0))}</span>
+              </button>
+              {kinds.map((k) => (
+                <button key={k.id} className={"chip" + (activeKind === k.id ? " on" : "")} aria-pressed={activeKind === k.id} onClick={() => setKind(activeKind === k.id ? null : k.id)}>
+                  {k.label} <span className="muted">{grouped(kindCounts.get(k.id) ?? 0)}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {note}
+        {layers && !layers.game_path && !status && (
+          <div className="lib-note">
+            <Unlink size={15} />
+            <span>The game was not found, so its voicelines, effects and textures are missing here.</span>
+            <button className="small-btn" onClick={() => void changeGameVpk(false)}>
+              Find it…
+            </button>
+          </div>
+        )}
+        {view === "grid" ? (
+          <div className="fgrid" ref={gridRef} tabIndex={0} role="listbox" aria-multiselectable aria-label="Files" onKeyDown={onKeys} onClick={(e) => e.target === e.currentTarget && setSel(NOTHING)} style={{ "--tile": `${tile}px` } as React.CSSProperties}>
+            {folders.length > 0 && (
+              <div className="fdirs">
                 {folders.map((f) => {
-                  const pics = samples[f.name] ?? [];
+                  const pic = samples[f.name]?.[0];
+                  const said = folderLabel(dir ? `${dir}/${f.name}` : f.name, f.name, heroNames);
                   return (
-                    <button key={f.name} className="fcard folder" onClick={() => loadDir(dir ? `${dir}/${f.name}` : f.name)} onContextMenu={(e) => folderMenu(e, f.name)} title={f.name}>
-                      <span className={"fcard-art" + (pics.length ? ` pics n${pics.length}` : "")}>
-                        {pics.length ? pics.map((p) => <FileThumb key={p} path={p} ext={p.slice(p.lastIndexOf(".") + 1)} ver={thumbVer} className="fcard-pic" icon={16} />) : <Folder size={34} />}
-                        {pics.length > 0 && <Folder className="fcard-mark" size={16} />}
-                      </span>
-                      <span className="fcard-name">{folderLabel(dir ? `${dir}/${f.name}` : f.name, f.name, heroNames)}</span>
-                      <span className="fcard-sub">{grouped(f.file_count)} file{f.file_count === 1 ? "" : "s"}</span>
+                    <button key={f.name} className="fdir" onClick={() => void loadDir(dir ? `${dir}/${f.name}` : f.name)} onContextMenu={(e) => folderMenu(e, f.name)} title={f.name}>
+                      <span className="fdir-art">{pic ? <FileThumb path={pic} ext={pic.slice(pic.lastIndexOf(".") + 1)} ver={thumbVer} className="fdir-pic" icon={16} /> : <Folder size={20} strokeWidth={1.7} />}</span>
+                      <b>{said.replace(` (${f.name})`, "")}</b>
+                      <small>{said !== f.name ? `${f.name} · ` : ""}{fileCount(f.file_count)}</small>
                     </button>
                   );
                 })}
-                {rows.map((r) => {
-                  const k = fileKind(r.ext);
-                  return (
-                    <div
-                      key={r.path}
-                      data-p={r.path}
-                      className={"fcard" + (focused?.path === r.path ? " focused" : "") + (selected.has(r.path) ? " ticked" : "")}
-                      onClick={() => setFocused(r)}
-                      onDoubleClick={() => r.ext === "vmdl_c" && openModel(r.path)}
-                      onContextMenu={(e) => fileMenu(e, r)}
-                      title={r.path}
-                    >
-                      <input type="checkbox" checked={selected.has(r.path)} onClick={(e) => e.stopPropagation()} onChange={() => toggle(r.path)} />
-                      <FileThumb path={r.path} ext={r.ext} ver={thumbVer} className="fcard-art" />
-                      {r.ext === "vsnd_c" && (
-                        <button
-                          className="fcard-play"
-                          title="Play"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            playSound(r.path);
-                          }}
-                        >
-                          <Play size={14} />
-                        </button>
-                      )}
-                      <span className="fcard-name">{baseName(r.path).replace(`.${r.ext}`, "")}</span>
-                      <span className="fcard-sub">
-                        <span className={`tbadge ft-${k.tone}`}>{k.label}</span> {fmtSize(sizeOf(r))}
-                        {isChanged(r.path) && <span className="tbadge ft-purple">edited</span>}
-                      </span>
-                    </div>
-                  );
-                })}
-                {sorted.length > rows.length && (
-                  <button className="fgrid-more" onClick={() => setMost((n) => n + 400)}>
-                    Show {Math.min(400, sorted.length - rows.length)} more of {grouped(sorted.length)}
+              </div>
+            )}
+            {rows.map((r) => (
+              <div key={r.path} className={"fcard" + (sel.set.has(r.path) ? " on" : "")} {...rowProps(r)}>
+                {box(r)}
+                <FileThumb path={r.path} ext={r.ext} ver={thumbVer} className="fcard-art" />
+                {r.ext === "vsnd_c" && (
+                  <button className="fcard-play" tabIndex={-1} title="Play" aria-label="Play" onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => (e.stopPropagation(), playSound(r.path))}>
+                    <Play size={15} />
                   </button>
                 )}
-                {!searching && listing && folders.length === 0 && rows.length === 0 && <div className="empty muted">Empty folder.</div>}
-                {searching && search && search.matches === 0 && <div className="empty muted">Nothing matches that.</div>}
+                <span className="fcard-name">
+                  {baseName(r.path).replace(`.${r.ext}`, "")}
+                  {isChanged(r.path) && <i className="ip-dot" title="You changed it" />}
+                </span>
+                <span className="fcard-sub">{`${fileKind(r.ext).label} · ${fmtSize(sizeOf(r))}`}</span>
               </div>
-            ) : (
-            <div className="list" ref={gridRef} tabIndex={0} onKeyDown={onKeys}>
-              {folders.map((f) => (
-                <div key={f.name} className="row folder" onClick={() => loadDir(dir ? `${dir}/${f.name}` : f.name)} onContextMenu={(e) => folderMenu(e, f.name)}>
-                  <span className="row-icon folder">
-                    <Folder size={15} />
-                  </span>
-                  <span className="path">{folderLabel(dir ? `${dir}/${f.name}` : f.name, f.name, heroNames)}</span>
-                  <span className="muted small">Folder</span>
-                  <span className="size">{grouped(f.file_count)} file{f.file_count === 1 ? "" : "s"}</span>
-                </div>
-              ))}
-
-              {rows.map((r) => {
-                const k = fileKind(r.ext);
-                return (
-                  <div
-                    key={r.path}
-                    className={"row" + (focused?.path === r.path ? " focused" : "") + (selected.has(r.path) ? " ticked" : "")}
-                    data-p={r.path}
-                    onClick={() => setFocused(r)}
-                    onDoubleClick={() => r.ext === "vmdl_c" && openModel(r.path)}
-                    onContextMenu={(e) => fileMenu(e, r)}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={selected.has(r.path)}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={() => toggle(r.path)}
-                    />
-                    <span className="path" title={r.path}>
-                      <FileThumb path={r.path} ext={r.ext} ver={thumbVer} className="row-icon row-pic" icon={14} />
-                      {searching ? (
-                        <span className="pname">
-                          <span className="pdir">{r.path.slice(0, r.path.lastIndexOf("/") + 1)}</span>
-                          {baseName(r.path)}
-                        </span>
-                      ) : (
-                        <span className="pname">{baseName(r.path)}</span>
-                      )}
-                    </span>
-                    <span className="tbadge-cell">
-                      <span className={`tbadge ft-${k.tone}`}>{k.label}</span>
-                      {isChanged(r.path) && (
-                        <span className="tbadge ft-purple" title="Changed in your mod">
-                          edited
-                        </span>
-                      )}
-                    </span>
-                    <span className="size">{fmtSize(sizeOf(r))}</span>
-                  </div>
-                );
-              })}
-
-              {sorted.length > rows.length && (
-                <button className="fgrid-more" onClick={() => setMost((n) => n + 400)}>
-                  Show more ({grouped(sorted.length)} files)
-                </button>
-              )}
-              {!searching && listing && folders.length === 0 && rows.length === 0 && (
-                <div className="empty muted">Empty folder.</div>
-              )}
-              {searching && search && search.matches === 0 && <div className="empty muted">Nothing matches that.</div>}
-            </div>
-            )}
-          </section>
-
-          <aside className={"details" + (wide ? " wide" : "")}>
-            {focused ? (
-              <FileDetails
-                key={focused.path + ":" + undoVer}
-                file={focused}
-                previewVer={previewVer}
-                editCount={texEdits.size}
-                onPatched={() => {
-                  setPreviewVer((v) => v + 1);
-                  void loadTexEdits();
-                }}
-                wide={wide}
-                onToggleWide={() => setWide((w) => !w)}
-                onExtract={() => extractPaths([focused.path])}
-                onVpk={() => filesToVpk(baseName(focused.path).replace(/\..*$/, ""), { paths: [focused.path] })}
-              />
-            ) : (
-              <VpkOverview key={previewVer + ":" + (vpkPath ?? "")} onOpenDir={(d) => void loadDir(d)} />
-            )}
-          </aside>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function FileDetails({
-  file,
-  wide,
-  onToggleWide,
-  onExtract,
-  onVpk,
-  previewVer,
-  editCount,
-  onPatched,
-}: {
-  file: EntryInfo;
-  wide: boolean;
-  onToggleWide: () => void;
-  onExtract: () => void;
-  onVpk: () => void;
-  previewVer: number;
-  editCount: number;
-  onPatched: () => void;
-}) {
-  const k = fileKind(file.ext);
-  const [copied, setCopied] = useState(false);
-  const [swap, setSwap] = useState<ModelEditInfo | null>(null);
-  useEffect(() => void setCopied(false), [file.path]);
-  const dirPart = file.path.slice(0, file.path.lastIndexOf("/"));
-  return (
-    <div className="fd">
-      <div className="fd-head">
-        <span className={`fd-icon ft-${k.tone}`}>
-          <k.icon size={20} />
-        </span>
-        <div className="fd-title">
-          <div className="fd-name" title={file.path}>
-            {baseName(file.path)}
-          </div>
-          <div className="fd-sub">
-            <span className={`tbadge ft-${k.tone}`}>{k.label}</span>
-            <span className="muted">.{file.ext || "?"}</span>
-            <span className="muted">·</span>
-            <span className="muted" title={swap && swap.files > 1 ? `With all ${swap.files} files that come with it` : undefined}>{fmtSize(swap?.bytes ?? file.size)}</span>
-            {swap ? (
-              <span className="tbadge ft-purple" title={`${swap.model} from ${swap.source}`}>replaced</span>
-            ) : (
-              file.origin === "game" && <span className="tbadge ft-slate">from game</span>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div className="fd-preview">
-        <Preview key={previewVer} path={file.path} ext={file.ext} wide={wide} onToggleWide={onToggleWide} />
-      </div>
-
-      {(file.ext === "vtex_c" || file.ext === "vmat_c") && (
-        <TextureCards file={file} ver={previewVer} onPatched={onPatched} />
-      )}
-      {file.ext === "vmdl_c" && <ModelSwapCard file={file} edit={swap} setEdit={setSwap} onChanged={onPatched} />}
-      {editCount > 0 && (file.ext === "vtex_c" || file.ext === "vmat_c") && (
-        <div className="fd-test">
-          <div className="sec-title">Try it in game</div>
-          <GameTest refresh={editCount * 1000 + previewVer} bare />
-        </div>
-      )}
-
-      <div className="fd-path">
-        <span className="muted small">Folder</span>
-        <span className="mono">{dirPart || "/"}</span>
-      </div>
-
-      <div className="fd-actions">
-        <button onClick={onExtract}>
-          <Download size={14} /> Extract…
-        </button>
-        <button onClick={onVpk}>
-          <PackagePlus size={14} /> To VPK…
-        </button>
-        <button
-          className="ghost"
-          onClick={() =>
-            navigator.clipboard
-              ?.writeText(file.path)
-              .then(() => setCopied(true))
-              .catch(() => {})
-          }
-        >
-          {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? "Copied" : "Copy path"}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/** What was put into a texture or material, and the files Undo takes back for each card. */
-
-function TextureCards({ file, ver, onPatched }: { file: EntryInfo; ver: number; onPatched: () => void }) {
-  const [cards, setCards] = useState<TexCards | null>(null);
-  useEffect(() => {
-    let live = true;
-    editCall("texture_cards", { path: file.path })
-      .then((c) => live && setCards(c))
-      .catch(() => live && setCards(null));
-    return () => {
-      live = false;
-    };
-  }, [file.path, ver]);
-  // Undoing one takes the other along when a file holds both.
-  const both = !!cards && cards.alpha_files.some((p) => cards.picture_files.includes(p));
-  return (
-    <>
-      <ImageCard file={file} cards={cards} both={both} onPatched={onPatched} />
-      <AlphaCard file={file} cards={cards} both={both} onPatched={onPatched} />
-    </>
-  );
-}
-
-type CardProps = { file: EntryInfo; cards: TexCards | null; both: boolean; onPatched: () => void };
-
-/** Swap a texture's picture (or a material's color texture) for a PNG/JPG. */
-function ImageCard({ file, cards, both, onPatched }: CardProps) {
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  // What the last picture did, known until the file is left.
-  const [last, setLast] = useState<{
-    skipped?: string[];
-    width: number;
-    height: number;
-    png_width: number;
-    png_height: number;
-    png_alpha: boolean;
-    fitted?: boolean;
-    material?: string;
-    written?: string[];
-  } | null>(null);
-  const done = !!cards?.picture;
-  async function pick() {
-    const img = await open({ multiple: false, title: "New image for this texture", filters: [{ name: "Image", extensions: ["png", "jpg", "jpeg"] }] });
-    if (typeof img !== "string") return;
-    setBusy(true);
-    setErr("");
-    try {
-      setLast(await editCall("texture_image", { path: file.path, pngPath: img }));
-      onPatched();
-    } catch (e) {
-      setErr(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function undo() {
-    await editCall("texture_revert", { paths: cards?.picture_files ?? [], material: file.ext === "vmat_c" ? file.path : null }).catch((e) => setErr(String(e)));
-    setLast(null);
-    onPatched();
-  }
-  const size = last && `, at the texture's size (${last.width}×${last.height}${last.png_width !== last.width || last.png_height !== last.height ? `, ${last.fitted ? "padded with clear space from" : isStretched(last) ? "stretched from" : "scaled from"} ${last.png_width}×${last.png_height}` : ""})`;
-  const alpha = !last ? "" : last.material ? ` Its transparency came along: ${baseName(last.material)} was opaque, so it now cuts the clear parts out (written: ${(last.written ?? []).map(baseName).join(", ")}).` : last.png_alpha ? " Its transparency came along." : " The texture kept its own transparency.";
-  return (
-    <div className={"alpha-card" + (done ? " done" : "")}>
-      <div className="alpha-head">
-        <ImageUp size={15} />
-        <b>Image</b>
-        {done && <span className="tbadge ft-purple">replaced</span>}
-      </div>
-      <p className="muted small">
-        {done
-          ? `Your image is in${size ?? ""}.${alpha} The viewer shows it now; it goes into the game when you test or save the mod.`
-          : file.ext === "vmat_c"
-            ? "Swap this material's main picture (its color texture) for your own PNG or JPG. Use the same layout as the original (same UVs)."
-            : "Swap this texture's picture for your own PNG or JPG. It is scaled to the texture's size and kept in the same format."}
-      </p>
-      {done && !!last?.skipped?.length && <p className="status small">Another copy of the picture keeps the old one: {last.skipped.join("; ")}</p>}
-      <div className="alpha-actions">
-        <button className={done || cards?.alpha ? "" : "primary"} onClick={pick} disabled={busy}>
-          <ImageUp size={14} /> {busy ? "Rebuilding texture…" : done ? "Use another image…" : "Replace image…"}
-        </button>
-        {done && !busy && (
-          <button className="ghost" onClick={undo}>
-            <Undo2 size={14} /> Undo{both ? " (also removes the transparency)" : ""}
-          </button>
-        )}
-      </div>
-      {err && <p className="vfx-err small">{err}</p>}
-    </div>
-  );
-}
-
-/** Put a PNG's transparency into a texture (or a material's color texture). */
-function AlphaCard({ file, cards, both, onPatched }: CardProps) {
-  const [busy, setBusy] = useState(false);
-  const [outline, setOutline] = useState(true);
-  const [err, setErr] = useState("");
-  const done = !!cards?.alpha;
-  async function pick() {
-    const png = await open({ multiple: false, title: "PNG with the transparency to use", filters: [{ name: "PNG", extensions: ["png"] }] });
-    if (typeof png !== "string") return;
-    setBusy(true);
-    setErr("");
-    try {
-      await editCall("texture_alpha", { path: file.path, pngPath: png, outline });
-      onPatched();
-    } catch (e) {
-      setErr(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function undo() {
-    await editCall("texture_revert", { paths: cards?.alpha_files ?? [], material: file.ext === "vmat_c" ? file.path : null }).catch((e) => setErr(String(e)));
-    onPatched();
-  }
-  return (
-    <div className={"alpha-card" + (done ? " done" : "")}>
-      <div className="alpha-head">
-        <Droplet size={15} />
-        <b>Transparency</b>
-        {done && <span className="tbadge ft-purple">{Math.round(cards.transparent * 100)}% see-through</span>}
-      </div>
-      <p className="muted small">
-        {done
-          ? "Transparency copied from your picture. The model viewer shows it now; it goes into the game when you test or save the mod."
-          : file.ext === "vmat_c"
-            ? "Parts like hair cards showing up black? Copy the alpha of your original PNG into this material's color texture. An image you put in stays."
-            : "Parts like hair cards showing up black? Copy the alpha of your original PNG into this texture. Its colors stay as they are."}{" "}
-        Parts below half are cut out; there is no half-transparency.
-      </p>
-      {file.ext === "vmat_c" && (
-        <label className="alpha-opt" title="Deadlock draws a dark outline on every edge. On cut-out hair that is every strand, which makes the hair look like a black mass.">
-          <input type="checkbox" checked={outline} onChange={(e) => setOutline(e.target.checked)} /> No dark outline on the cut-out parts
-          {cards?.outline && <span className="tbadge ft-purple">on</span>}
-        </label>
-      )}
-      <div className="alpha-actions">
-        <button className={done ? "" : "primary"} onClick={pick} disabled={busy}>
-          <Droplet size={14} /> {busy ? "Rebuilding texture…" : done ? "Use another PNG…" : "Add alpha from PNG…"}
-        </button>
-        {done && !busy && (
-          <button className="ghost" onClick={undo}>
-            <Undo2 size={14} /> Undo{both ? " (also removes your image)" : ""}
-          </button>
-        )}
-      </div>
-      {err && <p className="vfx-err small">{err}</p>}
-    </div>
-  );
-}
-
-/** Put another model (from a VPK, or a compiled .vmdl_c on disk) in place of this one. */
-function ModelSwapCard({ file, edit, setEdit, onChanged }: { file: EntryInfo; edit: ModelEditInfo | null; setEdit: (e: ModelEditInfo | null) => void; onChanged: () => void }) {
-  const [choices, setChoices] = useState<{ source: string; models: string[] } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  // What went with the last swap or revert; gone after any later change.
-  const [note, setNote] = useState<{ head: string; list: Dropped[] } | null>(null);
-  const [showMissing, setShowMissing] = useState(false);
-  const load = () =>
-    editCall("model_edits")
-      .then((l) => setEdit(l.find((e) => e.target === file.path) ?? null))
-      .catch(() => {});
-  useEffect(() => {
-    setNote(null);
-    void load();
-  }, [file.path]);
-  useExternalEdits(load);
-  useEffect(() => {
-    if (!note) return;
-    const clear = () => setNote(null);
-    window.addEventListener("df-edits", clear);
-    window.addEventListener("df-undo", clear);
-    return () => {
-      window.removeEventListener("df-edits", clear);
-      window.removeEventListener("df-undo", clear);
-    };
-  }, [note]);
-  const tell = (list: Dropped[], by: "replace" | "revert") => {
-    const head = droppedHead(list, by);
-    setNote(head ? { head, list } : null);
-  };
-  async function replace(source: string, model?: string) {
-    setBusy(true);
-    setErr("");
-    try {
-      const r = await editCall("model_replace", { target: file.path, source, model: model ?? null });
-      tell(r.dropped, "replace");
-      setEdit(r);
-      setChoices(null);
-      onChanged();
-    } catch (e) {
-      setErr(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function pick() {
-    const src = await open({
-      multiple: false,
-      title: "New model: a mod VPK or a compiled .vmdl_c",
-      filters: [{ name: "Model or VPK", extensions: ["vpk", "vmdl_c"] }],
-    });
-    if (typeof src !== "string") return;
-    setErr("");
-    try {
-      const models = await editCall("model_sources", { source: src });
-      const name = baseName(file.path);
-      const auto = models.find((m) => m === file.path) ?? models.find((m) => baseName(m) === name) ?? (models.length === 1 ? models[0] : null);
-      if (auto) await replace(src, auto);
-      else setChoices({ source: src, models });
-    } catch (e) {
-      setErr(String(e));
-    }
-  }
-  async function undo() {
-    setErr("");
-    try {
-      if (cardUndo(!!note) === "step") {
-        await undoLast();
-        onChanged();
-        return;
-      }
-      const gone = await editCall("model_revert", { targets: [file.path] });
-      tell(gone, "revert");
-    } catch (e) {
-      setErr(String(e));
-      return;
-    }
-    setEdit(null);
-    onChanged();
-  }
-  return (
-    <div className={"alpha-card" + (edit ? " done" : "")}>
-      <div className="alpha-head">
-        <Boxes size={15} />
-        <b>Replace model</b>
-        {edit && <span className="tbadge ft-purple">replaced</span>}
-      </div>
-      {edit ? (
-        <p className="muted small">
-          Now <span className="mono swap-path" title={edit.model}>{baseName(edit.model)}</span> from <span className="mono swap-path" title={edit.source}>{shortPath(edit.source)}</span>, with {edit.files} file
-          {edit.files === 1 ? "" : "s"} ({fmtSize(edit.bytes)}). The viewer shows it now; it goes into the game when you test or save the mod.
-        </p>
-      ) : (
-        <p className="muted small">
-          Swap this model for another one: pick a mod VPK (like the one your Blender build makes) or a compiled .vmdl_c. Its meshes, materials and
-          textures come along. Works best with a model made for the same hero, so the animations fit.
-        </p>
-      )}
-      {edit && edit.missing.length > 0 && (
-        <p className="status small">
-          {edit.missing.length} file{edit.missing.length === 1 ? "" : "s"} it needs {edit.missing.length === 1 ? "was" : "were"} not found anywhere.{" "}
-          <button className="small-btn ghost" onClick={() => setShowMissing((v) => !v)}>
-            {showMissing ? "Hide" : "Show"}
-          </button>
-          {showMissing && (
-            <span className="mono" style={{ display: "block", whiteSpace: "pre-wrap" }}>
-              {edit.missing.join("\n")}
-            </span>
-          )}
-        </p>
-      )}
-      {choices && (
-        <div className="model-choices">
-          <span className="muted small">That VPK has {choices.models.length} models. Which one?</span>
-          {choices.models.map((m) => (
-            <button key={m} className="small-btn ghost mono" disabled={busy} onClick={() => replace(choices.source, m)} title={m}>
-              {m}
-            </button>
-          ))}
-        </div>
-      )}
-      <div className="alpha-actions">
-        <button className={edit ? "" : "primary"} onClick={pick} disabled={busy}>
-          <Boxes size={14} /> {busy ? "Gathering files…" : edit ? "Use another model…" : "Replace with…"}
-        </button>
-        {(edit || note) && !busy && (
-          <button className="ghost" onClick={undo}>
-            <Undo2 size={14} /> {note ? "Undo" : "Back to the original model"}
-          </button>
-        )}
-      </div>
-      {edit && (
-        <div className="fd-test">
-          <GameTest refresh={edit.files + edit.bytes} bare />
-        </div>
-      )}
-      {note && (
-        <div className="status small dropped">
-          {note.head}
-          <ul>
-            {note.list.map((d) => (
-              <li key={d.kind + d.path} title={d.path}>
-                {droppedText(d)}
-              </li>
             ))}
-          </ul>
-        </div>
-      )}
-      {err && <p className="vfx-err small">{err}</p>}
+            {moreRows}
+            {nothing && <p className="fb-none muted">{nothing}</p>}
+          </div>
+        ) : (
+          <div className="fb-list" ref={gridRef} tabIndex={0} role="listbox" aria-multiselectable aria-label="Files" onKeyDown={onKeys} onClick={(e) => e.target === e.currentTarget && setSel(NOTHING)}>
+            {folders.map((f) => (
+              <button key={f.name} className="fb-row folder" onClick={() => void loadDir(dir ? `${dir}/${f.name}` : f.name)} onContextMenu={(e) => folderMenu(e, f.name)}>
+                <Folder size={16} />
+                <span className="fb-name">{folderLabel(dir ? `${dir}/${f.name}` : f.name, f.name, heroNames)}</span>
+                <span className="fb-size">{fileCount(f.file_count)}</span>
+              </button>
+            ))}
+            {rows.map((r) => (
+              <div key={r.path} className={"fb-row" + (sel.set.has(r.path) ? " on" : "")} {...rowProps(r)}>
+                {box(r)}
+                <FileThumb path={r.path} ext={r.ext} ver={thumbVer} className="fb-pic" icon={14} />
+                <span className="fb-name">
+                  {baseName(r.path)}
+                  {isChanged(r.path) && <i className="ip-dot" title="You changed it" />}
+                  {searching && <small>{r.path.slice(0, Math.max(0, r.path.lastIndexOf("/")))}</small>}
+                </span>
+                <span className="fb-kind">{fileKind(r.ext).label}</span>
+                <span className="fb-size">{fmtSize(sizeOf(r))}</span>
+              </div>
+            ))}
+            {moreRows}
+            {nothing && <p className="fb-none muted">{nothing}</p>}
+          </div>
+        )}
+      </div>
+      {one ? (
+        <FileDetails
+          key={one.path + ":" + undoVer}
+          file={one}
+          ver={previewVer}
+          wide={wide}
+          onWide={() => setWide((w) => !w)}
+          onExtract={() => void extractPaths([one.path])}
+          onVpk={() => void filesToVpk(vpkName([one.path]), { paths: [one.path] })}
+          onFolder={() => showIn(one)}
+          onOpenModel={() => openModel(one.path)}
+          onPatched={patched}
+        />
+      ) : picked.length > 1 ? (
+        <aside className="insp" aria-label="The picked files">
+          <div>
+            <h2>{fileCount(picked.length)}</h2>
+            <p className="muted small">
+              {fmtSize(picked.reduce((n, r) => n + sizeOf(r), 0))} together
+              {elsewhere > 0 && `, ${grouped(elsewhere)} not shown here`}
+            </p>
+          </div>
+          <div className="insp-acts">
+            <button className="primary" onClick={() => void extractPaths([...sel.set])}>
+              <Download size={15} /> Extract…
+            </button>
+            <button className="icon-btn" title="More" aria-label="More" aria-haspopup="menu" onClick={(e) => openMenu(e, [
+              { label: "Save them as a VPK…", icon: PackagePlus, run: () => void filesToVpk("files", { paths: [...sel.set] }) },
+              { label: "Copy paths", icon: Copy, run: () => copy([...sel.set].join("\n")) },
+              "line",
+              { label: "Pick nothing", icon: X, keys: "Esc", run: () => setSel(NOTHING) },
+            ])}>
+              <MoreHorizontal size={16} />
+            </button>
+          </div>
+        </aside>
+      ) : about ? (
+        <aside className="insp" aria-label="What is in this mod">
+          <VpkOverview key={previewVer + ":" + vpkPath} onOpenDir={goTo} onClose={() => setAbout(false)} />
+        </aside>
+      ) : null}
     </div>
   );
 }

@@ -35,6 +35,9 @@ export function alsoWords(also: Touched["also"], label: Label, muted = false, of
 /** A row's line, with all its takes or some. */
 export const takesOf = (r: VoiceLine, clips = r.clips): LineTakes => ({ event: r.event, source: r.source, clips });
 
+/** Several rows' lines, with the names `manyAlso` goes by. */
+export const rowTakes = (r: VoiceLine) => ({ ...takesOf(r), hero: r.hero, label: r.label });
+
 /** What to add to the result of a change of one line. */
 export async function rowAlso(search: (line: LineTakes) => Promise<Pick<VoicePage, "touched">>, line: LineTakes, label: Label, muted = false) {
   const also = alsoWords((await search(line)).touched?.also ?? [], label, muted, line.clips.length);
@@ -52,4 +55,16 @@ export async function replacePlan(search: Search, filter: VoiceFilter, branch: B
   const also = alsoWords(t.also, label);
   const question = `Replace ${count(t.lines, "line")} (${takes(t.clips)}) in ${groupWords(filter, branch, label)} with ${sounds}?\n\nWhose lines: ${whose}.${also && "\n\n" + also}\n\nYou can undo it with Ctrl+Z.`;
   return { where, question };
+}
+
+/** The same for several lines (`named` has their names): one that is itself among them is no news. */
+export async function manyAlso(search: (line: LineTakes) => Promise<Pick<VoicePage, "touched">>, targets: (LineTakes & { hero?: string | null; label?: string })[], label: Label, muted = false) {
+  if (targets.length === 1) return rowAlso(search, targets[0], label, muted);
+  // Counting them takes a question for each line.
+  if (!targets.length || targets.length > 40) return "";
+  const said = await Promise.all(targets.map(({ event, source, clips }) => search({ event, source, clips })));
+  const also = new Map(said.flatMap((p) => p.touched?.also ?? []).map((l) => [l.speaker + "|" + l.label, l]));
+  for (const t of targets) also.delete((t.hero ?? "") + "|" + t.label);
+  const words = alsoWords([...also.values()], label, muted);
+  return words && " " + words;
 }

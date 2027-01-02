@@ -1,15 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { call } from "../lib/call";
 import { fetchOpening } from "../lib/backend";
 import type { BoneConstraint, TexturePreview } from "../types";
-import { Bone, Clapperboard, Layers, Maximize2, Minimize2, Triangle } from "lucide-react";
+import { Bone, Clapperboard, Layers, Loader2, Maximize2, Minimize2, Triangle } from "lucide-react";
+import { fileKind } from "./fileTypes";
 import ModelPreview from "./ModelPreview";
 import { grouped } from "../lib/numbers";
 
 type Summary = { stats: { triangles: number; bones: number; clips: number }; materials: unknown[]; constraints?: BoneConstraint[] };
 
 /** The model in 3D inline, with its numbers. */
-function ModelInline({ path }: { path: string }) {
+function ModelInline({ path, wide, after }: { path: string; wide: boolean; after: ReactNode }) {
   const [sum, setSum] = useState<Summary | null>(null);
   useEffect(() => {
     let live = true;
@@ -25,21 +26,22 @@ function ModelInline({ path }: { path: string }) {
         load={() => call("model_preview_glb", { path })}
         opening={() => fetchOpening(path)}
         constraints={sum?.constraints}
-        height={280}
+        height={wide ? 460 : 250}
+        after={after}
       />
       {sum && (
         <div className="ex2-stats">
           <span>
-            <Triangle size={13} /> {grouped(sum.stats.triangles)}
+            <Triangle size={13} /> {grouped(sum.stats.triangles)} triangles
           </span>
           <span>
             <Bone size={13} /> {sum.stats.bones} bones
           </span>
           <span>
-            <Layers size={13} /> {sum.materials.length} mat.
+            <Layers size={13} /> {sum.materials.length} materials
           </span>
           <span>
-            <Clapperboard size={13} /> {sum.stats.clips} anims
+            <Clapperboard size={13} /> {sum.stats.clips} animations
           </span>
         </div>
       )}
@@ -67,7 +69,7 @@ function SoundInline({ path }: { path: string }) {
     };
   }, [path]);
   if (err) return <p className="vfx-err small">Can't play this sound: {err}</p>;
-  if (!url) return <p className="muted small">Decoding…</p>;
+  if (!url) return <p className="muted small">Reading the sound…</p>;
   return <audio className="pv-audio" src={url} controls autoPlay={false} />;
 }
 
@@ -84,13 +86,11 @@ type Props = {
   onToggleWide: () => void;
 };
 
-/** Preview for the focused file: textures inline; models open in their own window. */
+/** What the picked file looks or sounds like. */
 export default function Preview({ path, ext, wide, onToggleWide }: Props) {
   const [state, setState] = useState<State>({ kind: "idle" });
-  const [openErr, setOpenErr] = useState("");
 
   useEffect(() => {
-    setOpenErr("");
     if (ext !== "vtex_c" && ext !== "vmat_c") {
       setState({ kind: "idle" });
       return;
@@ -110,51 +110,46 @@ export default function Preview({ path, ext, wide, onToggleWide }: Props) {
     if (ext === "vmdl_c") call("model_prepare", { path }).catch(() => {});
   }, [path, ext]);
 
+  const grow = (
+    <button className="icon-btn pv-expand" onClick={onToggleWide} title={wide ? "Smaller" : "Larger"} aria-label={wide ? "Smaller" : "Larger"}>
+      {wide ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+    </button>
+  );
   if (ext === "vsnd_c") return <SoundInline path={path} />;
-  if (ext === "vmdl_c") {
+  if (ext === "vmdl_c")
     return (
       <div className="pv-model">
-        <ModelInline path={path} />
-        <button
-          className="primary"
-          onClick={() => call("open_viewer_window", { path }).catch((e) => setOpenErr(String(e)))}
-        >
-          <Maximize2 size={14} /> Open full viewer with animations
-        </button>
-        {openErr && <p className="vfx-err small">{openErr}</p>}
+        <ModelInline path={path} wide={wide} after={grow} />
       </div>
     );
-  }
-
   switch (state.kind) {
-    case "idle":
+    case "idle": {
+      const k = fileKind(ext);
       return (
-        <p className="muted small pv-none">
-          {ext === "vpcf_c"
-            ? "This is a particle effect. Open the Recolor page to play it and change its colors."
-            : ext === "vsnd_c"
-              ? "This is a sound. The Voicelines page plays and replaces voice lines."
-              : `No preview for .${ext || "?"} files yet.`}
-        </p>
+        <div className="insp-pic pv-none">
+          <k.icon size={34} strokeWidth={1.4} />
+          <span>{ext === "vpcf_c" ? "Open the Effects page to play it, or Recolor to change its colors." : `There is no preview of .${ext || "?"} files.`}</span>
+        </div>
       );
+    }
     case "loading":
-      return <p className="muted small">Decoding…</p>;
+      return (
+        <div className="insp-pic pv-none" role="status">
+          <Loader2 size={20} className="spin" />
+        </div>
+      );
     case "error":
-      return <p className="vfx-err small">Preview failed: {state.msg}</p>;
+      return <p className="vfx-err small">No preview: {state.msg}</p>;
     case "texture": {
       const d = state.data;
       return (
         <div>
-          <div className="checker">
-            <img src={d.data_url} alt={path} />
-            <button className="pv-expand" onClick={onToggleWide} title={wide ? "Shrink" : "Make the preview bigger"}>
-              {wide ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-            </button>
+          <div className="insp-pic">
+            <img src={d.data_url} alt="" />
+            {grow}
           </div>
-          <p className="muted small pv-dims">
+          <p className="muted small">
             {d.source_width}×{d.source_height}
-            {(d.width !== d.source_width || d.height !== d.source_height) &&
-              ` (preview ${d.width}×${d.height})`}
           </p>
         </div>
       );

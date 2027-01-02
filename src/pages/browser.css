@@ -1,0 +1,107 @@
+/* VPK Browser: folders on the left, files as pictures or as a list, and the picked one beside them. */
+.fb-tree { position: relative; flex: none; --usual: 220px; --beside: 660px; width: var(--usual); box-sizing: border-box; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); background: var(--panel); }
+.ftree { flex: 1; min-height: 0; overflow: auto; padding: 10px 8px 16px; }
+.tnode { display: flex; align-items: center; gap: 5px; height: 30px; padding-right: 8px; border-radius: 7px; cursor: pointer; white-space: nowrap; color: var(--text-2); font-size: 13px; }
+.tnode:hover { background: rgba(255,255,255,.05); color: var(--text); }
+.tnode.sel { background: var(--sel); color: var(--lilac); font-weight: 600; }
+.tnode .chev { flex: none; width: 18px; height: 24px; display: grid; place-items: center; color: var(--text-3); transition: transform .15s; }
+.tnode .chev.open { transform: rotate(90deg); }
+.tnode .ticon { flex: none; display: grid; place-items: center; color: var(--muted); }
+.tnode.sel .ticon { color: inherit; }
+.tname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tcount { color: var(--text-3); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+
+.fb .ip-top { gap: 6px; }
+.fb .ip-top .find { flex: 0 1 300px; min-width: 130px; }
+/* Too little room for all in one row: the search goes below. */
+@container (max-width: 600px) { .fb .ip-top .find { order: 1; flex: 1 1 100%; } }
+.fb-crumbs { flex: 1 1 0; min-width: 90px; display: flex; align-items: center; overflow: hidden; mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent); -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent); }
+.fb-crumbs > span:not(.fb-found) { display: flex; align-items: center; min-width: 0; }
+/* The folder you are in is read first: those before it give way. */
+.fb-crumbs > span:not(:last-child), .fb-crumbs > button:not(:last-child) { flex-shrink: 4; }
+.fb-crumbs svg { flex: none; color: var(--text-3); }
+.fb-crumbs button { min-width: 0; min-height: 28px; padding: 0 7px; border: 0; border-radius: 7px; background: none; box-shadow: none; color: var(--muted); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-crumbs button:hover { background: rgba(255,255,255,.07); color: var(--text); }
+.fb-crumbs button[aria-current] { color: var(--text); font-weight: 650; }
+.fb-found { padding: 0 6px; font-weight: 650; white-space: nowrap; }
+.fb-found .muted { font-weight: 400; }
+.fb-view { width: 236px; display: flex; flex-direction: column; gap: 14px; }
+.fb-view .seg { display: flex; }
+.fb-view .seg button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+
+.fgrid { grid-auto-rows: max-content; flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--tile, 140px), 1fr)); align-content: start; gap: 4px; padding: 10px 14px 20px; outline: none; }
+/* Folders lie small above the files. */
+.fdirs { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; padding: 2px 4px 12px; }
+.fdir { min-width: 0; display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: center; column-gap: 11px; padding: 8px 12px 8px 8px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); box-shadow: none; text-align: left; }
+.fdir:hover { border-color: rgba(var(--lilac-rgb), .4); background: rgba(var(--accent-rgb), .1); }
+.fdir-art { grid-row: span 2; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 8px; background: rgba(var(--accent-rgb), .16); color: var(--lilac); overflow: hidden; }
+.fdir-pic { width: 100%; height: 100%; display: grid; place-items: center; grid-template: 100% / 100%; }
+.fdir-pic img { object-fit: cover; }
+.fdir b { align-self: end; font-size: 13px; font-weight: 600; line-height: 18px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fdir small { align-self: start; font-size: 12px; font-weight: 400; line-height: 16px; color: var(--muted); }
+.fcard { position: relative; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 1px; padding: 7px 7px 6px; border: 0; border-radius: 10px; background: none; box-shadow: none; text-align: left; font-weight: 400; cursor: default; }
+.fcard:hover { background: rgba(255,255,255,.05); }
+.fcard.on { background: var(--sel); box-shadow: inset 0 0 0 1.5px var(--accent-2); }
+.fcard.drop { background: rgba(var(--accent-rgb), .3); box-shadow: inset 0 0 0 2px var(--lilac); }
+.fcard > input[type=checkbox] { position: absolute; top: 13px; left: 13px; z-index: 2; opacity: 0; }
+.fcard:hover > input[type=checkbox], .fcard.on > input[type=checkbox] { opacity: 1; }
+.fcard-art { flex: none; width: 100%; box-sizing: border-box; aspect-ratio: 1; margin-bottom: 5px; border-radius: 8px; display: grid; place-items: center; grid-template: 100% / 100%; background: rgba(255,255,255,.035); color: var(--text-3); overflow: hidden; }
+.fcard-art.th-model { background: radial-gradient(circle at 50% 38%, rgba(var(--lilac-rgb),.14), rgba(255,255,255,.03) 65%); }
+.fcard-art.th-effect img, .fcard-art.th-material img { object-fit: cover; }
+.fcard-name { display: block; padding: 0 2px; color: var(--text); font-size: 13px; line-height: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fcard-name .ip-dot { display: inline-block; margin-left: 5px; vertical-align: 2px; }
+.fcard-sub { padding: 0 2px; color: var(--muted); font-size: 12px; line-height: 16px; white-space: nowrap; overflow: hidden; }
+.fcard-play { position: absolute; right: 13px; bottom: 54px; width: 34px; height: 34px; min-height: 0; padding: 0; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent, #fff); opacity: 0; }
+.fcard:hover .fcard-play { opacity: 1; }
+.fb-rest { grid-column: 1 / -1; justify-self: center; display: block; margin: 12px auto; }
+.fb-none { grid-column: 1 / -1; padding: 60px 0; margin: 0; text-align: center; }
+
+.fb-list { flex: 1; min-height: 0; overflow: auto; padding: 8px 14px 20px; outline: none; }
+.fb-row { width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px 0 8px; border: 0; border-radius: 8px; background: none; box-shadow: none; text-align: left; font-weight: 400; cursor: default; user-select: none; -webkit-user-select: none; content-visibility: auto; contain-intrinsic-size: auto 38px; }
+.fb-row:hover { background: rgba(255,255,255,.045); }
+.fb-row.on { background: var(--sel); }
+.fb-row.drop { background: rgba(var(--accent-rgb), .3); box-shadow: inset 0 0 0 1.5px var(--lilac); }
+.fb-row > input[type=checkbox] { flex: none; opacity: 0; }
+.fb-row:hover > input[type=checkbox], .fb-row.on > input[type=checkbox] { opacity: 1; }
+.fb-row.folder { padding-left: 38px; }
+.fb-row.folder > svg { flex: none; width: 28px; color: var(--muted); }
+.fb-pic { flex: none; width: 28px; height: 28px; border-radius: 6px; display: grid; place-items: center; grid-template: 100% / 100%; overflow: hidden; background: rgba(255,255,255,.05); color: var(--text-3); }
+.fb-pic img { object-fit: cover; }
+.fb-name { flex: 1; min-width: 0; color: var(--text); font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-name .ip-dot { display: inline-block; margin-left: 6px; vertical-align: 2px; }
+.fb-name small { margin-left: 10px; color: var(--text-3); font-size: 12.5px; }
+.fb-kind { flex: none; width: 110px; color: var(--muted); font-size: 12.5px; }
+.fb-size { flex: none; width: 84px; text-align: right; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+
+/* The picked file */
+.insp.wide { width: min(58vw, 860px); }
+.insp.wide .insp-pic img { max-height: 68vh; }
+.fb-drop { display: contents; }
+.fb-drop.drop .insp { box-shadow: inset 0 0 0 2px var(--lilac); }
+.fb-title .muted .muted { color: inherit; }
+.fb-dir { display: block; max-width: 100%; min-height: 24px; margin: 1px 0 0 -5px; padding: 3px 5px; border: 0; border-radius: 5px; background: none; box-shadow: none; text-align: left; white-space: normal; overflow-wrap: anywhere; color: var(--text-3); font-size: 12.5px; font-weight: 400; line-height: 18px; }
+.fb-dir:hover { color: var(--lilac); background: rgba(255,255,255,.05); }
+.fb-wide { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+.insp p.fb-note, .fb-note { margin: 0; padding: 9px 11px; border-radius: 10px; background: rgba(var(--accent-rgb), .16); font-size: 13px; line-height: 19px; overflow-wrap: anywhere; }
+.fb-note b { font-weight: 600; }
+.fb-note.warn { background: rgba(251,191,36,.1); color: #fcd34d; }
+.fb-note.warn button { margin-top: 6px; display: block; }
+.fb-note .mono { display: block; margin-top: 6px; white-space: pre-wrap; font-size: 12px; }
+.fb-note ul { margin: 6px 0 0; padding-left: 16px; }
+.fb-choices { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow: auto; }
+.fb-choices button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-height: 0; padding: 7px 10px; text-align: left; }
+.fb-choices b { font-weight: 600; overflow-wrap: anywhere; }
+.fb-choices small { color: var(--muted); font-size: 12px; font-weight: 400; overflow-wrap: anywhere; }
+.pv-model { position: relative; display: flex; flex-direction: column; gap: 8px; }
+.insp-pic .pv-expand { position: absolute; top: 8px; right: 8px; z-index: 3; background: rgba(10,8,16,.8) !important; opacity: 0; }
+.insp-pic:hover .pv-expand, .insp-pic .pv-expand:focus-visible { opacity: 1; }
+.pv-none { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 14px; text-align: center; color: var(--text-3); background: rgba(255,255,255,.035); }
+.pv-none span { color: var(--muted); font-size: 13px; }
+.pv-audio { width: 100%; }
+.ex2-stats { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted); font-size: 12.5px; }
+.ex2-stats span { display: inline-flex; align-items: center; gap: 5px; }
+
+.ov-head { display: flex; align-items: flex-start; justify-content: space-between; }
+.ov-icon { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: rgba(255,255,255,.05); color: var(--muted); }
+
+@media (max-width: 1100px) { .fb-tree { --usual: 180px; } .fb-kind { display: none; } .insp.wide { width: 50vw; } }

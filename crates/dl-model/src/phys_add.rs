@@ -37,6 +37,9 @@ pub struct AddChain {
     /// How much the chain resists folding (0 to 1).
     #[serde(default = "d_bend")]
     pub bend: f64,
+    /// How much it resists twisting: a link to the third bone above (0 = none).
+    #[serde(default, skip_serializing_if = "none")]
+    pub torsion: f64,
     #[serde(default)]
     pub friction: f64,
     /// Jiggle only: springiness, how fast it settles, and how far it may turn (degrees).
@@ -61,6 +64,9 @@ pub struct AddChain {
     pub bounce_damping: f64,
     #[serde(default = "d_one")]
     pub bounce_max: f64,
+}
+fn none(v: &f64) -> bool {
+    *v == 0.0
 }
 fn d_bounce_damp() -> f64 {
     5.0
@@ -142,7 +148,7 @@ impl Output {
 
 // ---- KV3 value helpers ----
 
-fn get<'a>(o: &'a Value, k: &str) -> Option<&'a Value> {
+pub(crate) fn get<'a>(o: &'a Value, k: &str) -> Option<&'a Value> {
     o.get(k)
 }
 fn slot<'a>(o: &'a mut Value, k: &str) -> R<&'a mut Value> {
@@ -171,13 +177,13 @@ fn arr<'a>(o: &'a mut Value, k: &str) -> R<&'a mut Vec<Value>> {
         _ => unreachable!(),
     }
 }
-fn list<'a>(o: &'a Value, k: &str) -> &'a [Value] {
+pub(crate) fn list<'a>(o: &'a Value, k: &str) -> &'a [Value] {
     match get(o, k) {
         Some(Value::Array(a)) => a,
         _ => &[],
     }
 }
-fn int(v: &Value) -> Option<i64> {
+pub(crate) fn int(v: &Value) -> Option<i64> {
     match v {
         Value::Int(i) => Some(*i),
         Value::UInt(u) => i64::try_from(*u).ok(),
@@ -203,13 +209,13 @@ fn us(x: &[usize]) -> Value {
 fn obj(m: Vec<(&str, Value)>) -> Value {
     Value::Object(m.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
 }
-fn text(v: &Value) -> &str {
+pub(crate) fn text(v: &Value) -> &str {
     match v {
         Value::String(s) => s,
         _ => "",
     }
 }
-fn float(v: &Value) -> f64 {
+pub(crate) fn float(v: &Value) -> f64 {
     match v {
         Value::Double(d) => *d,
         v => int(v).unwrap_or(0) as f64,
@@ -445,16 +451,7 @@ fn grow_tree(fe: &mut Value, old: usize, masks: &[usize]) -> R<()> {
 
 /// ModelDoc goal attraction at the chain default damping.
 fn goal(strength: f64) -> (f64, f64) {
-    let force = strength.clamp(0.0, 1.0).powi(3);
-    let damping = 0.001;
-    if force < 1e-4 {
-        return (force, 0.0);
-    }
-    if force >= 1.0 {
-        return (force, damping);
-    }
-    let z = damping / (force * (1.0 - force)).sqrt();
-    (force, 1.0 - (1.0 - force) * ((1.0 + z * z).sqrt() - z).powi(2))
+    crate::phys_joints::goal(strength, 0.001)
 }
 
 struct NewNode {
@@ -814,6 +811,9 @@ fn merge(fe: &mut Value, phys: &Value, sk: &Skel, chains: &[AddChain], body: &[S
             rod(i - 1, i, 1.0)?;
             if i > 1 && c.bend > 0.0 {
                 rod(i - 2, i, c.bend.min(1.0))?;
+            }
+            if i > 2 && c.torsion > 0.0 {
+                rod(i - 3, i, c.torsion.min(1.0))?;
             }
         }
     }
@@ -1243,7 +1243,7 @@ fn read_back(model: &[u8]) -> R<Option<s2_model::FeModel>> {
     parse(model)?.fe_model().map_err(|e| format!("the model does not read back with its new physics: {e}"))
 }
 
-fn fe_value(bytes: &[u8]) -> Option<Value> {
+pub(crate) fn fe_value(bytes: &[u8]) -> Option<Value> {
     phys_doc(bytes)?.to_value().get("m_pFeModel").cloned()
 }
 

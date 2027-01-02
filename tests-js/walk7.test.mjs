@@ -18,6 +18,7 @@ globalThis.page = { note };
 const JSX = `const { note } = globalThis.page; export { note as jsx, note as jsxs }; export const Fragment = "all";`;
 /** Empty stand-ins for what `text` takes from a module. */
 const standIn = (text, name) => {
+  if (name.endsWith("/PaneGrip")) return "export const usePane = () => ({ pane: { className: '', style: {} }, grip: null });";
   if (name.endsWith("/Safe")) return "export default function Safe(props) { return props.children; }";
   if (name.endsWith("/ContextMenu")) return "export const openMenu = (_, items) => (globalThis.page.menu = items); export default () => null;";
   const taken = text.split("\n").find((l) => l.startsWith("import ") && l.includes(`"${name}"`)) ?? "";
@@ -29,6 +30,7 @@ const hooks = registerHooks({
   resolve: (name, context, next) => {
     const from = context.parentURL;
     if (OURS.includes(from)) {
+      if (name.endsWith(".css")) return data("");
       if (name === "react/jsx-runtime") return data(JSX);
       if (/^lucide/.test(name) || existsSync(new URL(`${name}.tsx`, from))) return data(standIn(readFileSync(new URL(from), "utf8").replaceAll("\r", ""), name));
     }
@@ -176,15 +178,14 @@ const nothing = () => {};
 
 /** Each page with a job of its own: how it is drawn, and what a creator clicks to start the job. */
 const PAGES = [
-  ["Save as VPK file", "pack", "Pack", (active) => React.createElement(Voicelines, { key: "p", active, epoch: 0 }), () => click(() => button("Save as VPK file").onClick())],
   [
     "the Extractor",
     "extract",
     "Extract",
     (active) => React.createElement(Extractor, { key: "p", active }),
     async () => {
-      await act(() => last((p) => p.type === "checkbox" && p.onClick && !p.checked).onChange());
-      await click(() => button("Extract 1").onClick());
+      await act(() => {});
+      await click(() => button("Extract").onClick());
     },
   ],
   [
@@ -204,7 +205,7 @@ const PAGES = [
     "Export",
     (active) => React.createElement(Library, { key: "p", active, openVpk: nothing }),
     async () => {
-      await act(() => drawn.findLast((d) => d.props.onMenu).props.onMenu({ preventDefault: nothing }));
+      await act(() => drawn.findLast((d) => d.props.role === "option").props.onContextMenu({ preventDefault: nothing }));
       await click(() => globalThis.page.menu.find((x) => x.label?.startsWith("Export for Mod Manager")).run());
     },
   ],
@@ -265,10 +266,10 @@ test("the tile of a replaced model says the size the details say", async () => {
   drawn = [];
   await act(() => root.render(React.createElement(Browser, { mod: "C:/m_dir.vpk", request: { n: 0 }, onChanged: nothing, onMoved: nothing })));
   await act(() => {});
-  assert.equal(tile(), "7.1 KB");
+  assert.equal(tile(), "Sound · 7.1 KB");
   // Back to the original model.
   REPLIES.model_edits = [];
   await act(() => window.dispatchEvent(new CustomEvent("df-edits", { detail: { external: false } })));
-  assert.equal(tile(), "1 B");
+  assert.equal(tile(), "Sound · 1 B");
   await act(() => root.unmount());
 });

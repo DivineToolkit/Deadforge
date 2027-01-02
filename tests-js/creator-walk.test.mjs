@@ -20,11 +20,11 @@ test("heroes come before their other files, and those before props", () => {
   assert.match(source("pages/Physics.tsx"), /\(listed \?\? \[\]\)\s*\.map/);
 });
 
-test("the neck button reads as an action, and what it does is said above the list", () => {
+test("the neck button reads as an action, and says what it does", () => {
   assert.deepEqual([softenLabel(46.4), softenLabel(null)], ["Soften neck (46°)", "Soften neck"]);
   assert.match(SOFTEN_HELP, /in your mod at once/);
   const page = source("pages/Animations.tsx");
-  assert.ok(page.indexOf("{SOFTEN_HELP}</p>") > 0 && page.indexOf("{SOFTEN_HELP}</p>") < page.indexOf('className="anim-clips"'));
+  assert.match(page, /title=\{SOFTEN_HELP\} onClick=\{\(\) => void soften\(c, true\)\}/);
 });
 
 test("no long wait is a bare word or dots", () => {
@@ -34,13 +34,7 @@ test("no long wait is a bare word or dots", () => {
   assert.match(source("pages/HeroSelect.tsx"), /Reading the fonts on this computer/);
 });
 
-test("the library's head wraps and the extractor's buttons stand above the picture", () => {
-  assert.match(source("themes.css"), /\.lib-head \{ display: flex; flex-wrap: wrap;/);
-  const page = source("pages/Extractor.tsx");
-  assert.ok(page.indexOf('className="ex2-actions"') < page.indexOf("<ModelPreview"));
-  assert.match(source("styles.css"), /\.ex2-focus \.mp \{ height: 200px/);
-});
-
 test("a long path in a message of the voice panel wraps instead of scrolling it", () => {
-  assert.match(source("styles.css"), /\.vo-right p, \.details p \{ overflow-wrap: anywhere; \}/);
+  assert.match(source("pages/voicelines.css"), /\.vl-note \{[^}]*overflow-wrap: anywhere;/);
+  assert.match(source("pages/browser.css"), /\.fb-note \{[^}]*overflow-wrap: anywhere; \}/);
 });

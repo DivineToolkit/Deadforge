@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use dl_images::picture::TexturePreview;
 #[cfg(test)]
 pub(crate) use dl_images::retexture::opaque_users_refusal;
-use dl_images::retexture::{fitted, image, image_copies, material_alpha, material_picture, texture_alpha as plain_alpha, unpatched_copies};
+use dl_images::retexture::{fitted, framed, image, image_copies, material_alpha, material_picture, texture_alpha as plain_alpha, unpatched_copies};
 use dl_images::retexture::{Copied, Imaged, Put, TexCards, TextureError};
 use dl_workspace::{Blob, View};
 use serde::Serialize;
@@ -219,24 +219,33 @@ pub(crate) struct TexImage {
 
 /// Replace a texture's picture (or a material's color texture) with a PNG/JPG. Builds on the
 /// current edit, so an alpha patched in earlier stays when the new image is opaque, unless
-/// `keep_shape` is false.
+/// `keep_shape` is false. `frame`: the part of the picture to use; without it a picture of another shape is stretched.
 #[tauri::command]
-pub(crate) async fn texture_image<R: Runtime>(app: AppHandle<R>, path: String, png_path: String, keep_shape: Option<bool>) -> Result<TexImage, AppError> {
+pub(crate) async fn texture_image<R: Runtime>(
+    app: AppHandle<R>,
+    path: String,
+    png_path: String,
+    keep_shape: Option<bool>,
+    frame: Option<dl_preview::Frame>,
+) -> Result<TexImage, AppError> {
     run_blocking(move || {
-        let made = put_image(&app.state::<AppState>(), path, &png_path, keep_shape.unwrap_or(true))?;
+        let made = put_image(&app.state::<AppState>(), path, &png_path, keep_shape.unwrap_or(true), frame)?;
         show(&app);
         Ok::<_, AppError>(made)
     })
     .await
 }
 
-fn put_image(state: &AppState, path: String, png_path: &str, keep_shape: bool) -> Result<TexImage, AppError> {
+fn put_image(state: &AppState, path: String, png_path: &str, keep_shape: bool, frame: Option<dl_preview::Frame>) -> Result<TexImage, AppError> {
     let (of, layers, e) = state.now()?;
     let v = view_of(layers, &e);
     let mut png = image_file(png_path)?;
     // What is kept is the padded one, so that it goes in the same way again.
     let mut picked = None;
-    if let Some((padded, size)) = fitted(&v, &path, &png)? {
+    if let Some(frame) = frame {
+        let (part, size) = framed(&v, &path, &png, frame)?;
+        (png, picked) = (part.into(), Some(size));
+    } else if let Some((padded, size)) = fitted(&v, &path, &png)? {
         (png, picked) = (padded.into(), Some(size));
     }
     let new = image(&v, &path, &png, keep_shape, e.mat_edits.get(&path).map(|x| &x.textures))?;
@@ -294,7 +303,7 @@ fn put_image(state: &AppState, path: String, png_path: &str, keep_shape: bool) -
         png_height,
         png_alpha: p.png_alpha,
         transparent: p.transparent,
-        fitted: picked.is_some(),
+        fitted: picked.is_some() && frame.is_none(),
         material: None,
         written: vec![],
     })

@@ -1,31 +1,34 @@
-import GameTest from "../components/GameTest";
+import { copyText } from "../lib/copyText";
+import { latest as newestOf } from "../lib/latest";
 import { AUDIO_FILTERS } from "../lib/audioFiles";
 import SoundLibrary, { SOUND_MIME } from "../components/SoundLibrary";
-import HeroFace from "../components/HeroFace";
+import SoundEditor from "../components/SoundEditor";
+import VoiceRow, { DROP_ATTR, lineKey, type RowActs } from "../components/VoiceRow";
+import VoicePlayer from "../components/VoicePlayer";
+import HeroPick from "../components/HeroPick";
+import FindBox from "../components/FindBox";
+import NumberInput from "../components/NumberInput";
+import Popover from "../components/Popover";
 import { openMenu, type MenuItem } from "../components/ContextMenu";
-import { toast } from "../lib/toast";
-import { AudioLines, ChevronDown, ChevronRight, Copy, Download, FolderInput, MoreHorizontal, Pause, Play, Repeat, RotateCcw, Search, SkipBack, SkipForward, Upload, Volume2, VolumeX, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronRight, Copy, Download, MousePointerClick, Pencil, Play, RotateCcw, Scissors, Search, SlidersHorizontal, Trash2, Upload, Volume2, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invokeGroup, useExternalEdits } from "../lib/edits";
 import { editCall } from "../lib/editCall";
-import { packNotes } from "../lib/pack";
-import { noted, wasCancelled } from "../lib/jobs";
+import { wasCancelled } from "../lib/jobs";
+import { toast } from "../lib/toast";
 import { useSaidHere } from "../lib/saidHere";
-import { alsoWords, groupWords, replacePlan, rowAlso, takes, takesOf, type Branch } from "../lib/voiceAsk";
+import { usePlayer, type Track } from "../lib/player";
+import { NOTHING, howOf, pick, step, tick, type Picks } from "../lib/pick";
+import { change, decode, toWav, type Change } from "../lib/sound";
+import { alsoWords, groupWords, manyAlso, replacePlan, rowAlso, rowTakes, takes, takesOf, type Branch } from "../lib/voiceAsk";
+import { byName } from "../lib/voiceNames";
 import type { LineTakes } from "../lib/commands.gen";
 import { whyEmpty } from "../lib/voiceEmpty";
-import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
+import { heroLabel, heroWords, rememberedHero, rememberHero, spellingsOf, useHeroNames } from "../lib/heroes";
 import { confirm, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import type {
-  Facet,
-  VoiceFacets,
-  VoiceFilter,
-  VoiceInfo,
-  VoiceLine,
-  VoicePage,
-  VoiceTreeGroup,
-} from "../types";
+import type { Facet, VoiceFacets, VoiceFilter, VoiceInfo, VoiceLine, VoicePage, VoiceTreeGroup } from "../types";
 import { grouped } from "../lib/numbers";
+import "./voicelines.css";
 
 const PAGE = 200;
 
@@ -43,12 +46,6 @@ const EMPTY: VoiceFilter = {
   max_duration: null,
   only_with_clips: true,
 };
-
-function dur(d: number | null) {
-  return d == null ? "–" : d.toFixed(1) + "s";
-}
-
-type Now = { line: VoiceLine; clip: string } | null;
 
 /** "power1" -> "Power 1", "power4" -> "Power 4 (ult)", "ping" -> "Pings", "kill" -> "Kill". */
 function groupName(id: string) {
@@ -70,13 +67,25 @@ const PING_SUBS: [string, string][] = [
 ];
 const subName = (id: string) => PING_SUBS.find(([k]) => k === id)?.[1] ?? id;
 
-/** The line of a drop target and its takes are kept on the element as JSON, so a file dropped anywhere on it finds them. */
-const DROP_ATTR = "data-drop-clips";
-/** A tree branch as a drop target: JSON of { patch: filter fields, name }. */
+/** A branch of the groups as a drop target: JSON of { patch: filter fields, name }. */
 const BRANCH_ATTR = "data-drop-branch";
-
 /** Said instead of an error; it also keeps the page from reading again by itself. */
 const READ_CANCELLED = "Reading the voicelines was cancelled.";
+const PLAY_ON_CLICK = "df.voice.click";
+const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+const lines = (n: number) => `${grouped(n)} line${n === 1 ? "" : "s"}`;
+/** What each take of a line is now, one letter for each: see VoiceRow. */
+const marksOf = (r: VoiceLine, edited: Map<string, boolean>) => r.clips.map((c) => (edited.has(c) ? (edited.get(c) ? "d" : "r") : "-")).join("");
+
+/** Every line that passes `filter`; the backend gives at most 1000 at a time. */
+async function readAll(filter: VoiceFilter): Promise<VoiceLine[]> {
+  const all: VoiceLine[] = [];
+  for (;;) {
+    const p = await editCall("voice_search", { filter, offset: all.length, limit: 1000 });
+    all.push(...p.rows);
+    if (!p.rows.length || all.length >= p.matches) return all;
+  }
+}
 
 export default function Voicelines({ active, epoch }: { active: boolean; epoch: number }) {
   const [facets, setFacets] = useState<VoiceFacets | null>(null);
@@ -84,38 +93,48 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const [filter, setFilter] = useState<VoiceFilter>(EMPTY);
+  const [asked, setFilter] = useState<VoiceFilter>(EMPTY);
+  const heroNames = useHeroNames();
+  // The page shows heroes by their names now, the files have their code names.
+  const filter = useMemo(() => {
+    const spellings = spellingsOf(asked.text, heroNames);
+    return spellings ? { ...asked, spellings } : asked;
+  }, [asked, heroNames]);
   const [rows, setRows] = useState<VoiceLine[]>([]);
   const [matches, setMatches] = useState(0);
   // What the rows answer: an empty list says why only once it is the answer to the filter now.
   const [answered, setAnswered] = useState<{ facets: VoiceFacets; filter: VoiceFilter } | null>(null);
   const [openRow, setOpenRow] = useState<string | null>(null);
 
-  // Clips the user edited (kept in memory until packed): clip -> true if muted, false if replaced.
+  // Clips the user edited (kept in memory until packed): clip -> true if deleted (silent), false if replaced.
   const [edited, setEdited] = useState<Map<string, boolean>>(new Map());
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const [onlyEdits, setOnlyEdits] = useState(false);
   const [busy, setBusy] = useState(false);
+  // What went well is said for a while, what went wrong until it is closed.
+  useEffect(() => {
+    if (!note?.ok || !active) return;
+    const h = setTimeout(() => setNote((n) => (n === note ? null : n)), 9000);
+    return () => clearTimeout(h);
+  }, [note, active]);
   const said = useSaidHere(active);
-  useEffect(() => {
-    said.showing("pack", note?.text);
-  }, [note]);
 
-  const [now, setNow] = useState<Now>(null);
-  const [playError, setPlayError] = useState("");
-  const [autoNext, setAutoNext] = useState(false);
-  const [volume, setVolume] = useState(() => Number(localStorage.getItem("df.voice.volume") ?? 0.9));
+  // The picked lines, and every line that was on screen, by key.
+  const [picks, setPicks] = useState<Picks>(NOTHING);
+  // Every line that passes the filter is picked, also those not loaded yet.
+  const [every, setEvery] = useState(false);
+  const seen = useRef(new Map<string, VoiceLine>());
+  const [cursor, setCursor] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const [cursor, setCursor] = useState<string | null>(null); // row the keyboard is on
+  const [cutting, setCutting] = useState<{ title: string; load: () => Promise<ArrayBuffer>; line?: LineTakes } | null>(null);
+  const [soundsAt, setSoundsAt] = useState(0); // counts up when "Your sounds" has to be read again
+  const [gain, setGain] = useState(3);
+  const stopWork = useRef(false);
+
+  const player = usePlayer((t) => editCall("voice_audio", { clip: t.clip }));
+  const [playOnClick, setPlayOnClick] = useState(() => localStorage.getItem(PLAY_ON_CLICK) !== "no");
   useEffect(() => {
-    if (audio.current) audio.current.volume = volume;
-    localStorage.setItem("df.voice.volume", String(volume));
-  }, [volume]);
-  const [time, setTime] = useState({ t: 0, d: 0, playing: false });
-  const audio = useRef<HTMLAudioElement | null>(null);
-  const urlRef = useRef<string | null>(null);
-  const heroNames = useHeroNames();
-  const playToken = useRef(0);
+    localStorage.setItem(PLAY_ON_CLICK, playOnClick ? "yes" : "no");
+  }, [playOnClick]);
 
   const applyInfo = useCallback((i: VoiceInfo) => {
     setInfo(i);
@@ -127,11 +146,11 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   useExternalEdits(() => {
     setNote(null);
     said.forget("voice_mute", "voice_replace");
-    setPlayError("");
+    player.clearError();
     void refreshEdits().catch(() => {});
   });
 
-  // List or tree view. In the tree, open groups/topics and the lines loaded for each topic.
+  // List or groups. In the groups: which are open, and the lines loaded for each topic.
   const [view, setView] = useState<"list" | "tree">("list");
   const [tree, setTree] = useState<VoiceTreeGroup[] | null>(null);
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
@@ -141,73 +160,84 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   const [dragging, setDragging] = useState(false);
   const editKey = filter.edited ? edited : null;
 
-  const fail = (e: unknown) => setNote({ ok: false, text: String(e) });
+  /** What the dropped files were called before the backend got a copy of each. */
+  const dropped = useRef(new Map<string, string>());
+  const soundName = (path: string) => dropped.current.get(path) ?? fileName(path);
+  const fail = (e: unknown) => setNote({ ok: false, text: [...dropped.current].reduce((said, [path, name]) => said.replaceAll(fileName(path), name), String(e)) });
   const label = (hero: string) => heroLabel(hero, heroNames);
-  const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+  const lineName = (r: VoiceLine) => heroWords(r.label || r.event, heroNames);
+  const unpick = () => (setPicks(NOTHING), setEvery(false));
+  const pickedLines = () => [...picks.set].flatMap((k) => seen.current.get(k) ?? []);
 
-  /** Replace clips (one take, or every take of a line) with a sound file. Asks for the file if none is given. */
-  async function replaceClips(line: LineTakes, file?: string) {
-    const { clips } = line;
-    let picked: string | null = file ?? null;
-    if (!picked) {
+  /** Replace takes with a sound file: one take, a line, or several lines. Asks for the files if none are given. */
+  async function replaceLines(targets: LineTakes[], files?: string[], told?: string) {
+    const all = [...new Set(targets.flatMap((l) => l.clips))];
+    if (!all.length) return;
+    let paths = files ?? [];
+    if (!paths.length) {
       const p = await openDialog({
-        multiple: false,
-        title: "Pick the new audio (MP3, WAV, OGG, FLAC or M4A)",
+        multiple: all.length > 1,
+        title: all.length > 1 ? "Pick the new audio. Several files are dealt out in order." : "Pick the new audio (MP3, WAV, OGG, FLAC or M4A)",
         filters: AUDIO_FILTERS,
       });
-      if (typeof p !== "string") return;
-      picked = p;
+      paths = Array.isArray(p) ? p : typeof p === "string" ? [p] : [];
+      if (!paths.length) return;
     }
+    // A line of several takes and several files: shuffled, as the game shuffles the takes.
+    if (targets.length === 1 && paths.length > 1 && all.length > 1) return spread({ line: targets[0] }, paths, takes(all.length));
+    const used = paths.slice(0, all.length);
     setBusy(true);
     setNote(null);
     try {
-      const also = await rowAlso(countLine, line, label);
-      const r = await editCall("voice_replace", {
-        clips,
-        audioPath: picked,
-      });
-      setEdited((s) => {
-        const n = new Map(s);
-        clips.forEach((c) => n.set(c, false));
-        return n;
-      });
-      const what = clips.length === 1 ? fileName(clips[0]) : `${clips.length} takes`;
-      setNote({ ok: true, text: `${what} replaced by ${fileName(picked)} (${r.duration.toFixed(1)}s). Play it to check, then pack.${also}` });
+      const also = await manyAlso(countLine, targets, label);
+      let long = 0;
+      if (used.length === 1) long = (await editCall("voice_replace", { clips: all, audioPath: used[0] })).duration;
+      else
+        await invokeGroup("replace voicelines", async (call) => {
+          for (const [i, audioPath] of used.entries()) await call("voice_replace", { clips: all.filter((_, k) => k % used.length === i), audioPath });
+        });
+      await refreshEdits();
+      const what = targets.length > 1 ? lines(targets.length) : all.length === 1 ? fileName(all[0]) : `${all.length} takes`;
+      setNote({ ok: true, text: told ?? `${what} replaced by ${used.length > 1 ? `${used.length} sounds, in order` : `${soundName(used[0])} (${long.toFixed(1)}s)`}.${paths.length > used.length ? " The other files were not needed." : ""}${also}` });
     } catch (e) {
       fail(e);
+      await refreshEdits().catch(() => {});
     } finally {
       setBusy(false);
     }
   }
 
-  async function revertClips(clips: string[]) {
+  /** Puts takes back to the original, whether they were replaced or deleted. */
+  async function restore(clips: string[]) {
+    const changed = clips.filter((c) => edited.has(c));
+    if (!changed.length) return;
+    setBusy(true);
     try {
-      await invokeGroup("undo voiceline", async (call) => {
-        for (const clip of clips) await call("voice_revert", { clip });
+      await invokeGroup("restore voicelines", async (call) => {
+        for (const clip of changed) await call("voice_revert", { clip });
       });
+      setNote({ ok: true, text: `${changed.length === 1 ? fileName(changed[0]) : takes(changed.length)} back to the original.` });
     } catch (e) {
       fail(e);
-      // The clips before the failed one are reverted.
+    } finally {
+      // Also after an error: the clips before the failed one are back.
       await refreshEdits().catch(() => {});
-      return;
+      setBusy(false);
     }
-    setEdited((s) => {
-      const n = new Map(s);
-      clips.forEach((c) => n.delete(c));
-      return n;
-    });
-    setNote({ ok: true, text: `${clips.length === 1 ? fileName(clips[0]) : clips.length + " takes"} back to the original.` });
   }
 
-  /** Mute or unmute clips (a take or a line). */
-  async function muteClips(line: LineTakes, mute: boolean) {
+  /** Deletes takes: the game has nothing to say there. */
+  async function remove(targets: LineTakes[]) {
+    const clips = [...new Set(targets.flatMap((l) => l.clips))].filter((c) => edited.get(c) !== true);
+    if (!clips.length) return;
     setBusy(true);
     setNote(null);
     try {
-      const also = mute ? await rowAlso(countLine, line, label, true) : "";
-      const n = await editCall("voice_mute_clips", { clips: line.clips, mute });
+      const also = await manyAlso(countLine, targets, label, true);
+      const n = await editCall("voice_mute_clips", { clips, mute: true });
       await refreshEdits();
-      setNote({ ok: true, text: `${mute ? "Muted" : "Unmuted"} ${takes(n)}.${n ? also : ""}` });
+      const what = targets.length > 1 ? lines(targets.length) : takes(n);
+      setNote({ ok: true, text: `Deleted ${what}. The game stays silent there until you restore ${n === 1 ? "it" : "them"}.${n ? also : ""}` });
     } catch (e) {
       fail(e);
     } finally {
@@ -218,22 +248,22 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   const countLine = (line: LineTakes) => editCall("voice_search", { filter: EMPTY, offset: 0, limit: 0, line });
   const countLines = (where: VoiceFilter) => editCall("voice_search", { filter: where, offset: 0, limit: 0 });
 
-  /** Mute or unmute a whole tree branch: every line that passes the filter plus the branch. */
-  async function muteBranch(patch: Partial<VoiceFilter>, name: string, mute: boolean) {
-    const where = groupWords(filter, { patch, name }, label);
+  /** Delete every line that passes the filter plus the branch; without a name it is about the selection. */
+  async function removeBranch(patch: Partial<VoiceFilter>, name: string) {
+    const where = name ? groupWords(filter, { patch, name }, label) : "the selected lines";
     setBusy(true);
-    // Muting is a job, shown in the strip.
-    setNote(mute ? null : { ok: true, text: `Unmuting ${where}…` });
+    // This is a job, shown in the strip.
+    setNote(null);
     try {
-      const lines = { ...filter, ...patch };
+      const those = { ...filter, ...patch };
       // Before the change: a filter by edits passes other lines after it.
-      const also = mute ? alsoWords((await countLines(lines)).touched?.also ?? [], label, true) : "";
-      const n = await editCall("voice_mute_matching", { filter: lines, mute });
+      const also = alsoWords((await countLines(those)).touched?.also ?? [], label, true);
+      const n = await editCall("voice_mute_matching", { filter: those, mute: true });
       await refreshEdits();
-      setNote({ ok: true, text: `${mute ? "Muted" : "Unmuted"} ${takes(n)} in ${where}.${n && also ? " " + also : ""}` });
+      setNote({ ok: true, text: `Deleted ${takes(n)} in ${where}.${n && also ? " " + also : ""}` });
     } catch (e) {
       said.ended("voice_mute", e);
-      if (wasCancelled(e)) setNote({ ok: true, text: "Muting cancelled." });
+      if (wasCancelled(e)) setNote({ ok: true, text: "Deleting cancelled." });
       else fail(e);
     } finally {
       setBusy(false);
@@ -254,33 +284,82 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     }
   }
 
-  async function packVpk() {
-    const out = await saveDialog({
-      title: "Save the VPK (name must end with _dir.vpk)",
-      defaultPath: "pak99_dir.vpk",
-      filters: [{ name: "VPK", extensions: ["vpk"] }],
-    });
-    if (!out) return;
+  /** Works through clips one after another, telling how far it is; the Stop button ends it early. */
+  async function through(clips: string[], doing: string, each: (clip: string) => Promise<void>): Promise<number> {
+    stopWork.current = false;
+    let n = 0;
+    for (const clip of clips) {
+      if (stopWork.current) break;
+      setWork(clips.length > 1 ? `${doing} ${n + 1} of ${grouped(clips.length)}…` : `${doing}…`);
+      await each(clip);
+      n++;
+    }
+    return n;
+  }
+  const [work, setWork] = useState("");
+
+  /** Every take as an MP3 in a folder, under its own name, so changed files can be matched by name again. */
+  async function saveMany(clips: string[]) {
+    if (clips.length === 1) return saveClip(clips[0]);
+    const dir = await openDialog({ directory: true, title: `Where to put ${grouped(clips.length)} MP3s` });
+    if (typeof dir !== "string") return;
+    const used = new Map<string, number>();
     setBusy(true);
     setNote(null);
     try {
-      const r = await editCall("pack_vpk", {
-        output: out,
-        onlyEdits,
+      const n = await through(clips, "Saving", async (clip) => {
+        const base = fileName(clip).replace(/\.vsnd_c$/, "");
+        const k = used.get(base) ?? 0;
+        used.set(base, k + 1);
+        await editCall("voice_save_clip", { clip, outPath: `${dir}\\${base}${k ? ` (${k + 1})` : ""}.mp3` });
       });
-      setNote({
-        ok: true,
-        text: `Packed ${grouped(r.files)} file(s), ${grouped(r.edited)} edited file(s), ${(r.bytes / 1024 / 1024).toFixed(1)} MB: ${r.path}.${packNotes(r)} Copy it into Deadlock's game/citadel/addons folder.`,
-      });
+      setNote({ ok: true, text: `Saved ${n} MP3${n === 1 ? "" : "s"} to ${dir}` });
     } catch (e) {
-      if (wasCancelled(e)) {
-        noted("pack", "cancelled", e);
-        setNote({ ok: true, text: "Pack cancelled." });
-      } else {
-        said.ended("pack", e);
-        fail(e);
-      }
+      fail(e);
     } finally {
+      setWork("");
+      setBusy(false);
+    }
+  }
+
+  /** Louder, quieter or cut: each take is changed as it sounds now, and all of it is one step to undo. */
+  async function changeSound(clips: string[], c: Change, doing: string) {
+    setBusy(true);
+    setNote(null);
+    let n = 0;
+    try {
+      await invokeGroup("change a voiceline's sound", async (call) => {
+        n = await through(clips, doing, async (clip) => {
+          const wav = toWav(change(await decode(await call("voice_audio", { clip })), c));
+          const audioPath = await call("voice_stage_file", wav, { headers: { "x-ext": "wav" } });
+          await call("voice_replace", { clips: [clip], audioPath });
+        });
+      });
+      setNote({ ok: true, text: `${takes(n)} changed.` });
+    } catch (e) {
+      fail(e);
+    } finally {
+      setWork("");
+      await refreshEdits().catch(() => {});
+      setBusy(false);
+    }
+  }
+
+  /** Sounds named like a take go to that take. */
+  async function matchNames(paths: string[]) {
+    setBusy(true);
+    setNote(null);
+    try {
+      const { found, left } = byName(paths, await readAll({ ...EMPTY, hero: filter.hero }));
+      if (!found.length) return setNote({ ok: false, text: "None of these sounds is named like a voiceline. Save lines as MP3 to get their names." });
+      await invokeGroup("replace voicelines", async (call) => {
+        for (const { clip, path } of found) await call("voice_replace", { clips: [clip], audioPath: path });
+      });
+      setNote({ ok: true, text: `${takes(found.length)} replaced by the sound of the same name.${left.length ? ` ${left.length} sound${left.length === 1 ? " has" : "s have"} no line of that name: ${left.slice(0, 3).map(fileName).join(", ")}${left.length > 3 ? "…" : ""}` : ""}` });
+    } catch (e) {
+      fail(e);
+    } finally {
+      await refreshEdits().catch(() => {});
       setBusy(false);
     }
   }
@@ -294,20 +373,24 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
       })
       .catch((e) => setLoadError(String(e)));
 
+  const opening = useRef(newestOf()).current;
   const load = useCallback(() => {
+    // What is read for a mod that was left since is not shown.
+    const still = opening();
     setLoading(true);
     setLoadError("");
     editCall("voice_open")
       .then((i) => {
         const last = i.scope?.length === 0 ? rememberedHero(i.all_heroes.map((h) => h.id), i.detected, heroNames) : null;
-        return last ? editCall("voice_set_scope", { heroes: [last] }) : i;
+        return last && still() ? editCall("voice_set_scope", { heroes: [last] }) : i;
       })
-      .then(applyInfo)
+      .then((i) => still() && applyInfo(i))
       .catch((e) => {
+        if (!still()) return;
         said.ended("voice_open", e);
         setLoadError(wasCancelled(e) ? READ_CANCELLED : String(e));
       })
-      .finally(() => setLoading(false));
+      .finally(() => still() && setLoading(false));
   }, [applyInfo]);
 
   // The opened VPK (or its game layer) changed: drop the old index and rows.
@@ -315,6 +398,8 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   useEffect(() => {
     if (seenEpoch.current === epoch) return;
     seenEpoch.current = epoch;
+    opening();
+    setLoading(false);
     said.forget("voice_open", "voice_mute", "voice_replace");
     setFacets(null);
     setInfo(null);
@@ -328,7 +413,17 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     setOpenRow(null);
     setLoadError("");
     setFilter(EMPTY);
+    player.stop();
   }, [epoch]);
+
+  // Other lines are shown: what was picked among the old ones would be changed unseen.
+  useEffect(() => {
+    unpick();
+    setCursor(null);
+    seen.current = new Map();
+  }, [filter, view, facets]);
+  for (const r of rows) seen.current.set(lineKey(r), r);
+  for (const p of topicRows.values()) for (const r of p.rows) seen.current.set(lineKey(r), r);
 
   // Load the index the first time the page is shown.
   useEffect(() => {
@@ -355,15 +450,30 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     };
   }, [facets, filter, editKey]);
 
+  const filterNow = useRef(filter);
+  filterNow.current = filter;
+  const openNow = useRef(openGroups);
+  openNow.current = openGroups;
+  /** The lines of a topic that is open, by its key. */
+  const readTopic = (key: string) =>
+    editCall("voice_search", { filter: { ...filter, ...JSON.parse(key) }, offset: 0, limit: 1000 })
+      .then((p) => filterNow.current === filter && setTopicRows((m) => new Map(m).set(key, p)))
+      .catch((e) => filterNow.current === filter && setLoadError(String(e)));
+
   // With the "your edits" filter on, lists follow edits as they happen.
-  // Tree view: group/topic counts for the current filter. Loaded topic rows are dropped when the filter changes.
+  // Tree view: group/topic counts for the current filter. The lines of open topics are read anew for it.
   useEffect(() => {
     setTopicRows(new Map());
     if (!facets || view !== "tree") return;
     let live = true;
     const h = setTimeout(() => {
       editCall("voice_tree", { filter })
-        .then((t) => live && setTree(t))
+        .then((t) => {
+          if (!live) return;
+          setTree(t);
+          const there = new Set(t.flatMap((g) => g.subs.flatMap((s) => s.topics.map((x) => branchKey({ group: g.id, sub: s.id, topic: x.id })))));
+          for (const key of openNow.current) if (there.has(key)) void readTopic(key);
+        })
         .catch((e) => live && setLoadError(String(e)));
     }, filter.text ? 180 : 0);
     return () => {
@@ -380,26 +490,20 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
       else n.add(key);
       return n;
     });
-    if (load && !topicRows.has(key)) {
-      editCall("voice_search", { filter: { ...filter, ...load }, offset: 0, limit: 1000 })
-        .then((p) => setTopicRows((m) => new Map(m).set(key, p)))
-        .catch((e) => setLoadError(String(e)));
-    }
+    if (load && !topicRows.has(key)) void readTopic(key);
   };
 
-  // Drop an audio file on a line (all its takes) or on one take to replace it.
+  // Drop an audio file on a line (all its takes), on one take, or on several picked lines.
   const activeRef = useRef(active);
   activeRef.current = active;
-  /** Files dropped on a target (see targetAt below). */
+  /** Files dropped on a target (see targetOf below). */
   async function onDrop(target: string, paths: string[]) {
     if (target.startsWith("c:")) {
       const line = JSON.parse(target.slice(2)) as LineTakes;
-      const { clips } = line;
-      if (paths.length === 1 || clips.length === 1) {
-        if (paths.length > 1) setNote({ ok: false, text: "One take holds one file: used the first one." });
-        return replaceClips(line, paths[0]);
-      }
-      return spread({ line }, paths, takes(clips.length));
+      const key = lineKey(line);
+      const whole = seen.current.get(key)?.clips.length === line.clips.length;
+      if (whole && picks.set.has(key) && picks.set.size > 1) return replaceLines(pickedLines().map(rowTakes), paths);
+      return replaceLines([line], paths);
     }
     const b = JSON.parse(target.slice(2)) as Branch;
     try {
@@ -428,7 +532,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
         ok: true,
         text:
           r.files === 1
-            ? `Replaced ${takes(r.clips)} in ${name} with ${fileName(paths[0])}.${also}`
+            ? `Replaced ${takes(r.clips)} in ${name} with ${soundName(paths[0])}.${also}`
             : `Replaced ${takes(r.clips)} in ${name} with ${r.files} files in random order (each file used at most ${r.max_uses} time${r.max_uses === 1 ? "" : "s"}).${also}`,
       });
     } catch (e) {
@@ -445,7 +549,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     try {
       const n = await editCall("voice_revert_matching", { filter: { ...filter, ...patch } });
       await refreshEdits();
-      setNote({ ok: true, text: `${groupWords(filter, { patch, name }, label)}: ${takes(n)} back to the original.` });
+      setNote({ ok: true, text: `${name ? groupWords(filter, { patch, name }, label) + ": " : ""}${takes(n)} back to the original.` });
     } catch (e) {
       fail(e);
     }
@@ -500,7 +604,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
           /* bad data */
         }
         if (!paths.length) return setNote({ ok: false, text: "That folder has no sounds in it yet." });
-        if (!t) return setNote({ ok: false, text: "Drop it onto a voiceline, one of its takes, or a branch in the Tree view." });
+        if (!t) return setNote({ ok: false, text: "Drop it onto a voiceline, one of its takes, or a group." });
         try {
           await dropRef.current(t, paths);
         } catch (err) {
@@ -511,14 +615,16 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
       const files = [...(e.dataTransfer?.files ?? [])];
       if (!files.length) return;
       if (!t) {
-        setNote({ ok: false, text: "Drop files onto a voiceline, one of its takes, or a branch in the Tree view." });
+        setNote({ ok: false, text: "Drop files onto a voiceline, one of its takes, or a group." });
         return;
       }
       try {
         const paths: string[] = [];
         for (const f of files) {
           const ext = (/\.([a-z0-9]{1,5})$/i.exec(f.name)?.[1] ?? "bin").toLowerCase();
-          paths.push(await editCall("voice_stage_file", await f.arrayBuffer(), { headers: { "x-ext": ext } }));
+          const path = await editCall("voice_stage_file", await f.arrayBuffer(), { headers: { "x-ext": ext } });
+          dropped.current.set(path, f.name);
+          paths.push(path);
         }
         await dropRef.current(t, paths);
       } catch (err) {
@@ -537,112 +643,132 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     };
   }, []);
 
-  const more = () =>
+  // The next lines come by themselves when the end of the list is near.
+  const reading = useRef<VoiceFilter | null>(null);
+  const more = () => {
+    if (reading.current === filter || rows.length >= matches || answered?.filter !== filter) return;
+    reading.current = filter;
     editCall("voice_search", { filter, offset: rows.length, limit: PAGE })
-      .then((p) => setRows((r) => [...r, ...p.rows]))
-      .catch((e) => setLoadError(String(e)));
+      .then((p) => reading.current === filter && setRows((r) => [...r, ...p.rows]))
+      .catch((e) => setLoadError(String(e)))
+      .finally(() => reading.current === filter && (reading.current = null));
+  };
 
-  // One audio element for the whole page.
-  useEffect(() => {
-    const a = new Audio();
-    audio.current = a;
-    a.volume = Number(localStorage.getItem("df.voice.volume") ?? 0.9);
-    const sync = () => setTime({ t: a.currentTime, d: isFinite(a.duration) ? a.duration : 0, playing: !a.paused && !a.ended });
-    a.addEventListener("timeupdate", sync);
-    a.addEventListener("play", sync);
-    a.addEventListener("pause", sync);
-    a.addEventListener("loadedmetadata", sync);
-    return () => {
-      a.pause();
-      a.src = "";
-      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
-    };
-  }, []);
+  const track = (r: VoiceLine, clip = r.clips[0]): Track => ({ id: lineKey(r), clip, title: lineName(r), under: [r.hero ? label(r.hero) : "Everyone", groupName(r.group)].join(" · "), hero: r.hero });
+  /** The lines as they stand on screen, in either view. */
+  const order = () => [...(listRef.current?.querySelectorAll<HTMLElement>("[data-line]") ?? [])].map((x) => x.dataset.line!);
+  const inOrder = () => order().flatMap((k) => seen.current.get(k) ?? []);
 
-  const play = useCallback(async (line: VoiceLine, clip: string) => {
-    const a = audio.current;
-    if (!a) return;
-    const token = ++playToken.current;
-    setPlayError("");
-    setNow({ line, clip });
+  function playLine(r: VoiceLine, clip?: string) {
+    const key = lineKey(r);
+    const it = clip ?? r.clips[0];
+    if (!it) return;
+    if (player.now?.id === key && (!clip || player.now.clip === clip) && player.playing) return player.toggle();
+    const all = inOrder().filter((x) => x.clips.length);
+    const at = all.findIndex((x) => lineKey(x) === key);
+    player.play(at < 0 ? [track(r, it)] : all.map((x, i) => track(x, i === at ? it : x.clips[0])), Math.max(0, at));
+  }
+  const choose = (p: Picks, key: string | null) => {
+    setPicks(p);
+    setEvery(false);
+    setCursor(key);
+  };
+  async function pickAll() {
+    if (picks.set.size && (every || picks.set.size >= matches)) return unpick();
     try {
-      const buf = await editCall("voice_audio", { clip });
-      if (token !== playToken.current) return; // user clicked something else
-      if (urlRef.current) URL.revokeObjectURL(urlRef.current);
-      urlRef.current = URL.createObjectURL(new Blob([buf], { type: "audio/mpeg" }));
-      a.src = urlRef.current;
-      await a.play();
+      const all = rows.length < matches || view === "tree" ? await readAll(filter) : rows;
+      for (const r of all) seen.current.set(lineKey(r), r);
+      setPicks({ set: new Set(all.map(lineKey)), at: null });
+      setEvery(true);
     } catch (e) {
-      if (token === playToken.current) setPlayError(`${clip.split("/").pop()}: ${String(e)}`);
+      fail(e);
     }
-  }, []);
+  }
 
-  // Optionally continue with the next row when a clip ends.
-  useEffect(() => {
-    const a = audio.current;
-    if (!a) return;
-    const onEnd = () => {
-      if (!autoNext || !now) return;
-      const i = rows.findIndex((r) => r.event === now.line.event);
-      const next = rows.slice(i + 1).find((r) => r.clips.length);
-      if (next) play(next, next.clips[0]);
-    };
-    a.addEventListener("ended", onEnd);
-    return () => a.removeEventListener("ended", onEnd);
-  }, [autoNext, now, rows, play]);
+  const picked = picks.set.size;
+  const chosen = useMemo(() => pickedLines(), [picks]);
+  const chosenClips = useMemo(() => [...new Set(chosen.flatMap((r) => r.clips))], [chosen]);
+  const anyChanged = chosenClips.some((c) => edited.has(c));
+  const anyThere = chosenClips.some((c) => edited.get(c) !== true);
+  const doReplace = () => void replaceLines(chosen.map(rowTakes));
+  // With every line picked the filter says it in fewer words, and it runs as a job that can be cancelled.
+  const doRemove = () => void (every && picked > PAGE ? removeBranch({}, "") : remove(chosen.map(rowTakes)));
+  const doRestore = () => void (every && picked > PAGE ? resetBranch({}, "") : restore(chosenClips));
+  const doPlay = () => player.play(chosen.flatMap((r) => r.clips.map((c) => track(r, c))), 0, true);
 
-  const toggle = () => {
-    const a = audio.current;
-    if (!a || !now) return;
-    if (a.paused) void a.play();
-    else a.pause();
-  };
-
-  /** The line before or after the one playing. */
-  const skip = (by: 1 | -1) => {
-    let i = rows.findIndex((r) => r.event === now?.line.event && r.source === now.line.source);
-    for (i += by; i >= 0 && i < rows.length; i += by)
-      if (rows[i].clips.length) return void play(rows[i], rows[i].clips[0]);
-  };
-  const rowId = (r: VoiceLine, scope = "") => scope + "|" + r.event + r.source;
-  /** Arrows walk the list, Space plays, Enter opens, M mutes, R replaces. */
+  /** Arrows walk the list, Shift takes the lines along, Space plays, Enter shows the takes, Delete deletes, R replaces. */
   const onKeys = (e: React.KeyboardEvent) => {
-    if (/^(INPUT|SELECT|BUTTON|TEXTAREA)$/.test((e.target as HTMLElement).tagName) || e.ctrlKey || e.metaKey || e.altKey || view !== "list") return;
-    const i = rows.findIndex((r) => rowId(r) === cursor);
-    const r = rows[i];
+    if (/^(INPUT|SELECT|TEXTAREA)$/.test((e.target as HTMLElement).tagName) && (e.target as HTMLInputElement).type !== "checkbox") return;
     const k = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && k === "a") {
+      e.preventDefault();
+      if (!every) void pickAll();
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Buttons keep their own Enter and Space.
+    if ((e.target as HTMLElement).tagName === "BUTTON" && (k === " " || k === "enter")) return;
+    const r = cursor ? seen.current.get(cursor) : undefined;
     if (k === "arrowdown" || k === "arrowup") {
-      const j = Math.max(0, Math.min(rows.length - 1, i + (k === "arrowdown" ? 1 : -1)));
-      if (!rows[j]) return;
-      setCursor(rowId(rows[j]));
-      listRef.current?.querySelector(`[data-row="${CSS.escape(rowId(rows[j]))}"]`)?.scrollIntoView({ block: "nearest" });
+      const next = step(order(), cursor, k === "arrowdown" ? 1 : -1);
+      if (!next) return;
+      choose(pick(picks, order(), next, { shift: e.shiftKey }), next);
+      listRef.current?.querySelector(`[data-line="${CSS.escape(next)}"]`)?.scrollIntoView({ block: "nearest" });
     } else if (k === " ") {
-      if (r?.clips.length && r.event !== now?.line.event) void play(r, r.clips[0]);
-      else toggle();
-    } else if (!r) return;
-    else if (k === "enter") setOpenRow((o) => (o === cursor ? null : cursor));
-    else if (k === "m" && r.clips.length && !busy) void muteClips(takesOf(r), !r.clips.every((c) => edited.get(c) === true));
-    else if (k === "r" && r.clips.length && !busy) void replaceClips(takesOf(r));
+      if (r && player.now?.id !== cursor) playLine(r);
+      else player.toggle();
+    } else if (k === "escape" && picked) unpick();
+    else if (k === "enter" && r) setOpenRow((o) => (o === cursor ? null : cursor));
+    else if (k === "delete" && picked && !busy) doRemove();
+    else if (k === "r" && picked && !busy) doReplace();
     else return;
     e.preventDefault();
   };
+
+  const cutTake = (r: VoiceLine, clip: string) => setCutting({ title: lineName(r), load: () => editCall("voice_audio", { clip }), line: takesOf(r, [clip]) });
   const rowMenu = (e: React.MouseEvent, r: VoiceLine) => {
-    const muted = r.clips.length > 0 && r.clips.every((c) => edited.get(c) === true);
-    const changed = r.clips.filter((c) => edited.has(c));
-    const n = r.clips.length;
+    const key = lineKey(r);
+    // A right click on a picked line is about all picked ones, on another line about that one.
+    const many = picks.set.has(key) && picks.set.size > 1;
+    if (!picks.set.has(key)) choose({ set: new Set([key]), at: key }, key);
+    const these = many ? pickedLines() : [r];
+    const targets = these.map(rowTakes);
+    const clips = [...new Set(these.flatMap((x) => x.clips))];
+    const n = clips.length;
     const items: MenuItem[] = [
-      { title: r.label || r.event },
-      { label: "Play", icon: Play, keys: "Space", off: !n, run: () => void play(r, r.clips[0]) },
-      { label: n > 1 ? `Replace all ${n} takes…` : "Replace…", icon: Upload, keys: "R", off: !n || busy, run: () => void replaceClips(takesOf(r)) },
-      { label: muted ? "Unmute" : "Mute", icon: muted ? Volume2 : VolumeX, keys: "M", off: !n || busy, run: () => void muteClips(takesOf(r), !muted) },
-      { label: "Back to the original", icon: RotateCcw, off: !changed.length, run: () => void revertClips(changed) },
+      { title: many ? lines(these.length) : lineName(r) },
+      { label: "Play", icon: Play, keys: "Space", off: !n, run: () => (many ? player.play(these.flatMap((x) => x.clips.map((c) => track(x, c))), 0, true) : playLine(r)) },
+      { label: "Replace…", icon: Upload, keys: "R", off: !n || busy, run: () => void replaceLines(targets) },
+      ...(many ? [] : ([{ label: "Cut or change volume…", icon: Scissors, off: !n || busy, run: () => (r.clips.length > 1 ? (setOpenRow(key), toast("Choose the take to edit")) : cutTake(r, r.clips[0])) }] as MenuItem[])),
+      { label: n > 1 ? `Save ${n} MP3s…` : "Save as MP3…", icon: Download, off: !n || busy, run: () => void saveMany(clips) },
       "line",
-      { label: "Save as MP3…", icon: Download, off: !n, run: () => void saveClip(r.clips[0]) },
-      { label: "Find lines like it", icon: Search, run: () => set({ text: "", hero: r.hero, group: r.group, sub: r.sub || null, topic: r.topic }) },
-      { label: "Copy event name", icon: Copy, run: () => void navigator.clipboard?.writeText(r.event).then(() => toast("Copied")) },
+      { label: "Restore the original", icon: RotateCcw, off: busy || !clips.some((c) => edited.has(c)), run: () => void restore(clips) },
+      { label: "Delete", icon: Trash2, keys: "Del", danger: true, off: busy || !clips.some((c) => edited.get(c) !== true), run: () => void remove(targets) },
+      ...(many
+        ? []
+        : (["line", { label: "Show lines like it", icon: Search, run: () => set({ text: "", hero: r.hero, group: r.group, sub: r.sub || null, topic: r.topic }) }, { label: "Copy event name", icon: Copy, run: () => void copyText(r.event) }] as MenuItem[])),
     ];
     openMenu(e, items);
   };
+  const latest = useRef<RowActs>(null!);
+  latest.current = {
+    click: (e, r) => {
+      const how = howOf(e);
+      const key = lineKey(r);
+      choose(pick(picks, order(), key, how), key);
+      if (playOnClick && !how.ctrl && !how.shift && e.detail === 1 && r.clips.length) playLine(r);
+    },
+    tick: (e, r) => choose(tick(picks, order(), lineKey(r), howOf(e)), lineKey(r)),
+    play: (r, clip) => playLine(r, clip),
+    open: (r) => setOpenRow((o) => (o === lineKey(r) ? null : lineKey(r))),
+    menu: rowMenu,
+    replace: (r, clip) => void replaceLines([takesOf(r, [clip])]),
+    remove: (r, clip) => void remove([takesOf(r, [clip])]),
+    restore: (_, clip) => void restore([clip]),
+    cut: cutTake,
+    save: (clip) => void saveClip(clip),
+  };
+  const rowActs = useMemo<RowActs>(() => Object.fromEntries((["click", "tick", "play", "open", "menu", "replace", "remove", "restore", "cut", "save"] as const).map((k) => [k, (...a: unknown[]) => (latest.current[k] as (...x: unknown[]) => void)(...a)])) as RowActs, []);
 
   const set = (patch: Partial<VoiceFilter>) => setFilter((f) => ({ ...f, ...patch }));
   const num = (s: string) => (s.trim() === "" || isNaN(Number(s)) ? null : Number(s));
@@ -650,66 +776,48 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   if (loadError && !facets) {
     const stopped = loadError === READ_CANCELLED;
     return (
-      <div className="vo-msg">
+      <div className="vl-msg">
         <p className={stopped ? "muted" : "vfx-err"}>{loadError}</p>
         {!stopped && !loadError.includes("VPK Browser") && <p className="muted small">Open a VPK in the VPK Browser first (and a game VPK under it if it is a mod), then try again.</p>}
         <button onClick={load}>Try again</button>
       </div>
     );
   }
-  if (!facets) return <p className="muted vo-msg">{loading ? "Reading voice files… (a few seconds)" : "…"}</p>;
+  if (!facets) return <p className="muted vl-msg">{loading ? "Reading voice files… (a few seconds)" : "…"}</p>;
   const otherIds = new Set(info?.others.map((h) => h.id));
 
-  const chips = (list: Facet[], key: "category" | "perspective" | "origin") => (
-    <div className="vo-chips">
-      <button className={filter[key] == null ? "on" : ""} onClick={() => set({ [key]: null })}>
-        all
-      </button>
-      {list.map((f) => (
-        <button
-          key={f.id}
-          className={filter[key] === f.id ? "on" : ""}
-          onClick={() => set({ [key]: filter[key] === f.id ? null : f.id })}
-        >
-          {f.id} <span className="muted">{f.count}</span>
+  const chips = (list: [string | null, string, number?][], on: string | null, pickOne: (id: string | null) => void) => (
+    <div className="chips">
+      {list.map(([id, name, n]) => (
+        <button key={name} className={"chip" + (on === id ? " on" : "")} aria-pressed={on === id} onClick={() => pickOne(on === id ? null : id)}>
+          {name} {n != null && <span className="muted">{grouped(n)}</span>}
         </button>
       ))}
     </div>
   );
+  const facetChips = (list: Facet[], name: (id: string) => string = (x) => x) => [[null, "Any"], ...list.map((f) => [f.id, name(f.id), f.count])] as [string | null, string, number?][];
 
-  /** Header of a tree branch: open/close, counts, mute/unmute/reset, and a drop target for files. */
-  const branchHead = (
-    patch: Partial<VoiceFilter>,
-    name: string,
-    info: string,
-    cls: string,
-    loadsRows = false,
-  ) => {
+  /** Header of a group: open or close it, how much is in it, a menu for all of it, and a drop target for files. */
+  const branchHead = (patch: Partial<VoiceFilter>, name: string, about: string, cls: string, loadsRows = false) => {
     const key = branchKey(patch);
     const open = openGroups.has(key);
     const drop: Branch = { patch, name };
     const dropJson = JSON.stringify(drop);
     const flip = () => toggleBranch(key, loadsRows ? patch : undefined);
+    const menu = (e: React.MouseEvent) =>
+      openMenu(e, [
+        { title: `Every line in "${name}"` },
+        { label: "Replace…", icon: Upload, off: busy, run: () => void pickForBranch(drop) },
+        { label: "Restore the originals", icon: RotateCcw, off: busy, run: () => void resetBranch(patch, name) },
+        { label: "Delete", icon: Trash2, danger: true, off: busy, run: () => void removeBranch(patch, name) },
+      ]);
     return (
-      <div
-        className={"vo-branch-head " + cls + (dropOver === "b:" + dropJson ? " drop" : "")}
-        {...{ [BRANCH_ATTR]: dropJson }}
-        title="Drop one or more audio files here to replace every line in this branch"
-      >
-        <button className="vo-twist" onClick={flip} aria-label={open ? "Close" : "Open"}>{open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>
-        <span className="vo-branch-name" onClick={flip}>{name}</span>
-        <span className="muted small">{info}</span>
-        <button disabled={busy} title="Pick files to spread over every line here" onClick={() => pickForBranch(drop)}>
-          Replace…
+      <div className={"vl-group " + cls + (dropOver === "b:" + dropJson ? " drop" : "")} {...{ [BRANCH_ATTR]: dropJson }} onContextMenu={menu} title="Drop audio files here to replace every line in this group">
+        <button className="vl-fold" onClick={flip} aria-expanded={open}>
+          {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />} <b>{name}</b> <span className="muted">{about}</span>
         </button>
-        <button disabled={busy} title="Make every line here silent" onClick={() => muteBranch(patch, name, true)}>
-          Mute
-        </button>
-        <button disabled={busy} title="Take the silence off every line here" onClick={() => muteBranch(patch, name, false)}>
-          Unmute
-        </button>
-        <button disabled={busy} title="Undo every replace and mute here" onClick={() => resetBranch(patch, name)}>
-          Reset
+        <button className="ghost small-btn" onClick={menu}>
+          Change all <ChevronDown size={13} />
         </button>
       </div>
     );
@@ -726,108 +834,33 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     if (paths.length) await onDrop("b:" + JSON.stringify(drop), paths);
   }
 
-  /** One voiceline row (with its takes when opened). `scope` keeps keys unique across tree branches. */
-  const renderRow = (r: VoiceLine, scope: string) => {
-    const sel = now?.line.event === r.event;
-    const rowKey = scope + "|" + r.event + r.source;
-    const open = openRow === rowKey;
-    const lineDrop = JSON.stringify(takesOf(r));
-    const allMuted = r.clips.length > 0 && r.clips.every((c) => edited.get(c) === true);
-    const anyReplaced = r.clips.some((c) => edited.get(c) === false);
-    const anyMuted = r.clips.some((c) => edited.get(c) === true);
+  const several = (info?.scope ?? facets.heroes).length !== 1 && !filter.hero;
+  const renderRow = (r: VoiceLine) => {
+    const key = lineKey(r);
+    const here = player.now?.id === key;
     return (
-      <div
-        key={rowKey}
-        data-row={rowKey}
-        className={"vo-row" + (sel ? " sel" : "") + (cursor === rowKey ? " cur" : "") + (open ? " open" : "") + (allMuted ? " muted" : "") + (anyReplaced ? " replaced" : "") + (dropOver === "c:" + lineDrop ? " drop" : "")}
-        onContextMenu={(e) => rowMenu(e, r)}
-        {...(r.clips.length ? { [DROP_ATTR]: lineDrop } : {})}
-      >
-        <div className="vo-line" onClick={() => setCursor(rowKey)} onDoubleClick={() => r.clips.length && play(r, r.clips[0])}>
-          <button
-            className={"vo-play" + (sel && time.playing ? " on" : "")}
-            disabled={!r.clips.length}
-            title={r.clips.length ? "Play" : "No audio in this event"}
-            onClick={() => (sel && time.playing ? toggle() : play(r, r.clips[0]))}
-          >
-            {sel && time.playing ? <Pause size={14} /> : <Play size={14} />}
-          </button>
-          <HeroFace hero={r.hero} size={30} />
-          <div className="vo-text" onClick={() => setOpenRow(open ? null : rowKey)} title={r.event}>
-            <span className="vo-label">{r.label || r.event}</span>
-            <span className="vo-under">
-              {r.hero ? heroLabel(r.hero, heroNames) : "Everyone"} · {groupName(r.group)} · {r.perspective}
-              {r.clips.length > 1 && ` · ${r.clips.length} takes`}
-            </span>
-          </div>
-          {facets.origins.length > 1 && r.origin === "mod" && <span className="tag">in your mod</span>}
-          {anyReplaced && <span className="tag warn">replaced</span>}
-          {anyMuted && <span className="tag muted-tag">muted</span>}
-          <span className="vo-acts">
-            <button disabled={busy || !r.clips.length} title="Replace with your own sound" onClick={() => replaceClips(takesOf(r))}>
-              <Upload size={14} /> Replace
-            </button>
-            <button disabled={busy || !r.clips.length} title={allMuted ? "Unmute this line" : "Mute this line (every take)"} onClick={() => muteClips(takesOf(r), !allMuted)}>
-              {allMuted ? <Volume2 size={14} /> : <VolumeX size={14} />}
-            </button>
-            <button title="More (or right click)" aria-label="More" onClick={(e) => rowMenu(e, r)}>
-              <MoreHorizontal size={14} />
-            </button>
-          </span>
-          <span className="muted small vo-dur">{dur(r.duration)}</span>
-        </div>
-        {sel && (
-          <div className="vo-prog">
-            <i style={{ width: `${time.d ? (time.t / time.d) * 100 : 0}%` }} />
-          </div>
-        )}
-        {open && (
-          <div className="vo-detail small">
-            <div>
-              event: <code>{r.event}</code>
-            </div>
-            <div className="muted">file: {r.source} ({r.origin === "mod" ? "in your VPK" : "from game VPK"})</div>
-            {r.clips.length > 1 && (
-              <div className="vo-clip">
-                <span className="muted">all {r.clips.length} takes:</span>
-                <button disabled={busy} onClick={() => replaceClips(takesOf(r))}>Replace all…</button>
-                {r.clips.some((c) => edited.has(c)) && (
-                  <button onClick={() => revertClips(r.clips.filter((c) => edited.has(c)))}>Undo all</button>
-                )}
-              </div>
-            )}
-            {r.clips.map((c) => {
-              const takeDrop = JSON.stringify(takesOf(r, [c]));
-              const st = edited.get(c);
-              return (
-                <div key={c} className={"vo-clip" + (dropOver === "c:" + takeDrop ? " drop" : "")} {...{ [DROP_ATTR]: takeDrop }}>
-                  <button className="vo-play" title="Play this take" onClick={() => play(r, c)}><Play size={12} /></button>
-                  <code title={c}>{c.split("/").slice(-2).join("/")}</code>
-                  {st === false && <span className="tag warn">replaced</span>}
-                  {st === true && <span className="tag muted-tag">muted</span>}
-                  <button disabled={busy} onClick={() => replaceClips(takesOf(r, [c]))}>Replace…</button>
-                  {st !== true && <button disabled={busy} onClick={() => muteClips(takesOf(r, [c]), true)}>Mute</button>}
-                  {st !== undefined && <button onClick={() => revertClips([c])}>Undo</button>}
-                  <button onClick={() => saveClip(c)}>Save mp3</button>
-                </div>
-              );
-            })}
-            {!r.clips.length && <div className="muted">no clips</div>}
-          </div>
-        )}
-      </div>
+      <VoiceRow
+        key={key}
+        r={r}
+        name={lineName(r)}
+        acts={rowActs}
+        marks={marksOf(r, edited)}
+        kind={filter.group ? r.perspective : `${groupName(r.group)} · ${r.perspective}`}
+        who={several ? (r.hero ? label(r.hero) : "Everyone") : null}
+        mine={facets.origins.length > 1 && r.origin === "mod"}
+        picked={picks.set.has(key)}
+        at={cursor === key}
+        open={openRow === key}
+        clip={here ? player.now!.clip : null}
+        playing={here && player.playing}
+        over={dropOver && dropOver.startsWith("c:") && JSON.parse(dropOver.slice(2)).event === r.event ? dropOver : null}
+        busy={busy}
+      />
     );
   };
 
-  const replacedN = [...edited.values()].filter((m) => !m).length;
-  const mutedN = edited.size - replacedN;
-  const moreCount =
-    (filter.edited ? 1 : 0) +
-    (filter.perspective ? 1 : 0) +
-    (filter.origin ? 1 : 0) +
-    (filter.min_duration != null || filter.max_duration != null ? 1 : 0) +
-    (filter.only_with_clips ? 0 : 1);
-  const moreOpen = moreCount > 0 || undefined;
+  const changedN = edited.size;
+  const moreCount = [filter.perspective, filter.origin, filter.edited && filter.edited !== "any", filter.min_duration != null || filter.max_duration != null, !filter.only_with_clips].filter(Boolean).length;
   const filtersOn = JSON.stringify(filter) !== JSON.stringify(EMPTY);
   const emptyList = () => {
     if (answered?.facets !== facets || answered.filter !== filter) return null;
@@ -838,245 +871,161 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
       else set({ only_with_clips: false });
     };
     return (
-      <div className="vo-msg">
+      <div className="vl-msg">
         <p>{why.text}</p>
         {why.button && <button onClick={act}>{why.button}</button>}
       </div>
     );
   };
 
+  const heroId = filter.hero ?? (info?.scope?.length === 1 ? info.scope[0] : null);
+  // A mod shows the lines of the heroes it is for; the game's own file holds everyone.
+  const pickHero = (h: string | null) => {
+    if (!info?.scope) return set({ hero: h, topic: null });
+    void setScope(h ? [h] : info.detected);
+    if (h && info.all_heroes.some((x) => x.id === h)) rememberHero(h, heroNames);
+  };
+  const about = (h: Facet) => ({ id: h.id, note: lines(h.count) });
+
   return (
-    <div className="vo">
-      <aside className="vo-filters">
-        <h3 className="sec-title">Find lines</h3>
-        <label className="vo-search">
-          <Search size={14} />
-          <input placeholder="Search… (-word leaves lines out)" value={filter.text} onChange={(e) => set({ text: e.target.value })} />
-          {filter.text && (
-            <button className="ghost" aria-label="Clear" onClick={() => set({ text: "" })}>
-              <X size={13} />
-            </button>
-          )}
-        </label>
-        {info?.scope && (
-          <div className="vo-scope">
-            <label className="small">Voicelines for (from your mod)</label>
-            <div className="vo-chips">
-              {info.scope.map((h) => (
-                <button key={h} className="on" title="Remove" onClick={() => setScope(info.scope!.filter((x) => x !== h))}>
-                  <HeroFace hero={h} size={18} /> {heroLabel(h, heroNames)} <X size={11} />
-                </button>
-              ))}
-              {info.scope.length === 0 && (
-                <span className="muted small">{info.detected.length ? "No hero is picked." : "Your mod has no voicelines yet."} Pick whose lines to change:</span>
-              )}
-            </div>
-            <select
-              value=""
-              onChange={(e) => {
-                const h = e.target.value;
-                if (!h) return;
-                void setScope([...info.scope!, h]);
-                if (info.all_heroes.some((x) => x.id === h)) rememberHero(h, heroNames);
-              }}
-            >
-              <option value="">+ add a hero…</option>
-              {[
-                ["Heroes", info.all_heroes] as const,
-                ["Other voices", info.others] as const,
-              ].map(([title, list]) => (
-                <optgroup key={title} label={title}>
-                  {list
-                    .filter((h) => !info.scope!.includes(h.id))
-                    .map((h) => (
-                      <option key={h.id} value={h.id}>
-                        {heroLabel(h.id, heroNames)} ({h.count})
-                      </option>
-                    ))}
-                </optgroup>
-              ))}
-            </select>
-          </div>
-        )}
-        {facets.heroes.length > 1 && <>
-        <label className="small">Hero {filter.hero && <b>{heroLabel(filter.hero, heroNames)}</b>}</label>
-        <div className="vo-heroes">
-          <button className={"vo-face all" + (filter.hero ? "" : " on")} onClick={() => set({ hero: null, topic: null })} title="All heroes">
-            All
-          </button>
-          {facets.heroes
-            .filter((h) => !otherIds.has(h.id))
-            .sort((x, y) => heroLabel(x.id, heroNames).localeCompare(heroLabel(y.id, heroNames)))
-            .map((h) => (
-              <button key={h.id} className={"vo-face" + (filter.hero === h.id ? " on" : "")} onClick={() => set({ hero: filter.hero === h.id ? null : h.id, topic: null })} title={`${heroLabel(h.id, heroNames)}: ${grouped(h.count)} lines`}>
-                <HeroFace hero={h.id} size={34} />
-              </button>
-            ))}
-        </div>
-        {facets.heroes.some((h) => otherIds.has(h.id)) && (
-          <select value={filter.hero && otherIds.has(filter.hero) ? filter.hero : ""} onChange={(e) => set({ hero: e.target.value || null, topic: null })}>
-            <option value="">Other voices…</option>
-            {facets.heroes
-              .filter((h) => otherIds.has(h.id))
-              .map((h) => (
-                <option key={h.id} value={h.id}>
-                  {heroLabel(h.id, heroNames)} ({h.count})
-                </option>
-              ))}
-          </select>
-        )}
-        </>}
-        <label className="small">What</label>
-        <div className="vo-chips">
-          <button className={filter.group == null ? "on" : ""} onClick={() => set({ group: null, sub: null, topic: null })}>
-            all
-          </button>
-          {facets.groups.map((f) => (
-            <button
-              key={f.id}
-              className={filter.group === f.id ? "on" : ""}
-              onClick={() => set({ group: filter.group === f.id ? null : f.id, sub: null, topic: null })}
-            >
-              {groupName(f.id)} <span className="muted">{f.count}</span>
-            </button>
-          ))}
-        </div>
-        {filter.group === "ping" && (
-          <>
-            <label className="small">Ping type</label>
-            <div className="vo-chips">
-              <button className={filter.sub == null ? "on" : ""} onClick={() => set({ sub: null })}>
-                all
-              </button>
-              {PING_SUBS.map(([id, name]) => (
-                <button key={id} className={filter.sub === id ? "on" : ""} onClick={() => set({ sub: filter.sub === id ? null : id })}>
-                  {name}
-                </button>
-              ))}
-            </div>
-          </>
-        )}
-        <details className="more-filters" open={moreOpen}>
-          <summary>
-            More filters{moreCount ? <span className="count-pill">{moreCount} on</span> : null}
-          </summary>
-        <label className="small">About</label>
-        {chips(facets.perspectives, "perspective")}
-        <label className="small">Your edits</label>
-        <div className="vo-chips">
-          {([
-            [null, "all lines"],
-            ["any", "edited"],
-            ["replaced", "replaced"],
-            ["muted", "muted"],
-          ] as [string | null, string][]).map(([id, name]) => (
-            <button key={name} className={filter.edited === id ? "on" : ""} onClick={() => set({ edited: id })}>
-              {name}
-            </button>
-          ))}
-        </div>
-        {facets.origins.length > 1 && (
-          <>
-            <label className="small">From (mod / game VPK)</label>
-            {chips(facets.origins, "origin")}
-          </>
-        )}
-        <label className="small">Length (seconds)</label>
-        <div className="vo-range">
-          <input
-            placeholder="min"
-            value={filter.min_duration ?? ""}
-            onChange={(e) => set({ min_duration: num(e.target.value) })}
+    <div className="vl">
+      <section className="vl-main">
+        <div className="vl-top">
+          <HeroPick
+            heroes={(info?.scope ? info.all_heroes : facets.heroes.filter((h) => !otherIds.has(h.id))).map(about)}
+            others={(info?.scope ? info.others : facets.heroes.filter((h) => otherIds.has(h.id))).map(about)}
+            value={heroId}
+            all={!info?.scope ? "All heroes" : info.detected.length > 1 ? "All heroes of your mod" : undefined}
+            onPick={pickHero}
           />
-          <span className="muted">to</span>
-          <input
-            placeholder={`max ${facets.max_duration.toFixed(0)}`}
-            value={filter.max_duration ?? ""}
-            onChange={(e) => set({ max_duration: num(e.target.value) })}
-          />
+          <FindBox value={filter.text} onChange={(text) => set({ text })} label="Search the voicelines" placeholder="Search lines" title="A word with a minus in front leaves lines out: ult -ally" shortcut />
+          <Popover label={<><SlidersHorizontal size={15} /> Filters</>} count={moreCount} panel="vl-filters" bare>
+            <h4 className="pop-h">Who it is about</h4>
+            {chips(facetChips(facets.perspectives), filter.perspective, (perspective) => set({ perspective }))}
+            {facets.origins.length > 1 && (
+              <>
+                <h4 className="pop-h">Where it comes from</h4>
+                {chips(facetChips(facets.origins, (x) => (x === "mod" ? "Your mod" : "The game")), filter.origin, (origin) => set({ origin }))}
+              </>
+            )}
+            <h4 className="pop-h">Your changes</h4>
+            {chips([[null, "Any line"], ["any", "Changed"], ["replaced", "Replaced"], ["muted", "Deleted"]], filter.edited, (e) => set({ edited: e }))}
+            <h4 className="pop-h">Length in seconds</h4>
+            <div className="pop-row">
+              <NumberInput aria-label="At least" placeholder="From" value={filter.min_duration ?? ""} onText={(t) => set({ min_duration: num(t) })} />
+              <NumberInput aria-label="At most" placeholder={`To ${facets.max_duration.toFixed(0)}`} value={filter.max_duration ?? ""} onText={(t) => set({ max_duration: num(t) })} />
+            </div>
+            <label className="pop-check">
+              <input type="checkbox" checked={!filter.only_with_clips} onChange={(e) => set({ only_with_clips: !e.target.checked })} /> Show events without a sound
+            </label>
+            {moreCount > 0 && <button onClick={() => set({ perspective: null, origin: null, edited: null, min_duration: null, max_duration: null, only_with_clips: true })}>Reset filters</button>}
+          </Popover>
+          <span className="seg" role="group" aria-label="View">
+            <button className={view === "list" ? "on" : ""} aria-pressed={view === "list"} onClick={() => setView("list")} title="Every line, one per row">List</button>
+            <button className={view === "tree" ? "on" : ""} aria-pressed={view === "tree"} onClick={() => setView("tree")} title="By what they are about; whole groups can be changed at once">Groups</button>
+          </span>
         </div>
-        <label className="small vo-check">
+        <div className="vl-kinds">
+          {chips([[null, "All"], ...facets.groups.map((f) => [f.id, groupName(f.id), f.count] as [string, string, number])], filter.group, (group) => set({ group, sub: null, topic: null }))}
+          {filter.group === "ping" && <div className="vl-subs">{chips([[null, "All pings"], ...PING_SUBS], filter.sub, (sub) => set({ sub }))}</div>}
+        </div>
+
+        <div className={"vl-head" + (picked ? " picking" : "")}>
           <input
             type="checkbox"
-            checked={filter.only_with_clips}
-            onChange={(e) => set({ only_with_clips: e.target.checked })}
-          />{" "}
-          only events with audio
-        </label>
-        </details>
-        {filtersOn && (
-          <button className="ghost small-btn" onClick={() => setFilter(EMPTY)}>
-            Clear all filters
-          </button>
-        )}
-      </aside>
-
-      <section className="vo-main">
-        <div className="vo-count small muted">
-          <span className="seg">
-            <button className={view === "list" ? "on" : ""} onClick={() => setView("list")} title="Every line, one per row">List</button>
-            <button className={view === "tree" ? "on" : ""} onClick={() => setView("tree")} title="Grouped by what they are about; whole groups can be replaced or muted">Groups</button>
-          </span>
-          <span title={`${grouped(facets.total)} voice events${info?.scope ? " for the chosen heroes" : " in this VPK"}. “What” is guessed from the event name.`}>
-            {grouped(matches)} of {grouped(facets.total)} lines
-          </span>
-          {filter.topic && (
-            <button className="vo-topic-chip" onClick={() => set({ topic: null })} title="Show other lines again">
-              {filter.topic} <X size={11} />
-            </button>
-          )}
-          {view === "list" && rows.length < matches && ` · showing ${grouped(rows.length)}`}
-          <span className="vo-hint">{dragging ? "Drop on a line to replace it" : "Space plays, R replaces, M mutes"}</span>
-        </div>
-        <div className={"vo-list" + (dragging ? " dragging" : "")} ref={listRef} tabIndex={0} onKeyDown={onKeys}>
-          {view === "list" && (
+            aria-label="Select every line"
+            title="Select every line (Ctrl+A)"
+            checked={picked > 0 && (every || picked >= matches)}
+            ref={(el) => {
+              if (el) el.indeterminate = picked > 0 && !every && picked < matches;
+            }}
+            onChange={() => void pickAll()}
+          />
+          {picked ? (
             <>
-              {rows.map((r) => renderRow(r, ""))}
-              {rows.length < matches && (
-                <button className="vo-more" onClick={more}>
-                  Show more ({grouped(matches - rows.length)} left)
+              <b>{grouped(picked)} selected</b>
+              <span className="vl-acts">
+                <button onClick={doPlay} disabled={!chosenClips.length}><Play size={14} /> Play</button>
+                <button onClick={doReplace} disabled={busy || !chosenClips.length} title="Replace with your own sounds (R)"><Upload size={14} /> Replace</button>
+                <Popover label={<><Volume2 size={15} /> Volume</>} title="Make them louder or quieter" disabled={busy || !anyThere} bare>
+                  {(close) => (
+                    <>
+                      <div className="pop-row">
+                        <input type="range" aria-label="Louder or quieter" min={-18} max={18} step={1} value={gain} onChange={(e) => setGain(+e.target.value)} />
+                        <span className="vl-db">{gain > 0 ? "+" : ""}{gain} dB</span>
+                      </div>
+                      <button className="primary" disabled={!gain} onClick={() => (close(), void changeSound(chosenClips.filter((c) => edited.get(c) !== true), { gain }, "Changing"))}>
+                        Make {lines(picked)} {gain < 0 ? "quieter" : "louder"}
+                      </button>
+                    </>
+                  )}
+                </Popover>
+                <button onClick={() => void saveMany(chosenClips)} disabled={busy || !chosenClips.length} title="Save as MP3 files"><Download size={14} /> Save</button>
+                <button onClick={doRestore} disabled={busy || !anyChanged} title="Bring the originals back"><RotateCcw size={14} /> Restore</button>
+                <button className="danger-btn" onClick={doRemove} disabled={busy || !anyThere} title="The game says nothing there any more (Delete)"><Trash2 size={14} /> Delete</button>
+              </span>
+              <button className="icon-btn" onClick={unpick} title="Clear the selection (Esc)" aria-label="Clear the selection"><X size={16} /></button>
+            </>
+          ) : (
+            <>
+              <span className="muted" title={`${grouped(facets.total)} voice events${info?.scope ? " for the chosen heroes" : " in this VPK"}`}>{lines(matches)}</span>
+              {filter.topic && (
+                <button className="chip on" onClick={() => set({ topic: null })} title="Show other lines again">
+                  {heroWords(filter.topic, heroNames)} <X size={12} />
                 </button>
               )}
+              <span className="vl-space" />
+              {(changedN > 0 || filter.edited) && (
+                <button className={"chip" + (filter.edited ? " on" : "")} aria-pressed={!!filter.edited} onClick={() => set({ edited: filter.edited ? null : "any" })} title="Show only the lines you changed">
+                  <Pencil size={12} /> Changed {changedN}
+                </button>
+              )}
+            </>
+          )}
+        </div>
+
+        <div className={"vl-list" + (dragging ? " dragging" : "")} ref={listRef} tabIndex={0} role="listbox" aria-multiselectable aria-label="Voicelines" onKeyDown={onKeys} onScroll={(e) => e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight < 800 && view === "list" && more()}>
+          {view === "list" && (
+            <>
+              {rows.map(renderRow)}
+              {rows.length > 0 && rows.length < matches && <button className="ghost vl-rest" onClick={more}>{grouped(matches - rows.length)} more</button>}
               {!rows.length && emptyList()}
             </>
           )}
           {view === "tree" &&
             (tree == null ? (
-              <p className="muted vo-msg">Building the tree…</p>
+              <p className="muted vl-msg">Sorting the lines into groups…</p>
             ) : tree.length === 0 ? (
               emptyList()
             ) : (
               tree.map((g) => {
                 const gp = { group: g.id };
-                const gOpen = openGroups.has(branchKey(gp));
                 const hasSubs = g.subs.some((x) => x.id !== "");
-                const kinds = g.subs.reduce((n, x) => n + x.topics.length, 0);
                 return (
-                  <div key={branchKey(gp)} className="vo-branch">
-                    {branchHead(gp, groupName(g.id), `${grouped(g.count)} line${g.count === 1 ? "" : "s"} · ${kinds} kind${kinds === 1 ? "" : "s"}`, "vo-group")}
-                    {gOpen &&
+                  <div key={branchKey(gp)}>
+                    {branchHead(gp, groupName(g.id), grouped(g.count), "top")}
+                    {openGroups.has(branchKey(gp)) &&
                       g.subs.map((sb) => {
                         const sp = { ...gp, sub: sb.id };
                         const sOpen = !hasSubs || openGroups.has(branchKey(sp));
                         return (
-                          <div key={branchKey(sp)} className={hasSubs ? "vo-branch vo-sub" : ""}>
-                            {hasSubs && branchHead(sp, subName(sb.id), `${grouped(sb.count)} lines`, "vo-subhead")}
+                          <div key={branchKey(sp)} className={hasSubs ? "vl-in" : ""}>
+                            {hasSubs && branchHead(sp, subName(sb.id), grouped(sb.count), "")}
                             {sOpen &&
                               sb.topics.map((t) => {
                                 const tp = { ...sp, topic: t.id };
                                 const tk = branchKey(tp);
                                 const page = topicRows.get(tk);
                                 return (
-                                  <div key={tk} className="vo-branch vo-topic">
-                                    {branchHead(tp, t.id, `${grouped(t.count)} line${t.count === 1 ? "" : "s"}`, "", true)}
+                                  <div key={tk} className="vl-in">
+                                    {branchHead(tp, heroWords(t.id, heroNames), grouped(t.count), "", true)}
                                     {openGroups.has(tk) && (
-                                      <div className="vo-topic-rows">
-                                        {!page && <p className="muted small vo-msg">Reading these lines…</p>}
-                                        {page?.rows.map((r) => renderRow(r, tk))}
+                                      <div className="vl-in">
+                                        {!page && <p className="muted small vl-msg">Reading these lines…</p>}
+                                        {page?.rows.map(renderRow)}
                                         {page && page.matches > page.rows.length && (
-                                          <p className="muted small vo-msg">
-                                            Showing the first {grouped(page.rows.length)} of {grouped(page.matches)}. Pick a hero
-                                            to narrow it down.
+                                          <p className="muted small vl-msg">
+                                            The first {grouped(page.rows.length)} of {grouped(page.matches)}. Pick a hero to narrow it down.
                                           </p>
                                         )}
                                       </div>
@@ -1093,66 +1042,51 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
             ))}
         </div>
 
-        <div className="vo-bar">
-          <button onClick={() => skip(-1)} disabled={!now} title="Line before">
-            <SkipBack size={15} />
-          </button>
-          <button className="vo-big" onClick={toggle} disabled={!now} title={time.playing ? "Pause" : "Play"}>
-            {time.playing ? <Pause size={17} /> : <Play size={17} />}
-          </button>
-          <button onClick={() => skip(1)} disabled={!now} title="Next line">
-            <SkipForward size={15} />
-          </button>
-          {now ? <HeroFace hero={now.line.hero} size={32} /> : <span className="hero-face vo-idle"><AudioLines size={16} /></span>}
-          <span className="vo-now">
-            <b>{now ? now.line.label : "Nothing playing"}</b>
-            <span className="muted small">{now ? (now.line.hero ? heroLabel(now.line.hero, heroNames) : "Everyone") : "Press play on a line"}</span>
-          </span>
-          <input
-            className="vo-scrub"
-            type="range"
-            min={0}
-            max={time.d || 1}
-            step={0.01}
-            value={Math.min(time.t, time.d || 1)}
-            disabled={!time.d}
-            onChange={(e) => {
-              if (audio.current) audio.current.currentTime = parseFloat(e.target.value);
-            }}
-          />
-          <span className="small vo-time">
-            {time.t.toFixed(1)} / {time.d.toFixed(1)}s
-          </span>
-          <button className={autoNext ? "on" : ""} onClick={() => setAutoNext(!autoNext)} title="Keep playing, one line after another">
-            <Repeat size={15} />
-          </button>
-          <Volume2 size={15} className="muted vo-vol-icon" />
-          <input className="vo-vol" type="range" min={0} max={1} step={0.02} value={volume} title="Volume" onChange={(e) => setVolume(+e.target.value)} />
-        </div>
-        {playError && <p className="vfx-err small vo-err">Cannot play {playError}</p>}
-      </section>
-      <aside className="vo-filters vo-right">
-      <SoundLibrary onNote={(ok, text) => setNote({ ok, text })} />
-      <div className="vo-pack">
-          <h3 className="sec-title">Your changes</h3>
-          <div className="vo-stats">
-            <button className={filter.edited === "replaced" ? "on" : ""} onClick={() => set({ edited: filter.edited === "replaced" ? null : "replaced" })} title="Show the replaced lines">
-              <Upload size={14} /> <b>{replacedN}</b> replaced
-            </button>
-            <button className={filter.edited === "muted" ? "on" : ""} onClick={() => set({ edited: filter.edited === "muted" ? null : "muted" })} title="Show the muted lines">
-              <VolumeX size={14} /> <b>{mutedN}</b> muted
-            </button>
+        {(note || work || player.error) && (
+          <div className={"vl-note" + (work || (note?.ok && !player.error) ? "" : " bad")} role="status">
+            <span>{work || (player.error ? `Cannot play ${player.error}` : note!.text)}</span>
+            {work ? (
+              <button className="ghost small-btn" onClick={() => (stopWork.current = true)}>Stop</button>
+            ) : (
+              <button className="icon-btn" aria-label="Hide" title="Hide" onClick={() => (setNote(null), player.clearError())}><X size={14} /></button>
+            )}
           </div>
-          <label className="small">
-            <input type="checkbox" checked={onlyEdits} onChange={(e) => setOnlyEdits(e.target.checked)} /> only my voice edits
-          </label>
-          <button disabled={busy || (onlyEdits && edited.size === 0)} onClick={packVpk} title="Save a VPK file anywhere, to share or install by hand">
-            <FolderInput size={14} /> Save as VPK file…
-          </button>
-          {note && <p className={"small " + (note.ok ? "" : "vfx-err")}>{note.text}</p>}
-        </div>
-        <GameTest refresh={edited.size} />
-        </aside>
+        )}
+        <VoicePlayer player={player} />
+      </section>
+      <aside className="vl-side">
+        <SoundLibrary
+          key={soundsAt}
+          onNote={(ok, text) => setNote({ ok, text })}
+          useOn={picked ? lines(picked) : null}
+          onUse={(paths) => void replaceLines(chosen.map(rowTakes), paths)}
+          onMatch={(paths) => void matchNames(paths)}
+          onCut={(title, load) => setCutting({ title, load })}
+          busy={busy}
+        />
+        <label className="pop-check vl-click" title="A click on a line selects it and plays it">
+          <input type="checkbox" checked={playOnClick} onChange={(e) => setPlayOnClick(e.target.checked)} /> <MousePointerClick size={14} /> Play a line when I click it
+        </label>
+      </aside>
+      {cutting && (
+        <SoundEditor
+          title={cutting.title}
+          load={cutting.load}
+          useLabel="Use on this line"
+          use={
+            cutting.line &&
+            (async (wav) => {
+              const audioPath = await editCall("voice_stage_file", wav, { headers: { "x-ext": "wav" } });
+              await replaceLines([cutting.line!], [audioPath], `“${cutting.title}” now plays your cut.`);
+            })
+          }
+          keep={async (wav, name) => {
+            await editCall("sounds_add", wav, { headers: { "x-name": encodeURIComponent(name.replace(/[\\/:*?"<>|]/g, "") + ".wav"), "x-dir": "" } });
+            setSoundsAt((n) => n + 1);
+          }}
+          onClose={() => setCutting(null)}
+        />
+      )}
     </div>
   );
 }

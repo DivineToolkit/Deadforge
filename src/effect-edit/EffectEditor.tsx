@@ -1,6 +1,6 @@
 // Changing an effect: its emitters, the parts of each, and every setting. What is changed goes into the mod.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, ChevronRight, Copy, Pencil, Power, Trash2, Undo2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, Copy, Power, Trash2, Undo2 } from "lucide-react";
 import { plainName, plainWhat } from "../effects/classes";
 import type { EffectInfo } from "../effects/info";
 import type { Fit } from "../effects/fit";
@@ -51,18 +51,10 @@ type Props = {
   tell: (notes: string[]) => void;
 };
 
-// Stays open from one effect to the next.
-let wasOpen = false;
-
 export default function EffectEditor(props: Props) {
-  const [open, setOpen] = useState(wasOpen);
-  const toggle = () => setOpen((wasOpen = !open));
   return (
     <section className="fxe">
-      <button className={"fxe-start" + (open ? "" : " primary")} aria-expanded={open} onClick={toggle}>
-        <Pencil size={13} /> {open ? "Close the editor" : "Edit this effect"}
-      </button>
-      {open && <Editor {...props} />}
+      <Editor {...props} />
     </section>
   );
 }
@@ -111,7 +103,7 @@ function Editor({ root, place, infos, files, known, version, show, left, placed,
   return (
     <>
       <label className="fxe-which">
-        <span className="muted small">Emitter</span>
+        <span className="muted small">Layer</span>
         <select value={placeKey(at)} onChange={(e) => choose(rows.find((r) => placeKey(r.place) === e.target.value)!.place)}>
           {rows.map((r) => (
             <option key={placeKey(r.place)} value={placeKey(r.place)}>
@@ -157,7 +149,7 @@ function MakeOwn({ root, place, name, say, tell }: { root: string; place: number
   };
   return (
     <button className="small-btn" disabled={busy} onClick={() => void act()}>
-      <Copy size={12} /> Make it this effect's own
+      <Copy size={14} /> Make it this effect's own
     </button>
   );
 }
@@ -186,13 +178,13 @@ function Itself({ above, version, index, name, say, tell, gone }: { above: strin
   return (
     <div className="fxe-line">
       <button className="small-btn" aria-pressed={!child.enabled} onClick={() => void act(change(child.enabled ? "turn off" : "turn on", (target) => switched(target, child)))}>
-        <Power size={12} /> {child.enabled ? "Turn off" : "Turn on"}
+        <Power size={14} /> {child.enabled ? "Turn off" : "Turn on"}
       </button>
       <button className="small-btn" onClick={() => void act((now) => duplicate(above, now, say, tell))}>
-        <Copy size={12} /> Duplicate
+        <Copy size={14} /> Duplicate
       </button>
       <button className="small-btn" onClick={() => void act(change("remove", (target) => ({ op: "remove", target })), gone)}>
-        <Trash2 size={12} /> Remove
+        <Trash2 size={14} /> Remove
       </button>
     </div>
   );
@@ -324,7 +316,7 @@ function Changes({ doc }: { doc: Doc }) {
         ))}
       </ol>
       <button className="small-btn" onClick={() => void revertEdit(doc.path).then(() => setFault(null), (e) => setFault(refusalOf(e).said))}>
-        <Undo2 size={12} /> Undo all of them
+        <Undo2 size={14} /> Undo all of them
       </button>
       {fault && <p className="fxe-bad">{fault}</p>}
     </details>
@@ -398,7 +390,7 @@ function PartRow({ part: p, name, at: i, list, edit, marks, units, act }: { part
     <li className={"efx-part" + (p.enabled ? "" : " gone")}>
       <div className="efx-part-head">
         <button className="efx-open" aria-expanded={open} title={p.class} onClick={() => setOpen(!open)}>
-          <ChevronRight size={13} />
+          <ChevronRight size={14} />
           <span>
             <b>
               {name}
@@ -407,19 +399,19 @@ function PartRow({ part: p, name, at: i, list, edit, marks, units, act }: { part
             <span className="efx-what">{p.enabled ? plainWhat(p.class) : "Turned off"}</span>
           </span>
         </button>
-        <Small label={p.enabled ? `Turn ${name} off in your mod` : `Turn ${name} on`} icon={<Power size={13} />} on={!p.enabled} act={() => act(`turn ${name} ${p.enabled ? "off" : "on"}`, switched(target, p))} />
-        <Small label={`Remove ${name}`} icon={<Trash2 size={13} />} act={() => act(`remove ${name}`, { op: "remove", target })} />
+        <Small label={p.enabled ? `Turn ${name} off in your mod` : `Turn ${name} on`} icon={<Power size={14} />} on={!p.enabled} act={() => act(`turn ${name} ${p.enabled ? "off" : "on"}`, switched(target, p))} />
+        <Small label={`Remove ${name}`} icon={<Trash2 size={14} />} act={() => act(`remove ${name}`, { op: "remove", target })} />
       </div>
       {open && (
         <div className="efx-inside">
           <SettingRows edit={edit} on={target} marks={marks} units={units} />
           <div className="fxe-line">
             <button className="small-btn" onClick={() => act(`copy ${name}`, { op: "duplicate", target })}>
-              <Copy size={12} /> Duplicate
+              <Copy size={14} /> Duplicate
             </button>
             {/* The order of parts counts: later ones work on what earlier ones left. */}
-            <Small label={`Move ${name} up`} icon={<ArrowUp size={13} />} disabled={!up} act={() => up && act(`move ${name}`, up)} />
-            <Small label={`Move ${name} down`} icon={<ArrowDown size={13} />} disabled={!down} act={() => down && act(`move ${name}`, down)} />
+            <Small label={`Move ${name} up`} icon={<ArrowUp size={14} />} disabled={!up} act={() => up && act(`move ${name}`, up)} />
+            <Small label={`Move ${name} down`} icon={<ArrowDown size={14} />} disabled={!down} act={() => down && act(`move ${name}`, down)} />
           </div>
         </div>
       )}
@@ -442,7 +434,7 @@ function Children({ all, hidden, marks, act, copy, choose, add }: { all: Child[]
             <li key={`${c.index}/${c.name}`} className={"efx-part" + (c.enabled ? "" : " gone")}>
               <div className="efx-part-head">
                 <button className="efx-open" title={hidden ? "Show the effect first" : `Edit ${c.name}`} disabled={hidden} onClick={() => choose(c.index)}>
-                  <ChevronRight size={13} />
+                  <ChevronRight size={14} />
                   <span>
                     <b>
                       {c.name ? emitterName(c.name) : name}
@@ -451,9 +443,9 @@ function Children({ all, hidden, marks, act, copy, choose, add }: { all: Child[]
                     <span className="efx-what">{[!c.enabled && "Turned off", c.delay > 0 && `after ${Number(c.delay.toFixed(2))} s`, c.end_cap && "at the end"].filter(Boolean).join(", ")}</span>
                   </span>
                 </button>
-                <Small label={c.enabled ? `Turn ${name} off in your mod` : `Turn ${name} on`} icon={<Power size={13} />} on={!c.enabled} act={() => act(`turn ${name} ${c.enabled ? "off" : "on"}`, switched(target, c))} />
-                <Small label={`Duplicate ${name}`} icon={<Copy size={13} />} act={() => copy(c)} />
-                <Small label={`Remove ${name}`} icon={<Trash2 size={13} />} act={() => act(`remove ${name}`, { op: "remove", target })} />
+                <Small label={c.enabled ? `Turn ${name} off in your mod` : `Turn ${name} on`} icon={<Power size={14} />} on={!c.enabled} act={() => act(`turn ${name} ${c.enabled ? "off" : "on"}`, switched(target, c))} />
+                <Small label={`Duplicate ${name}`} icon={<Copy size={14} />} act={() => copy(c)} />
+                <Small label={`Remove ${name}`} icon={<Trash2 size={14} />} act={() => act(`remove ${name}`, { op: "remove", target })} />
               </div>
             </li>
           );
@@ -470,7 +462,7 @@ function Emitter({ edit, marks }: { edit: Edit; marks: Mark[] }) {
   return (
     <div className="fxe-list">
       <button className="efx-open" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <ChevronRight size={13} />
+        <ChevronRight size={14} />
         <span>
           <b>
             The emitter itself

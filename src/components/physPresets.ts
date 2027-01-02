@@ -1,9 +1,10 @@
 // Ready-made physics for each kind of part. The chain numbers of the kinds Valve's own heroes
 // have (hair, ponytails, skirts, capes, coats, scarves, sleeves, straps, chains, tails, ears,
 // wings) were measured from the game's models; the rest are tuned by hand from those.
-import type { AddChain, GroupSetting, PhysNode } from "./PhysicsViewer";
+import type { AddChain, PhysSettings } from "./PhysicsViewer";
+import { along, asMade, COLUMNS, goalOf, GRAVITY, valueOf, type JointKey, type Model, type NumberKey } from "../lib/joints.ts";
 
-type ChainSet = Pick<AddChain, "stiff_top" | "stiff_tip" | "gravity" | "bend" | "radius" | "radius_tip" | "friction">;
+export type ChainSet = Pick<AddChain, "stiff_top" | "stiff_tip" | "gravity" | "bend" | "radius" | "radius_tip" | "friction">;
 export type KindPreset = { id: string; name: string; hint: string; cat: "Hair" | "Clothes" | "Dangling" | "Body parts"; /** Bone names it suits. */ match: RegExp; set: ChainSet };
 
 const k = (id: string, name: string, cat: KindPreset["cat"], match: RegExp, hint: string, [stiff_top, stiff_tip, gravity, bend, radius, radius_tip, friction]: number[]): KindPreset => ({
@@ -92,34 +93,122 @@ export const JIGGLES: JigglePreset[] = [
   j("jelly", "Jelly", "Wobbles every way for ages", [60, 0.8, null, null, 45, 0, 60, 1.2, 1.4]),
 ];
 export const jiggleGuess = (bone: string) => JIGGLES.find((p) => p.match?.test(bone)) ?? JIGGLES.find((p) => p.id === "soft")!;
-// ---- The model's own parts --------------------------------------------------------------------
+// ---- Presets on joints -------------------------------------------------------------------------
 
-const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
-const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / Math.max(1, v.length);
+/** Values for joints, as `putJoints` takes them; undefined = back to what the model has. */
+export type JointValues = [i: number, key: JointKey, value: number | undefined][];
 
-/** Multipliers that bring a part the model already has to a kind's numbers. */
-export function asKind(p: KindPreset, nodes: PhysNode[]): GroupSetting {
-  const moving = nodes.filter((n) => !n.pinned);
-  const list = moving.length ? moving : nodes;
-  const times = (want: number, have: number, max: number) => (have > 1e-6 ? Math.round(clamp(want / have, 0, max) * 20) / 20 : 1);
-  // Stored as the cube of the stiffness.
-  const goal = ((p.set.stiff_top + p.set.stiff_tip) / 2) ** 3;
-  return {
-    on: true,
-    stiffness: Math.max(0.05, times(goal, mean(list.map((n) => n.anim_force)), 4)),
-    gravity: times(p.set.gravity * 360, mean(list.map((n) => n.gravity)), 3),
-    weight: 1,
-    radius: times((p.set.radius + (p.set.radius_tip ?? p.set.radius)) / 2, mean(list.map((n) => n.radius)), 1),
-    friction: times(p.set.friction, mean(list.map((n) => n.friction)), 1),
-  };
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+const tidy = (v: number) => +v.toFixed(4);
+
+/** A kind's numbers for the joints of a part the model already has, from its top to its tip. */
+export function kindValues(m: Model, nodes: readonly number[], p: KindPreset): JointValues {
+  const t = along(m.info, nodes);
+  return nodes.flatMap((i): JointValues => {
+    const own = (key: JointKey) => asMade(m, i, key);
+    const at = t.get(i)!;
+    // Thicker or rougher than the part was made can throw it off the body.
+    const atMost = (key: JointKey, v: number) => Math.min(v, Number(own(key) ?? 0));
+    return [
+      [i, "goal_strength", tidy(lerp(p.set.stiff_top, p.set.stiff_tip, at))],
+      [i, "goal_damping", undefined],
+      [i, "gravity", p.set.gravity],
+      [i, "mass", undefined],
+      [i, "radius", tidy(atMost("radius", lerp(p.set.radius, p.set.radius_tip ?? p.set.radius, at)))],
+      [i, "friction", atMost("friction", p.set.friction)],
+      ...(own("bend") === null ? [] : ([[i, "bend", p.set.bend]] as JointValues)),
+    ];
+  });
 }
 
 /** How a part should feel, next to how Valve (or the mod's author) made it. */
-export const FEELS: { id: string; name: string; hint: string; set: Omit<GroupSetting, "on" | "radius"> }[] = [
-  { id: "own", name: "As made", hint: "The model's own physics", set: { stiffness: 1, gravity: 1, weight: 1, friction: 1 } },
-  { id: "stiff", name: "Stiff", hint: "Keeps its shape, small moves", set: { stiffness: 2.5, gravity: 1, weight: 1, friction: 1 } },
-  { id: "loose", name: "Loose", hint: "Swings more", set: { stiffness: 0.4, gravity: 1, weight: 1, friction: 1 } },
-  { id: "floppy", name: "Floppy", hint: "Hardly held at all", set: { stiffness: 0.1, gravity: 1.2, weight: 1, friction: 0.5 } },
-  { id: "heavy", name: "Heavy", hint: "Hangs down and swings slowly", set: { stiffness: 0.6, gravity: 1.8, weight: 2, friction: 1 } },
-  { id: "floaty", name: "Floaty", hint: "Like under water", set: { stiffness: 0.4, gravity: 0.25, weight: 1.5, friction: 0.5 } },
+export type Feel = { id: string; name: string; hint: string; pull: number; gravity: number; mass: number; friction: number };
+export const FEELS: Feel[] = [
+  { id: "own", name: "As made", hint: "The model's own physics", pull: 1, gravity: 1, mass: 1, friction: 1 },
+  { id: "stiff", name: "Stiff", hint: "Keeps its shape, small moves", pull: 2.5, gravity: 1, mass: 1, friction: 1 },
+  { id: "loose", name: "Loose", hint: "Swings more", pull: 0.4, gravity: 1, mass: 1, friction: 1 },
+  { id: "floppy", name: "Floppy", hint: "Hardly held at all", pull: 0.1, gravity: 1.2, mass: 1, friction: 0.5 },
+  { id: "heavy", name: "Heavy", hint: "Hangs down and swings slowly", pull: 0.6, gravity: 1.8, mass: 2, friction: 1 },
+  { id: "floaty", name: "Floaty", hint: "Like under water", pull: 0.4, gravity: 0.25, mass: 1.5, friction: 0.5 },
 ];
+
+/** A feel, from what each joint was made with. Only "As made" sets the collision size, any other leaves each joint its own. */
+export function feelValues(m: Model, nodes: readonly number[], f: Pick<Feel, "pull" | "gravity" | "mass" | "friction">): JointValues {
+  const back = [f.pull, f.gravity, f.mass, f.friction].every((x) => x === 1) ? (["radius"] as const) : [];
+  return nodes.flatMap((i): JointValues => {
+    const n = m.info.nodes[i];
+    const to = goalOf(Math.min(1, n.anim_force * f.pull), Math.min(1, n.anim_vertex * f.pull));
+    const far = m.stray.get(i);
+    return [
+      [i, "goal_strength", f.pull === 1 ? undefined : tidy(to.strength)],
+      [i, "goal_damping", f.pull === 1 ? undefined : tidy(to.damping)],
+      [i, "gravity", f.gravity === 1 ? undefined : tidy((n.gravity / GRAVITY) * f.gravity)],
+      [i, "mass", f.mass === 1 ? undefined : f.mass],
+      [i, "friction", f.friction === 1 ? undefined : tidy(n.friction * f.friction)],
+      ...(far === undefined ? [] : ([[i, "stray", f.pull < 1 ? tidy(far / Math.max(0.1, f.pull)) : undefined]] as JointValues)),
+      ...([...back, "stretch", "bend", "torsion"] as const).filter((k) => asMade(m, i, k) !== null).map((k): JointValues[number] => [i, k, undefined]),
+    ];
+  });
+}
+
+/** Saved values: for each column, the value at places from the top (0) to the tip (1). */
+export type Profile = Partial<Record<NumberKey, [t: number, value: number][]>>;
+
+export function profileOf(m: Model, joints: PhysSettings["joints"], nodes: readonly number[]): Profile {
+  const t = along(m.info, nodes);
+  const out: Profile = {};
+  for (const { key } of COLUMNS) {
+    if (key === "simulate") continue;
+    const at = new Map<number, number[]>();
+    for (const i of nodes) {
+      const v = valueOf(m, joints, i, key);
+      if (typeof v === "number") at.set(t.get(i)!, [...(at.get(t.get(i)!) ?? []), v]);
+    }
+    if (at.size) out[key] = [...at].sort(([a], [b]) => a - b).map(([x, v]) => [+x.toFixed(6), tidy(v.reduce((a, b) => a + b, 0) / v.length)]);
+  }
+  return out;
+}
+
+export function profileValues(m: Model, nodes: readonly number[], p: Profile): JointValues {
+  const t = along(m.info, nodes);
+  const read = (points: [number, number][], x: number) => {
+    const k = points.findIndex(([at]) => at >= x);
+    if (k < 0) return points[points.length - 1][1];
+    if (k === 0) return points[0][1];
+    const [[a, va], [b, vb]] = [points[k - 1], points[k]];
+    return tidy(lerp(va, vb, b > a ? (x - a) / (b - a) : 0));
+  };
+  return nodes.flatMap((i) => (Object.entries(p) as [NumberKey, [number, number][]][]).filter(([key, points]) => points?.length && asMade(m, i, key) !== null).map(([key, points]): JointValues[number] => [i, key, read(points, t.get(i)!)]));
+}
+
+// Presets of your own, kept on this PC. The older ones held multipliers of a part or the numbers of an added chain.
+export type Mine = { name: string } & ({ profile: Profile } | { feel: Pick<Feel, "pull" | "gravity" | "mass" | "friction"> } | { chain: ChainSet });
+const MINE = "deadforge.physics.v2";
+const OLD = { group: "deadforge.physics.v1.group", chain: "deadforge.physics.v1.chain" };
+
+export function readMine(): Mine[] {
+  const list = (key: string): { name?: unknown; set?: Record<string, number> }[] => {
+    try {
+      const v = JSON.parse(localStorage.getItem(key) ?? "[]");
+      return Array.isArray(v) ? v.filter((x) => typeof x?.name === "string") : [];
+    } catch {
+      return [];
+    }
+  };
+  const num = (v: unknown, or: number) => (Number.isFinite(v) ? Number(v) : or);
+  const saved = localStorage.getItem(MINE);
+  if (saved !== null) return list(MINE) as unknown as Mine[];
+  return [
+    ...list(OLD.group).filter((x) => x.set).map(({ name, set }): Mine => ({ name: String(name), feel: { pull: num(set!.stiffness, 1), gravity: num(set!.gravity, 1), mass: num(set!.weight, 1), friction: num(set!.friction, 1) } })),
+    ...list(OLD.chain).filter((x) => x.set).map(({ name, set }): Mine => ({ name: String(name), chain: { stiff_top: num(set!.stiff_top, 0.5), stiff_tip: num(set!.stiff_tip, 0.2), gravity: num(set!.gravity, 1), bend: num(set!.bend, 0.5), radius: num(set!.radius, 0.5), radius_tip: num(set!.radius_tip, 0.5), friction: num(set!.friction, 0.1) } })),
+  ];
+}
+/** False when this PC has no room for them. */
+export function writeMine(list: Mine[]): boolean {
+  try {
+    localStorage.setItem(MINE, JSON.stringify(list));
+    return true;
+  } catch {
+    return false;
+  }
+}

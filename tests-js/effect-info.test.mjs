@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { countParts, countText, endedText, farText, lacksDrawing, madeAlike, mayGoOn, nothingSeen, nothingTogether, onlySound, quietText, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
+import { countParts, countText, endedText, farText, isPlayed, lacksDrawing, madeAlike, mayGoOn, nothingSeen, nothingTogether, onlySound, quietText, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
 import { inShort, remarks, RULES, tagNote } from "../src/effects/remarks.ts";
 
 const part = (c, state = "exact") => ({ index: 0, class: c, state, reasons: [], runs: "always", settings: [] });
@@ -43,7 +43,7 @@ const said = (i) => remarks(i).map((r) => `${r.look}: ${r.text} ${r.todo ?? ""}`
 test("everything that differs from the game is said, with what to do", () => {
   assert.deepEqual(remarks(info()), []);
   const child = (disabled) => ({ path: "a", found: true, disabled, end_cap: false, delay: 0 });
-  assert.match(said(info({ children: [child(false), child(true)] })), /differs: You see one layer. The game plays another with it. Pick “Together”/);
+  assert.match(said(info({ children: [child(false), child(true)] })), /differs: You see one layer. The game plays another with it. Pick “With 1 more”/);
   assert.deepEqual(remarks(info({ children: [child(true)] })), []);
   assert.match(said(info({ table: { state: "missing", why: "x" }, session: null })), /It does not play.*Settings/);
   assert.match(said(info({ table: { state: "missing", why: "x" } })), /plays with other random numbers/);
@@ -57,7 +57,7 @@ test("everything that differs from the game is said, with what to do", () => {
   assert.match(both("new_build")[0].text, /with another version/);
   const open = remarks(info({ points: [{ ...point(1), from: "file" }, point(4), point(5)] }));
   assert.deepEqual(open.map((r) => r.look), ["differs", "maybe"], "what is seen most first");
-  assert.match(open[0].todo, /Control points/);
+  assert.match(open[0].todo, /under Setup/);
   assert.match(open[0].detail[0], /The game sets control points 4 and 5/);
   assert.match(open[1].detail[0], /Its file sets control point 1/);
   assert.match(said(info({ probe: { ...info().probe, lit: true } })), /light: The map lights it.*moon/);
@@ -247,11 +247,17 @@ test("after its end here an effect may go on in the game", () => {
   assert.deepEqual([joint(), joint({ part: [0] }), joint({ part: [0], missing: ["b"] })].map(mayGoOn), [true, false, true]);
 });
 
+test("no end is claimed for what the game may never play", () => {
+  const said = (known, unstarted = false) => endedText({ seconds: 1, byYou: false, unsure: !isPlayed({ unstarted }, known) });
+  assert.match(said({ unnamed: false }), /The game shows nothing more/);
+  for (const text of [said({ unnamed: true }), said({ unnamed: false }, true), said(undefined)]) assert.equal(text, "The preview has ended, after 1.00 s.");
+});
+
 test("changes by hand and an end by hand reach the note", () => {
   const read = (p) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8");
   const page = read("pages/Effects.tsx");
   assert.match(page, /const edited = off\.length > 0 \|\| Object\.keys\(hand\)\.length > 0 \|\| !allShown\(shown\);/);
-  assert.match(page, /unsure=\{edited \|\| mayGoOn\(play\)\}/);
+  assert.match(page, /unsure=\{edited \|\| mayGoOn\(play\) \|\| !isPlayed\(play, known\?\.get\(path \?\? ""\)\)\}/);
   assert.match(read("effects/EffectStage.tsx"), /endedText\(\{ seconds: hud\.seconds, byYou: ends != null, unsure \}\)/);
 });
 
@@ -263,19 +269,17 @@ test("what the preview cannot draw may be drawing in the game", () => {
   assert.deepEqual([[], [0], [1]].map((shown) => lacksDrawing({ part: shown, members: [member(0), member(1)] })), [true, false, true]);
 });
 
-test("the tags and the verdict tell one story", () => {
+test("the list of parts names what makes the effect differ, and nothing when little does", () => {
   const lists = (reasons, state = "missing") => ({ exact: false, lists: [{ name: "Operators", parts: [part("C_OP_BasicMovement"), { ...part("C_OP_New", state), reasons }] }] });
-  const note = (more, each = "part") => tagNote(info(more), verdict(info(more), false), each);
+  const note = (more) => tagNote(info(more), verdict(info(more), false));
   assert.equal(note({ exact: true }), null);
-  assert.match(note(lists([])), /^Each tag is for one part alone\..*whole effect\. The parts that differ: New\./);
-  const placed = { exact: false, points: [point(1)] };
-  assert.match(note(placed), /No part is what differs here: the list at the top says what does/, "every part exact, and the effect differs");
-  assert.doesNotMatch(note(lists(["not proven: a"], "unsure")), /differ/, "close");
-  assert.doesNotMatch(note(lists([]), "system"), /differ/, "one system does not speak for the others");
+  assert.equal(note(lists([])), "Different here: New.");
+  assert.match(note({ exact: false, points: [point(1)] }), /^Every part runs as in the game\. “About” says what else/, "every part exact, and the effect differs");
+  assert.equal(note(lists(["not proven: a"], "unsure")), null, "close");
   const lowered = ["A", "B", "C", "D"].map((c) => ({ class: `C_OP_${c}x`, state: "missing", reason: "the preview does not run this class yet", parts: 1 }));
   const joint = { ...info({ exact: false }), members: [], missing: [], unproven: [], lowered };
-  assert.match(tagNote(joint, "not", "system"), /one system alone.*The parts that differ: .+, .+, .+ and 1 more\./);
-  assert.match(tagNote(info(), "edited", "part"), /before your changes/);
+  assert.match(tagNote(joint, "not"), /^Different here: .+, .+, .+ and 1 more\.$/);
+  assert.equal(tagNote(info(), "edited"), null);
 });
 
 test("the badge tells a small difference from one that is seen", () => {

@@ -15,7 +15,7 @@ export default function PhysSlider({ label, hint, value, min, max, step, unit = 
   };
   return (
     <div className="ps">
-      <label htmlFor={id}>
+      <label htmlFor={id} title={hint}>
         {label}
         {mixed && <em title="These parts have different values now. Moving the slider gives all of them the same one."> differs</em>}
       </label>
@@ -41,12 +41,7 @@ export default function PhysSlider({ label, hint, value, min, max, step, unit = 
           <RotateCcw size={13} />
         </button>
       )}
-      <input id={id} type="range" min={min} max={max} step={step} value={value} disabled={disabled} aria-describedby={hint ? `${id}-hint` : undefined} onChange={(e) => onChange(+e.target.value)} />
-      {hint && (
-        <p id={`${id}-hint`} className="ps-hint">
-          {hint}
-        </p>
-      )}
+      <input id={id} type="range" min={min} max={max} step={step} value={value} disabled={disabled} title={hint} onChange={(e) => onChange(+e.target.value)} />
     </div>
   );
 }

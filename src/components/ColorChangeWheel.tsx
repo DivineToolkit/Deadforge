@@ -107,11 +107,9 @@ export default function ColorChangeWheel({ colors, recolor, size = 190, onHue }:
         }}
         onPointerUp={() => (drag.current = null)}
       />
-      <div className="cwheel-legend small muted">
-        <span><i className="cw-ring" /> original</span>
-        <span><i className="cw-dot" /> after your change</span>
-        {unique.length === 0 && <span>No colors found in this effect.</span>}
-        {onHue && <span>Drag the wheel to turn the hue.</span>}
+      <div className="cwheel-legend">
+        <span><i className="cw-ring" /> now</span>
+        <span><i className="cw-dot" /> after</span>
       </div>
     </div>
   );

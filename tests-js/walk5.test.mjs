@@ -14,7 +14,7 @@ test("an extract of a mod with nothing of its own is said once, and is no failur
   const lib = source("lib/extract.ts");
   // By its kind: the words may change.
   assert.match(lib, /const empty = \(e: unknown\) => e instanceof CallError && e\.kind === "empty";/);
-  assert.match(lib, /kind === "pack" && empty\(e\)\) \{\s+noted\(kind, "failed", e\);\s+toast\("Nothing to extract: the mod has no changes"\);/);
+  assert.match(lib, /kind === "pack" && empty\(e\)\) \{\s+noted\(kind, "failed", e\);\s+toast\("Nothing to save: the mod has no changes"\);/);
   assert.match(source("components/SideTools.tsx"), /editCall\("pack_vpk"[^\n]*\), "pack"\)/);
 });
 
@@ -34,28 +34,27 @@ test("a failed row carries its reason, whether the event or the answer comes fir
     assert.match(source(file), /(said|failed)\.ended\("\w+", e\)/, file);
 });
 
-test("two files of one hero are told apart, and the physics list takes the column", () => {
+test("two files of one hero are told apart, and a list takes the column", () => {
   const paths = ["models/heroes_staging/inferno_v4/inferno.vmdl_c", "models/heroes_wip/inferno/inferno.vmdl_c", "models/heroes_wip/geist/geist.vmdl_c"];
   const labels = tellApart(paths, (p) => (p.includes("geist") ? "Geist (geist)" : "Infernus (inferno)"));
   assert.deepEqual([...labels.values()], ["Infernus (inferno) · heroes_staging/inferno_v4", "Infernus (inferno) · heroes_wip/inferno", "Geist (geist)"]);
-  assert.match(source("components/group-list.css"), /\.phys-choose \{ flex: 1; min-height: 0; display: flex; flex-direction: column;/);
   assert.match(source("components/group-list.css"), /\.gl \{ flex: 1; /);
 });
 
 test("a cancel a page notes is not said again by the strip", () => {
-  for (const [file, kinds] of [["components/GameTest.tsx", ["export", "test"]], ["pages/Voicelines.tsx", ["pack"]], ["pages/Library.tsx", ["export"]]])
+  for (const [file, kinds] of [["components/GameTest.tsx", ["export", "test"]], ["pages/Library.tsx", ["export"]]])
     for (const kind of kinds) assert.match(source(file), new RegExp(`wasCancelled\\(e\\)\\)[^;]*noted\\("${kind}", "cancelled", e\\)`), `${file} ${kind}`);
   assert.deepEqual(unsaid(run([ev(1, "export", "cancelled")]), "export"), []);
 });
 
-test("the browser's path is not squeezed by the tools beside it, at any width", () => {
-  const css = source("styles.css");
-  assert.ok(css.lastIndexOf(".crumbs { flex-wrap: wrap; row-gap: 4px;") > css.lastIndexOf(".crumbs { flex-wrap: nowrap;"));
-  assert.doesNotMatch(css, /@media[^{]*\{ \.crumbs \{ flex-wrap: wrap;/);
+test("the folder the browser shows keeps its name: those before it give way first", () => {
+  const css = source("pages/browser.css");
+  assert.match(css, /\.fb-crumbs \{ flex: 1 1 0; min-width: 90px;/);
+  assert.match(css, /\.fb-crumbs > span:not\(:last-child\), [^{]*\{ flex-shrink: 4; \}/);
 });
 
 test("the hero select title stays inside its selection box", () => {
-  assert.match(source("styles.css"), /\.hs-title \{[^}]*height: 17%; grid-template: 100% \/ 100%; \}/);
+  assert.match(source("pages/hero-select.css"), /\.hs-title \{[^}]*height: 19%; grid-template: 100% \/ 100%; \}/);
 });
 
 test("a page's note keeps the row out of the strip, whether the event or the answer comes first", () => {

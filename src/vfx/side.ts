@@ -3,7 +3,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { changeEffect, closeEffect, fetchFrames, fetchModel, fetchParts, fetchTexture } from "../effects/api";
 import { enter, momentOf } from "../effects/change";
 import type { JointInfo, Probe } from "../effects/info";
-import type { PiecePacket, TexturePacket } from "../effects/packet";
+import type { Frame, PiecePacket, TexturePacket } from "../effects/packet";
 import { Player } from "../effects/player";
 import { EffectScene, type Backdrop } from "../effects/scene";
 import { openColored } from "./open";
@@ -95,12 +95,22 @@ export class Side {
     if (g && this.shown?.plan === plan) this.scene.stands(g.scene);
   }
 
+  /** The frame that shows the most of it. */
+  private best: Frame | null = null;
   /** The background it is seen best on. */
   async ground(): Promise<Backdrop> {
     const { session, probe } = this.shown?.info ?? {};
+    this.best = null;
     if (session == null || !probe?.most_drawn) return "dark";
     const { frames } = await fetchFrames(session, probe.best, 1);
-    return frames[0] && this.shown?.info.session === session ? this.scene.clearest(frames[0]) : "dark";
+    if (!frames[0] || this.shown?.info.session !== session) return "dark";
+    this.best = frames[0];
+    return this.scene.clearest(frames[0]);
+  }
+
+  /** Stands where the effect fills the picture, which may be narrow; a little back, for it moves. */
+  face() {
+    if (!this.best || !this.scene.aimAt(this.best, 1.2 * Math.max(1, 1 / this.scene.aspect))) this.scene.aim(this.probe);
   }
 
   private drop(session: number) {

@@ -20,15 +20,19 @@ export function useDeadlockShader() {
   return useSyncExternalStore(subscribe, () => enabled);
 }
 
+/** Turns the game's light on or off in every model view. */
+export function setDeadlockShader(value: boolean) {
+  update(value);
+  localStorage.setItem(key, value ? "1" : "0");
+}
+
+export const SHADER_TIP = "Deadlock shader: light models about as the game does: light on characters, rim light, outlines, glass and moving glows. How bright it gets is a guess, because in a match that depends on the map.";
+
 export default function ShaderToggle() {
   const checked = useDeadlockShader();
   return (
-    <label className="shader-toggle" title="Preview the game’s light on characters, rim light, outlines, glass and moving glows from the model’s material settings. The look is approximate: the brightness of the light and what shows through empty glass are guesses, because in a match they depend on the map. Colors and glows that abilities, health or team change keep the material’s own values. Random flicker stands still. Vertex colors limited by a mask are applied everywhere, and bumps do not thin out unlit surfaces.">
-      <input type="checkbox" checked={checked} onChange={event => {
-        const value = event.target.checked;
-        update(value);
-        localStorage.setItem(key, value ? "1" : "0");
-      }} />
+    <label className="shader-toggle" title={SHADER_TIP}>
+      <input type="checkbox" checked={checked} onChange={event => setDeadlockShader(event.target.checked)} />
       Deadlock shader
     </label>
   );

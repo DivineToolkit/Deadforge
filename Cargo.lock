@@ -629,7 +629,7 @@ dependencies = [
 
 [[package]]
 name = "deadlock-tool"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "crc32fast",
@@ -702,7 +702,7 @@ dependencies = [
 
 [[package]]
 name = "df-golden"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "s2-kv3",
@@ -778,7 +778,7 @@ dependencies = [
 
 [[package]]
 name = "dl-addons"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "dl-game",
@@ -788,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "dl-audio"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "mp3lame-encoder",
  "s2-sound",
@@ -799,7 +799,7 @@ dependencies = [
 
 [[package]]
 name = "dl-data"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "toml",
@@ -807,7 +807,7 @@ dependencies = [
 
 [[package]]
 name = "dl-effect"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "dl-material",
@@ -826,7 +826,7 @@ dependencies = [
 
 [[package]]
 name = "dl-effect-edit"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -843,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "dl-game"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "s2-kv1",
  "thiserror 2.0.21",
@@ -852,7 +852,7 @@ dependencies = [
 
 [[package]]
 name = "dl-heroes"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "dl-data",
@@ -870,7 +870,7 @@ dependencies = [
 
 [[package]]
 name = "dl-images"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "dl-data",
@@ -887,7 +887,7 @@ dependencies = [
 
 [[package]]
 name = "dl-material"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "s2-kv3",
  "s2-material",
@@ -898,7 +898,7 @@ dependencies = [
 
 [[package]]
 name = "dl-model"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "dl-data",
  "dl-vfx",
@@ -915,7 +915,7 @@ dependencies = [
 
 [[package]]
 name = "dl-preview"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "dl-material",
@@ -940,7 +940,7 @@ dependencies = [
 
 [[package]]
 name = "dl-vfx"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "s2-kv3",
  "s2-particle",
@@ -953,7 +953,7 @@ dependencies = [
 
 [[package]]
 name = "dl-voice"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "dl-audio",
  "dl-data",
@@ -968,7 +968,7 @@ dependencies = [
 
 [[package]]
 name = "dl-workspace"
-version = "0.2.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "bytes",
@@ -3220,7 +3220,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "s2-anim"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "s2-kv3",
  "s2-resource",
@@ -3229,14 +3229,14 @@ dependencies = [
 
 [[package]]
 name = "s2-kv1"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "s2-kv3"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lz4-sys",
  "thiserror 2.0.21",
@@ -3245,7 +3245,7 @@ dependencies = [
 
 [[package]]
 name = "s2-loc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "s2-kv1",
  "thiserror 2.0.21",
@@ -3253,7 +3253,7 @@ dependencies = [
 
 [[package]]
 name = "s2-material"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "s2-kv3",
  "s2-resource",
@@ -3264,7 +3264,7 @@ dependencies = [
 
 [[package]]
 name = "s2-model"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "s2-kv3",
  "s2-resource",
@@ -3274,7 +3274,7 @@ dependencies = [
 
 [[package]]
 name = "s2-panorama"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crc32fast",
  "s2-kv1",
@@ -3284,7 +3284,7 @@ dependencies = [
 
 [[package]]
 name = "s2-particle"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "s2-kv3",
  "s2-resource",
@@ -3293,7 +3293,7 @@ dependencies = [
 
 [[package]]
 name = "s2-particle-sim"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "s2-kv3",
  "s2-particle",
@@ -3302,7 +3302,7 @@ dependencies = [
 
 [[package]]
 name = "s2-resource"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "s2-kv3",
  "thiserror 2.0.21",
@@ -3310,7 +3310,7 @@ dependencies = [
 
 [[package]]
 name = "s2-sound"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "s2-kv3",
  "s2-resource",
@@ -3321,7 +3321,7 @@ dependencies = [
 
 [[package]]
 name = "s2-testkit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dl-game",
  "s2-vpk",
@@ -3329,7 +3329,7 @@ dependencies = [
 
 [[package]]
 name = "s2-texture"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bcdec_rs",
  "image",
@@ -3343,7 +3343,7 @@ dependencies = [
 
 [[package]]
 name = "s2-vpk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crc32fast",
  "foldhash",

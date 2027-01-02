@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ArrowRight, History, Sparkles } from "lucide-react";
 import logoUrl from "../assets/logo.png";
+import { useModLabels } from "../lib/modLabel";
 import { memory, setSettings, useSettings } from "../lib/settings";
 
 const PAGE_NAMES: Record<string, string> = {
@@ -23,7 +24,6 @@ function greeting(d = new Date()) {
   if (h >= 12 && h < 18) return "Good afternoon";
   return "Good evening";
 }
-const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
 /**
  * The opening screen: asks for a name on first launch, then greets and offers to pick up the
@@ -34,6 +34,7 @@ export default function Welcome({ onContinue, onNew }: { onContinue: () => void;
   const [name, setName] = useState("");
   const mem = memory();
   const last = mem.lastVpk;
+  const nameOf = useModLabels(last ? [last] : []);
 
   if (!s.userName && !s.nameSkipped)
     return (
@@ -80,7 +81,7 @@ export default function Welcome({ onContinue, onNew }: { onContinue: () => void;
                 <History size={20} />
                 <b>Continue where we left off</b>
                 <span>
-                  {fileName(last)}
+                  {nameOf(last)}
                   {mem.page && PAGE_NAMES[mem.page] ? ` · ${PAGE_NAMES[mem.page]}` : ""}
                 </span>
               </button>

@@ -252,16 +252,6 @@ function Rings() {
   );
 }
 
-function Orbs() {
-  return (
-    <svg viewBox="0 0 320 220">
-      <circle cx="230" cy="90" r="70" fill={G} opacity=".35" className="art-pulse" />
-      <circle cx="160" cy="140" r="36" fill={L} opacity=".3" />
-      <circle cx="290" cy="160" r="22" fill={L} opacity=".4" />
-    </svg>
-  );
-}
-
 const ART: Record<string, () => JSX.Element> = {
   league: League,
   deadlock: Deadlock,
@@ -276,12 +266,14 @@ const ART: Record<string, () => JSX.Element> = {
   emerald: Gem,
   crimson: Blade,
   mono: Rings,
-  celestial: Orbs,
 };
 
+/** Whether a theme has a picture of its own for the Home banner. */
+export const hasArt = (theme: string) => theme in ART;
+
 /** The current theme's picture, for the Home banner. */
-export function HeroArt({ theme }: { theme: string }) {
-  const A = ART[theme] ?? Orbs;
+export function ThemeArt({ theme }: { theme: string }) {
+  const A = ART[theme];
   return (
     <div className="theme-art" aria-hidden>
       <A />

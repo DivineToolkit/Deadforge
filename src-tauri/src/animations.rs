@@ -120,6 +120,9 @@ pub(crate) struct CameraReport {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     unread: Vec<String>,
     pub(crate) error: Option<String>,
+    /// Only looked at: nothing was put back yet.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    waiting: bool,
 }
 
 /// Physics on `models` tuned again with its own settings after an edit below it changed (the
@@ -157,7 +160,8 @@ pub(crate) fn retune_physics(state: &AppState, of: u64, models: &[String]) -> Ve
 }
 
 /// Puts back menu camera points an earlier build moved in mod number `of`; also returns the physics that no longer fit.
-pub(crate) fn repair_menu_cameras(layers: &Layers, state: &AppState, of: u64, model: &str) -> (Option<CameraReport>, Vec<String>) {
+/// Without `put` it only says what it would do.
+pub(crate) fn repair_menu_cameras(layers: &Layers, state: &AppState, of: u64, model: &str, put: bool) -> (Option<CameraReport>, Vec<String>) {
     // A swapped model is packed as the swap brought it.
     let e = state.edits();
     if e.model_edits.contains_key(model) {
@@ -171,8 +175,9 @@ pub(crate) fn repair_menu_cameras(layers: &Layers, state: &AppState, of: u64, mo
     let mut dropped = vec![];
     // The report is always about the bytes that get packed.
     let stored = e.clip_edits.get(model);
-    if r.bytes.as_deref() != stored.map(|b| &b[..]) {
-        let put = put(state, of, |g| match r.bytes {
+    let waiting = r.bytes.as_deref() != stored.map(|b| &b[..]);
+    if waiting && put {
+        let put = super::put(state, of, |g| match r.bytes {
             Some(fixed) => drop(g.clip_edits.insert(model.to_string(), fixed.into())),
             None => drop(g.clip_edits.remove(model)),
         });
@@ -182,17 +187,18 @@ pub(crate) fn repair_menu_cameras(layers: &Layers, state: &AppState, of: u64, mo
         dropped = retune_physics(state, of, &[model.to_string()]);
         state.previews.clear();
     }
-    let report = CameraReport { changed: r.repaired, skipped: r.skipped, unread: r.unread, error: None };
+    let report = CameraReport { changed: r.repaired, skipped: r.skipped, unread: r.unread, error: None, waiting: waiting && !put };
     ((report != CameraReport::default()).then_some(report), dropped)
 }
 
-/// Every hero with an animation graph, the ones the opened mod changes first.
+/// Every hero with an animation graph, the ones the opened mod changes first. `repair`: the models whose menu cameras are
+/// put back as the game has them (all of them when it is left out); the others are only looked at.
 #[tauri::command]
-pub(crate) async fn anim_heroes<R: Runtime>(app: AppHandle<R>) -> Result<Vec<AnimHero>, AppError> {
-    jobs::run(app, "animations", |state, job| heroes(state, job)).await
+pub(crate) async fn anim_heroes<R: Runtime>(app: AppHandle<R>, repair: Option<Vec<String>>) -> Result<Vec<AnimHero>, AppError> {
+    jobs::run(app, "animations", move |state, job| heroes(state, job, repair.as_deref())).await
 }
 
-fn heroes(state: &State<AppState>, job: &dyn Progress) -> Result<Vec<AnimHero>, AppError> {
+fn heroes(state: &State<AppState>, job: &dyn Progress, repair: Option<&[String]>) -> Result<Vec<AnimHero>, AppError> {
     let of = state.mod_no();
     let o = opened(state)?;
     let found = anim_graphs::heroes(&o, |done, total, hero| job.step(done, total, hero)).ok_or_else(AppError::cancelled)?;
@@ -201,7 +207,7 @@ fn heroes(state: &State<AppState>, job: &dyn Progress) -> Result<Vec<AnimHero>, 
     let mut out = Vec::new();
     for h in found {
         let (cameras, physics_dropped) = match &h.model {
-            Some(m) if h.in_mod => repair_menu_cameras(&o.layers, state, of, m),
+            Some(m) if h.in_mod => repair_menu_cameras(&o.layers, state, of, m, repair.is_none_or(|r| r.contains(m))),
             _ => (None, vec![]),
         };
         let more = graphs.unread_of(&h.variation).iter().filter(|u| h.unread.as_ref().is_none_or(|main| main.path != u.path)).cloned();
@@ -595,7 +601,7 @@ mod tests {
             }
         }
         let (_f, h) = hero();
-        let e = heroes(&h.state(), &Stop).map(|_| ()).unwrap_err();
+        let e = heroes(&h.state(), &Stop, None).map(|_| ()).unwrap_err();
         assert_eq!(e.kind(), crate::error::ErrorKind::Cancelled);
     }
 
@@ -615,13 +621,13 @@ mod tests {
         }
         let (_f, h) = hero();
         let graphs = |x: &Heard| held(&x.0).iter().filter(|s| s.ends_with(".vnmgraph_c")).count();
-        let e = heroes(&h.state(), &Heard(Mutex::default(), true)).map(|_| ()).unwrap_err();
+        let e = heroes(&h.state(), &Heard(Mutex::default(), true), None).map(|_| ()).unwrap_err();
         assert_eq!(e.kind(), crate::error::ErrorKind::Cancelled);
         assert!(held(&h.state().anim_graphs).is_none());
         // Read to the end, and not again.
         for told in [2, 0] {
             let job = Heard::default();
-            assert_eq!(heroes(&h.state(), &job).unwrap().len(), 1);
+            assert_eq!(heroes(&h.state(), &job, None).unwrap().len(), 1);
             assert_eq!(graphs(&job), told, "{:?}", held(&job.0));
         }
     }

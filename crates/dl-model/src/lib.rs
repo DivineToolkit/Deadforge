@@ -9,6 +9,7 @@ pub mod constraints;
 mod error;
 pub mod model_swap;
 pub mod phys_add;
+pub mod phys_joints;
 pub mod physics;
 pub use error::Error;
 

@@ -1,17 +1,17 @@
+import { mainSpan } from "../lib/span";
 import { characterShader } from "./characterShader";
 import { gameLight, GRID } from "./gameLight";
 import { reflectPlace } from "./place";
-import ShaderToggle, { useDeadlockShader } from "./ShaderToggle";
+import { setDeadlockShader, SHADER_TIP, useDeadlockShader } from "./ShaderToggle";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
 import * as THREE from "three";
-import { RotateCcw } from "lucide-react";
+import "../viewer/viewer.css";
+import { Grid3x3, Lightbulb, RotateCcw } from "lucide-react";
 import type { BoneConstraint } from "../types";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import { grouped } from "../lib/numbers";
 
-type Stats = { meshes: number; vertices: number; triangles: number };
 
 export type PlayState = { time: number; duration: number; playing: boolean };
 
@@ -40,7 +40,7 @@ type Callbacks = {
 };
 
 type Viewer = ViewerHandle & {
-  load(glb: ArrayBuffer): Promise<Stats | null>;
+  load(glb: ArrayBuffer): Promise<void>;
   setConstraints(list: BoneConstraint[]): void;
   setShader(on: boolean): void;
   setWireframe(on: boolean): void;
@@ -65,7 +65,26 @@ function disposeTree(root: THREE.Object3D) {
   });
 }
 
-function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
+/** The box of the one who stands there, without what lies apart from them: a dropped weapon counts for nothing. */
+function bodyBox(obj: THREE.Object3D): THREE.Box3 | null {
+  const points: THREE.Vector3[] = [];
+  const meshes: THREE.Mesh[] = [];
+  obj.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh && o.visible) meshes.push(o as THREE.Mesh);
+  });
+  const all = meshes.reduce((n, m) => n + m.geometry.attributes.position.count, 0);
+  const step = Math.max(1, Math.floor(all / 6000));
+  for (const m of meshes) for (let i = 0; i < m.geometry.attributes.position.count; i += step) points.push(m.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(m.matrixWorld));
+  let left = points;
+  for (const axis of ["y", "x", "z"] as const) {
+    if (!left.length) return null;
+    const [lo, hi] = mainSpan(left.map((p) => p[axis]));
+    left = left.filter((p) => p[axis] >= lo && p[axis] <= hi);
+  }
+  return new THREE.Box3().setFromPoints(left);
+}
+
+function createViewer(host: HTMLElement, cb: Callbacks, stage: boolean): Viewer {
   // Transparent canvas: the backdrop gradient is CSS (.mv-canvas), so it costs nothing to draw.
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, stencil: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -113,11 +132,11 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = 0.001;
   shadow.renderOrder = -1;
-  scene.add(shadow);
+  if (!stage) scene.add(shadow);
 
   const grid = new THREE.GridHelper(2, 20, 0x4a2f6e, 0x221c2e);
   Object.assign(grid.material, GRID, { opacity: 0.7 });
-  scene.add(grid);
+  if (!stage) scene.add(grid);
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = false; // render-on-demand: no animation loop needed
@@ -302,7 +321,7 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
     obj.traverse((o) => {
       if ((o as THREE.SkinnedMesh).isSkinnedMesh) (o as THREE.SkinnedMesh).boundingBox = null!;
     });
-    const box = new THREE.Box3().setFromObject(obj);
+    const box = (stage && bodyBox(obj)) || new THREE.Box3().setFromObject(obj);
     if (box.isEmpty()) return;
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
@@ -315,9 +334,11 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
     shadow.scale.set(Math.max(size.x, size.y * 0.35) * 1.5, Math.max(size.z, size.y * 0.35) * 1.5, 1);
 
     const fov = (camera.fov * Math.PI) / 180;
-    const dist = (maxDim / (2 * Math.tan(fov / 2))) * 1.5;
-    home.target.set(0, size.y / 2, 0);
-    home.pos.copy(home.target).add(new THREE.Vector3(0.6, 0.3, 1).normalize().multiplyScalar(dist));
+    // On a stage it fills the picture, seen from the front, with its feet near the lower edge.
+    const tall = stage ? Math.max(size.y, size.x / camera.aspect) * 1.16 : maxDim * 1.5;
+    const dist = tall / (2 * Math.tan(fov / 2));
+    home.target.set(0, stage ? tall * 0.43 : size.y / 2, 0);
+    home.pos.copy(home.target).add((stage ? new THREE.Vector3(0.25, 0.06, 1) : new THREE.Vector3(0.6, 0.3, 1)).normalize().multiplyScalar(dist));
     camera.near = dist / 200;
     camera.far = dist * 200;
     camera.updateProjectionMatrix();
@@ -338,7 +359,7 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
         // A newer load started, or the viewer was closed while we parsed.
         if (disposed || token !== loadToken) {
           disposeTree(gltf.scene);
-          return null;
+          return;
         }
         clearModel();
         model = gltf.scene;
@@ -348,16 +369,6 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
           if (o !== model) rest.set(o, { position: o.position.clone(), quaternion: o.quaternion.clone(), scale: o.scale.clone() });
         });
         scene.add(model);
-        // Before the page adds copies of its own.
-        const stats: Stats = { meshes: 0, vertices: 0, triangles: 0 };
-        model.traverse((o) => {
-          const mesh = o as THREE.Mesh;
-          if (!mesh.isMesh) return;
-          stats.meshes++;
-          const pos = mesh.geometry.getAttribute("position");
-          stats.vertices += pos?.count ?? 0;
-          stats.triangles += (mesh.geometry.index?.count ?? pos?.count ?? 0) / 3;
-        });
         shader = characterShader(gltf, requestRender);
         void shader.set(useShader);
         bindConstraints();
@@ -365,7 +376,6 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
         frame(model);
         report(true);
         requestRender();
-        return stats;
       });
       loading = done.catch(() => {});
       return done;
@@ -502,18 +512,22 @@ type Props = {
   /** A one-shot clip reached its end. */
   onFinished?: () => void;
   /** More controls for the bar below. */
+  /** More buttons, before the ones every model view has. */
   bar?: ReactNode;
+  /** And after them. */
+  after?: ReactNode;
+  /** The model alone, as part of a picture: no buttons, no grid, and the mouse goes through it. */
+  stage?: boolean;
 };
 
 const ModelViewer = forwardRef<ViewerHandle, Props>(function ModelViewer(
-  { glb, constraints, onPlayState, onFinished, bar },
+  { glb, constraints, onPlayState, onFinished, bar, after, stage = false },
   ref,
 ) {
   const host = useRef<HTMLDivElement>(null);
   const viewer = useRef<Viewer | null>(null);
   const shader = useDeadlockShader();
   const [wire, setWire] = useState(false);
-  const [stats, setStats] = useState<Stats | null>(null);
   const [error, setError] = useState("");
 
   // Callbacks live in refs so the long-lived viewer always calls the latest ones.
@@ -527,12 +541,13 @@ const ModelViewer = forwardRef<ViewerHandle, Props>(function ModelViewer(
     const v = createViewer(host.current!, {
       state: (s) => stateCb.current?.(s),
       finished: () => finishedCb.current?.(),
-    });
+    }, stage);
     viewer.current = v;
     return () => {
       v.dispose();
       viewer.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useImperativeHandle(
@@ -553,7 +568,6 @@ const ModelViewer = forwardRef<ViewerHandle, Props>(function ModelViewer(
     setError("");
     viewer.current
       ?.load(glb)
-      .then((s) => live && s && setStats(s))
       .catch((e) => live && setError(String(e)));
     return () => {
       live = false;
@@ -572,24 +586,22 @@ const ModelViewer = forwardRef<ViewerHandle, Props>(function ModelViewer(
     viewer.current?.setWireframe(wire);
   }, [wire]);
 
+  if (stage) return <div className="viewer-wrap stage"><div className="viewer" ref={host} /></div>;
   return (
     <div className="viewer-wrap">
       <div className="viewer" ref={host} />
-      <div className="viewer-bar">
-        <button className="vb-btn" onClick={() => viewer.current?.resetView()}>
-          <RotateCcw size={14} /> Reset view
-        </button>
-        <ShaderToggle />
-        <label>
-          <input type="checkbox" checked={wire} onChange={(e) => setWire(e.target.checked)} /> wireframe
-        </label>
+      <div className="mv-tools">
         {bar}
-        <span className="muted small">drag: rotate · wheel: zoom · right-drag: pan</span>
-        {stats && (
-          <span className="muted viewer-info">
-            {stats.meshes} mesh{stats.meshes === 1 ? "" : "es"} · {grouped(Math.round(stats.triangles))} triangles
-          </span>
-        )}
+        <button className="icon-btn" aria-pressed={shader} aria-label="Deadlock shader" title={SHADER_TIP} onClick={() => setDeadlockShader(!shader)}>
+          <Lightbulb size={16} />
+        </button>
+        <button className="icon-btn" aria-pressed={wire} aria-label="Wireframe" title="Wireframe: show the triangles" onClick={() => setWire(!wire)}>
+          <Grid3x3 size={16} />
+        </button>
+        <button className="icon-btn" aria-label="Reset view" title="Back to the first view" onClick={() => viewer.current?.resetView()}>
+          <RotateCcw size={16} />
+        </button>
+        {after}
       </div>
       {error && <p className="vfx-err small">Could not show model: {error}</p>}
     </div>

@@ -1,7 +1,7 @@
 import { filesToVpk } from "../lib/extract";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { call } from "../lib/call";
-import { ChevronRight, ListChecks, Loader2, MousePointerClick, Pause, Play, RotateCcw, Save, Undo2, Wind, PackagePlus, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Eye, Gauge, Home, Loader2, MoreHorizontal, PackagePlus, Pause, Play, Plus, RotateCcw, Save, Trash2, Undo2, Wind } from "lucide-react";
 import type { BoneConstraint, ClipInfo } from "../types";
 import { useExternalEdits, useModelSwaps, usePending } from "../lib/edits";
 import { editCall } from "../lib/editCall";
@@ -10,20 +10,26 @@ import { toast } from "../lib/toast";
 import { ask } from "../lib/ask";
 import type { HeroNames } from "../lib/commands.gen";
 import { heroCode, useHeroNames } from "../lib/heroes";
-import { listRank, tellApart } from "../lib/modelHeroes";
+import { listRank, modelTitle, tellApart } from "../lib/modelHeroes";
 import { decideLeave } from "../lib/leave";
 import { useUndoable } from "../lib/undo";
-import { AddedPhysics, AddPhysicsEditor, AddPhysicsList, chainsOf, hasOwnCloth, looseBody, type AddInfo } from "../components/AddPhysics";
+import { AddPhysicsList, chainsOf, hasOwnCloth, JiggleEditor, JigglePresets, looseBody, suits, type AddInfo } from "../components/AddPhysics";
+import ClothParams from "../components/ClothParams";
+import { openMenu } from "../components/ContextMenu";
+import JointTable, { type TablePart } from "../components/JointTable";
+import PresetMenu from "../components/PresetMenu";
+import Popover from "../components/Popover";
 import ShaderToggle from "../components/ShaderToggle";
 import { usePane } from "../components/PaneGrip";
 import FindBox from "../components/FindBox";
 import GroupList, { type ListItem } from "../components/GroupList";
 import PhysSlider from "../components/PhysSlider";
-import { withTicks } from "../lib/grouped";
-import { namesMatch, PART_GROUPS, partGroup, partName } from "../lib/physParts";
-import KindPicker from "../components/KindPicker";
-import { asKind, FEELS, KINDS, kindGuess } from "../components/physPresets";
-import { DEFAULT_GROUP, type PhysicsClip, type AddChain, type GroupSetting, type PhysInfo, type PhysicsViewerHandle, type PhysSettings } from "../components/PhysicsViewer";
+import { asMade, groupsAsJoints, modelOf, putJoints, type JointKey } from "../lib/joints";
+import { howOf, NOTHING, pick, type Picks } from "../lib/pick";
+import { clipLabel, families, inFamily, namesMatch, PART_GROUPS, partGroup, partName } from "../lib/physParts";
+import { feelValues, kindGuess, kindValues, profileOf, profileValues, type JointValues, type KindPreset } from "../components/physPresets";
+import type { AddChain, PhysicsClip, PhysicsViewerHandle, PhysInfo, PhysSettings } from "../components/PhysicsViewer";
+import "./physics.css";
 
 // three.js is big: only load it when this page shows a model.
 const PhysicsViewer = lazy(() => import("../components/PhysicsViewer"));
@@ -47,38 +53,25 @@ async function fetchPhysClip(path: string, index: number): Promise<PhysicsClip> 
   return { glb: buf.slice(4 + jsonLen), motion: meta.root_motion, looping: !!meta.looping, additive: !!meta.additive };
 }
 
-const SLIDERS: { key: keyof Omit<GroupSetting, "on">; label: string; hint: string; min: number; max: number }[] = [
-  { key: "stiffness", label: "Stiffness", hint: "How strongly it holds its animated shape. Low = loose and floppy.", min: 0, max: 4 },
-  { key: "gravity", label: "Gravity", hint: "How much it hangs down.", min: 0, max: 3 },
-  { key: "weight", label: "Weight", hint: "Scales point mass in the model. Rods retain their compiled weights.", min: 0.25, max: 4 },
-  { key: "radius", label: "Collision size", hint: "How thick each point is when it hits the body.", min: 0, max: 4 },
-  { key: "friction", label: "Friction", hint: "How much it slides when it rubs on the body.", min: 0, max: 3 },
-];
-
-const NONE: ReadonlySet<string> = new Set();
-const emptySettings = (): PhysSettings => ({ groups: {}, colliders: {}, added: [], added_body: [], loose: 0 });
-/** Settings with every part present (older saves have no added physics). */
-const whole = (s: Partial<PhysSettings>): PhysSettings => ({ groups: s.groups ?? {}, colliders: s.colliders ?? {}, added: s.added ?? [], added_body: s.added_body ?? [], loose: s.loose ?? 0 });
+const emptySettings = (): PhysSettings => ({ groups: {}, joints: {}, model: {}, colliders: {}, added: [], added_body: [], loose: 0 });
+/** Settings with every part present (older saves lack some). */
+const whole = (s: Partial<PhysSettings>): PhysSettings => ({ ...emptySettings(), ...s });
 const addedKey = (s: PhysSettings) => JSON.stringify([s.added, s.added_body, s.loose]);
 
 const modelName = (p: string) => p.split("/").pop()!.replace(".vmdl_c", "");
-/** "Geist (geist)" for a hero's main model, "Geist: hat" for another file of the hero, else the file's name. */
-function modelLabel(path: string, names: HeroNames): string {
-  const file = modelName(path);
-  const folder = path.match(/^models\/heroes[^/]*\/([^/]+)\//)?.[1];
-  const hero = folder && names.shown[heroCode(folder, names)];
-  if (!hero) return file;
-  return file === folder || heroCode(file, names) === heroCode(folder, names) ? `${hero} (${file})` : `${hero}: ${file}`;
-}
+const modelLabel = (path: string, names: HeroNames) => modelTitle(path, names, heroCode);
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-const isDefault = (g: GroupSetting) => g.on && SLIDERS.every((s) => Math.abs(g[s.key] - 1) < 1e-6);
-
-// Settings to send: drop groups and colliders left at their defaults.
+/** Settings to send: without what is as the model has it. */
 const clean = (s: PhysSettings): PhysSettings => ({
   ...s,
-  groups: Object.fromEntries(Object.entries(s.groups).filter(([, g]) => !isDefault(g))),
+  joints: Object.fromEntries(Object.entries(s.joints).filter(([, j]) => Object.keys(j).length)),
   colliders: Object.fromEntries(Object.entries(s.colliders).filter(([, m]) => Math.abs(m - 1) > 1e-6)),
 });
+/** The same however it was put together. */
+const sameAs = (a: PhysSettings, b: PhysSettings) => sorted(clean(a)) === sorted(clean(b));
+const sorted = (s: unknown): string => JSON.stringify(s, (_, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
+
+type Shown = { joints: "all" | "picked" | "none"; colliders: boolean };
 
 export default function Physics({ active, epoch }: { active: boolean; epoch: number }) {
   const [models, setModels] = useState<PhysModel[] | null>(null);
@@ -92,14 +85,11 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   const names = useHeroNames();
   const builtFor = useRef(""); // added physics that `info` was built with
   const [saved, setSaved] = useState<string>(""); // settings JSON as last saved
-  const [sel, setOne] = useState<string | null>(null);
-  /** Parts ticked to be changed together; the picked one is among them, or there are none. */
-  const [together, setTogether] = useState<ReadonlySet<string>>(NONE);
-  const setSel = (id: string | null) => {
-    setOne(id);
-    setTogether(NONE);
-  };
-  const { pane, grip } = usePane("physics");
+  /** The picked parts of the list: groups by their id, colliders by theirs, added bones as "add:<first bone>". */
+  const [sel, setSel] = useState<Picks>(NOTHING);
+  const [hot, setHot] = useState<ReadonlySet<number>>(new Set());
+  const { pane, grip } = usePane("physics", [210, 480]);
+  const { pane: low, grip: lowGrip } = usePane("physics-joints", [150, 620], true);
   const [clips, setClips] = useState<ClipInfo[]>([]);
   const [constraints, setConstraints] = useState<BoneConstraint[]>([]);
   const [clipIdx, setClipIdx] = useState<number | null>(null);
@@ -112,25 +102,41 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   const [wind, setWind] = useState(4);
   const [windAngle, setWindAngle] = useState(0);
   const [speed, setSpeed] = useState(1);
-  const [showPoints, setShowPoints] = useState(false);
-  const [showColliders, setShowColliders] = useState(false);
+  const [seen, setSeen] = useState<Shown>({ joints: "picked", colliders: false });
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
   const viewer = useRef<PhysicsViewerHandle>(null);
   /** The list of models is open while a model is. */
   const [choosing, setChoosing] = useState(false);
+  /** Families of parts that were opened or folded by hand. */
+  const [folded, setFolded] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [modelFind, setModelFind] = useState("");
   const [partFind, setPartFind] = useState("");
 
-  const loadModels = () => {
-    call("phys_models", { game: withGame })
-      .then((l) => setModels(l as PhysModel[]))
-      .catch((e) => (setErr(String(e)), setModels([])));
+  /** What `models` was read for: reading every hero of the game takes a while. */
+  const listedFor = useRef("");
+  const loadModels = (game = withGame) => {
+    const key = `${epoch} ${game}`;
+    listedFor.current = key;
+    call("phys_models", { game })
+      .then((l) => {
+        if (listedFor.current !== key) return;
+        const list = l as PhysModel[];
+        // A mod without a model of its own: the heroes of the game are what there is to pick from.
+        if (!game && !list.length) return setWithGame(true);
+        setModels(list);
+      })
+      .catch((e) => listedFor.current === key && (setErr(String(e)), setModels([])));
   };
   useEffect(() => {
-    if (!active) return;
+    if (!active || listedFor.current === `${epoch} ${withGame}`) return;
     setModels(null);
+    // The next mod is looked at first, not the heroes of the game.
+    if (withGame && listedFor.current && !listedFor.current.startsWith(`${epoch} `)) {
+      listedFor.current = "";
+      return void setWithGame(false);
+    }
     loadModels();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, epoch, withGame]);
@@ -153,9 +159,8 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   };
   const shownClips = useMemo(() => {
     const q = clipFilter.trim().toLowerCase();
-    const list = clips;
-    return q ? list.filter((c) => c.name.toLowerCase().includes(q) || c.index === clipIdx) : list;
-  }, [clips, clipFilter, clipIdx]);
+    return q ? clips.filter((c) => namesMatch(q, [c.name, clipLabel(c.name)])) : clips;
+  }, [clips, clipFilter]);
 
   // Heroes first: the props outnumber them.
   const listed = useMemo(
@@ -166,7 +171,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   );
   const labels = useMemo(() => tellApart((models ?? []).map((m) => m.path), (p) => modelLabel(p, names)), [models, names]);
 
-  const dirty = JSON.stringify(clean(settings)) !== JSON.stringify(clean(whole(JSON.parse(saved || "{}"))));
+  const dirty = useMemo(() => !sameAs(settings, whole(JSON.parse(saved || "{}"))), [settings, saved]);
 
   const modelRequest = useRef(0);
   /** Show no model, or another one. */
@@ -184,7 +189,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
     setErr("");
     setBonesErr("");
     setNote("");
-    setSel(null);
+    setSel(NOTHING);
     setInfo(null);
     setOffer(null);
     resetSettings(emptySettings());
@@ -227,9 +232,13 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
     try {
       const inf = (await call("phys_read", { path: p })) as PhysInfo;
       if (request !== modelRequest.current) return;
-      const s = whole(inf.settings);
+      const s = tidied(inf);
       builtFor.current = addedKey(s);
       setInfo(inf);
+      // The first as the list has them: hair before clothes.
+      const kinds = inf.groups.map((g) => partGroup(g.label, g.nodes.map((i) => inf.nodes[i]?.name ?? "")));
+      const first = PART_GROUPS.flatMap((kind) => inf.groups.filter((_, i) => kinds[i] === kind))[0];
+      if (first) setSel({ set: new Set([first.id]), at: first.id });
       const bones = await (call("phys_bones", { path: p }) as Promise<AddInfo>).catch((e) => {
         if (request === modelRequest.current) setBonesErr(String(e));
         return null;
@@ -247,23 +256,33 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
       if (request !== modelRequest.current) return;
       setClips(sum.clips);
       setConstraints(sum.constraints ?? []);
-      const first = defaultClip(sum.clips);
-      if (first) await pickClip(p, first.index);
+      const clip = defaultClip(sum.clips);
+      if (clip) await pickClip(p, clip.index);
     } catch (e) {
       if (request === modelRequest.current) setErr(String(e));
     } finally {
       if (request === modelRequest.current) setBusy("");
     }
   };
+  // The only model there is needs no picking.
+  useEffect(() => {
+    if (active && !withGame && !path && models?.length === 1 && !models[0].error) void openModel(models[0].path);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, models]);
+  /** What a model was given, with older settings of whole parts as values of their joints. */
+  const tidied = (inf: PhysInfo) => {
+    const s = whole(inf.settings);
+    return Object.keys(s.groups).length ? groupsAsJoints(modelOf(inf, s.added), s) : s;
+  };
   /** Reads the model's saved tuning again. Changes not saved yet stay on the page. */
   const reread = () => {
     if (!path) return;
     (call("phys_read", { path }) as Promise<PhysInfo>)
       .then((inf) => {
-        const s = whole(inf.settings);
+        const s = tidied(inf);
         const json = JSON.stringify(s);
         setInfo((i) => (i ? { ...i, edited: inf.edited } : inf));
-        if (JSON.stringify(clean(whole(JSON.parse(saved || "{}")))) === JSON.stringify(clean(s))) return;
+        if (sameAs(whole(JSON.parse(saved || "{}")), s)) return;
         setSaved(json);
         // Else an undone or dropped change would go back in with the next Save.
         if (!dirty) resetSettings(s);
@@ -302,9 +321,6 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wanted, path, info === null]);
 
-  const group = (id: string): GroupSetting => settings.groups[id] ?? DEFAULT_GROUP;
-  const setGroup = (id: string, g: GroupSetting) => setSettings((s) => ({ ...s, groups: { ...s.groups, [id]: g } }));
-  const setCollider = (id: string, m: number) => setSettings((s) => ({ ...s, colliders: { ...s.colliders, [id]: m } }));
 
   /** Puts the changes into the mod; throws when it can't, after showing why. */
   const apply = async () => {
@@ -342,47 +358,98 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   });
   const revert = async () => {
     if (!path) return;
-    await editCall("phys_revert", { path }).catch((e) => setErr(String(e)));
+    setErr("");
+    try {
+      await editCall("phys_revert", { path });
+    } catch (e) {
+      return setErr(String(e));
+    }
+    // One step to undo: what was tried on the page before goes with it.
     const s = emptySettings();
-    setSel(null);
-    setSettings(s);
+    resetSettings(s);
     setSaved(JSON.stringify(s));
     setInfo((i) => (i ? { ...i, edited: false } : i));
     setNote("Back to the model's own physics.");
   };
 
-  // Parts made only of added bones are edited in "Add physics" instead.
+  const m = useMemo(() => info && modelOf(info, settings.added), [info, settings.added]);
+  // Parts made only of added bones are listed as what was added.
   const addedBones = new Set(settings.added.flatMap((c) => c.bones));
   const groups = (info?.groups ?? []).filter((g) => !g.nodes.every((i) => addedBones.has(info!.nodes[i]?.name)));
-  const selAdd = sel?.startsWith("add:") ? settings.added.findIndex((c) => `add:${c.bones[0]}` === sel) : -1;
-  const setAdd = (k: number, c: AddChain | null) => setSettings((s) => ({ ...s, added: c ? s.added.map((x, i) => (i === k ? c : x)) : s.added.filter((_, i) => i !== k) }));
-  const focus = selAdd >= 0 ? (info?.groups.find((g) => g.nodes.some((i) => info.nodes[i].name === settings.added[selAdd].bones[1]))?.id ?? null) : sel;
-  const selGroup = groups.find((g) => g.id === sel);
-  const selCollider = info?.colliders.find((c) => c.id === sel);
-  const colliderName = (c: { id: string; node: number; kind: string }) => partName(info!.nodes[c.node]?.name ?? "?");
-  const groupOf = (g: PhysInfo["groups"][number]) => partGroup(g.label, g.nodes.map((i) => info!.nodes[i]?.name ?? ""));
-  const partGroups = PART_GROUPS.map((name) => ({ name, parts: groups.filter((g) => groupOf(g) === name && namesMatch(partFind.trim(), [name, g.label, partName(g.label), ...g.nodes.map((i) => info!.nodes[i]?.name ?? "")])) })).filter((g) => g.parts.length);
-  const bodyParts = (info?.colliders ?? []).filter((c) => namesMatch(partFind.trim(), ["body collision", colliderName(c), info!.nodes[c.node]?.name ?? ""]));
-  // Parts of the same sort, to change together.
-  const alike = selGroup ? groups.filter((g) => groupOf(g) === groupOf(selGroup)) : [];
-  /** What the sliders change: every ticked part, or the picked one. */
-  const editing = selGroup ? (together.size ? groups.filter((g) => together.has(g.id)) : [selGroup]) : [];
-  const change = (to: Partial<GroupSetting>) => setSettings((s) => ({ ...s, groups: { ...s.groups, ...Object.fromEntries(editing.map((g) => [g.id, { ...(s.groups[g.id] ?? DEFAULT_GROUP), ...to }])) } }));
-  const differ = (key: keyof GroupSetting) => editing.some((g) => group(g.id)[key] !== group(editing[0].id)[key]);
-  /** Ticks parts or takes the ticks off. The first tick keeps the part that was picked. */
-  const tick = (ids: string[], on: boolean) => {
-    const next = withTicks(together.size || !selGroup ? together : new Set([selGroup.id]), ids, on);
-    setTogether(next);
-    if (!selGroup || !next.has(selGroup.id)) setOne([...next][0] ?? null);
+  const bonesOf = (g: PhysInfo["groups"][number]) => g.nodes.map((i) => info!.nodes[i]?.name ?? "");
+  const addId = (c: AddChain) => `add:${c.bones[0]}`;
+  /** The joints of an added chain; none until the model is built with it. */
+  const jointsOf = (c: AddChain) => {
+    const mine = new Set(c.bones);
+    return (info?.nodes ?? []).flatMap((n, i) => (mine.has(n.name) && !n.pinned ? [i] : []));
   };
+  const setAdd = (c: AddChain, to: AddChain | null) =>
+    setSettings((s) => ({
+      ...s,
+      added: s.added.flatMap((x) => (x.bones[0] !== c.bones[0] ? [x] : to ? [to] : [])),
+      joints: to ? s.joints : Object.fromEntries(Object.entries(s.joints).filter(([name]) => !c.bones.includes(name))),
+    }));
+  const colliderName = (c: { id: string; node: number; kind: string }) => partName(info!.nodes[c.node]?.name ?? "?");
+  const groupOf = (g: PhysInfo["groups"][number]) => partGroup(g.label, bonesOf(g));
+  const find = partFind.trim();
+  const partGroups = PART_GROUPS.map((name) => ({ name, parts: groups.filter((g) => groupOf(g) === name && namesMatch(find, [name, g.label, partName(g.label), ...bonesOf(g)])) })).filter((g) => g.parts.length);
+  const addedParts = settings.added.filter((c) => namesMatch(find, ["added", partName(c.bones[0]), ...c.bones]));
+  const bodyParts = (info?.colliders ?? []).filter((c) => namesMatch(find, ["body collision", colliderName(c), info!.nodes[c.node]?.name ?? ""]));
+
+  const chains = settings.added.filter((c) => sel.set.has(addId(c)));
+  const jiggle = chains.length === 1 && chains[0].bones.length === 1 ? chains[0] : null;
+  const collider = sel.set.size === 1 ? info?.colliders.find((c) => sel.set.has(c.id)) : undefined;
+  /** The parts whose joints are in the table. */
+  const parts = useMemo<TablePart[]>(() => {
+    if (!info) return [];
+    return [
+      ...groups.filter((g) => sel.set.has(g.id)).map((g) => ({ id: g.id, label: partName(g.label), anchor: g.anchor, nodes: g.nodes })),
+      ...chains.filter((c) => c.bones.length > 1).map((c) => ({ id: addId(c), label: partName(c.bones[0]), anchor: c.bones[0], nodes: jointsOf(c) })),
+    ].filter((p) => p.nodes.length);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [info, sel, settings.added]);
+  const isOn = (nodes: number[]) => nodes.some((i) => (settings.joints[info!.nodes[i].name]?.simulate ?? (m ? asMade(m, i, "simulate") : true)) !== false);
+  const isChanged = (nodes: number[]) => nodes.some((i) => settings.joints[info!.nodes[i].name]);
+  const put = (set: JointValues | [number, JointKey, boolean | undefined][]) => setSettings((s) => putJoints(info!, s, set));
+  const turn = (nodes: number[], on: boolean) => put(nodes.map((i) => [i, "simulate", on]));
+  /** Joints back to what the model has. */
+  const forget = (nodes: number[]) => setSettings((s) => ({ ...s, joints: Object.fromEntries(Object.entries(s.joints).filter(([name]) => !nodes.some((i) => info!.nodes[i].name === name))) }));
+  /** Values for each picked part on its own: top and tip are those of the part. */
+  const eachPart = (of: (nodes: number[]) => JointValues) => put(parts.flatMap((p) => of(p.nodes)));
+
+  /** A kind's numbers: added chains are built with them, the model's own joints get them as values. */
+  const applyKind = (k: KindPreset) =>
+    setSettings((s) => {
+      const mine = parts.filter((p) => p.id.startsWith("add:"));
+      const bones = new Set(mine.flatMap((p) => s.added.find((c) => addId(c) === p.id)?.bones ?? []));
+      const next: PhysSettings = {
+        ...s,
+        added: s.added.map((c) => (mine.some((p) => p.id === addId(c)) ? { ...c, ...k.set, radius_tip: k.set.radius_tip ?? k.set.radius, torsion: 0 } : c)),
+        joints: Object.fromEntries(Object.entries(s.joints).filter(([name]) => !bones.has(name))),
+      };
+      return putJoints(info!, next, parts.filter((p) => !mine.includes(p)).flatMap((p) => kindValues(m!, p.nodes, k)));
+    });
+  const loosen = (by: number) => {
+    const body = looseBody(offer!);
+    setSettings((s) => ({ ...s, loose: by, added_body: by ? [...new Set([...s.added_body, ...body])] : s.added.length ? s.added_body : s.added_body.filter((b) => !body.includes(b)) }));
+  };
+
+  const order = [...partGroups.flatMap((g) => g.parts.map((p) => p.id)), ...addedParts.map(addId)];
+  const choose = (id: string, e?: React.MouseEvent) => setSel((p) => pick(p, order, id, e ? howOf(e) : {}));
   /** A part clicked on the model; one made of added bones is edited as such. */
   const pickOnModel = (id: string, more = false) => {
     const bones = new Set(info?.groups.find((g) => g.id === id)?.nodes.map((i) => info.nodes[i]?.name));
     const mine = groups.some((g) => g.id === id) ? undefined : settings.added.find((c) => c.bones.some((b) => bones.has(b)));
     setPartFind("");
-    if (more && !mine && groups.some((g) => g.id === id)) return tick([id], !(together.size ? together.has(id) : sel === id));
-    setSel(mine ? `add:${mine.bones[0]}` : id);
+    setSel((p) => pick(p, order, mine ? addId(mine) : id, { ctrl: more }));
   };
+  /** The picked parts as the preview knows them. */
+  const lit = useMemo(() => {
+    const out = new Set(sel.set);
+    const bones = new Set(settings.added.filter((c) => sel.set.has(addId(c))).flatMap((c) => c.bones));
+    if (bones.size) for (const g of info?.groups ?? []) if (g.nodes.some((i) => bones.has(info!.nodes[i].name))) out.add(g.id);
+    return out;
+  }, [sel, settings.added, info]);
   const modelItems = useMemo(
     () =>
       (listed ?? [])
@@ -394,7 +461,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
             name,
             title: m.path,
             group: m.origin === "mod" ? "In my mod" : "Models of the game",
-            sub: m.dynamic ? count(m.dynamic, "moving point") : "no physics yet",
+            sub: `${m.dynamic ? count(m.dynamic, "moving point") : "no physics yet"} · ${modelName(m.path)}`,
             tags: (
               <>
                 {m.not_main && <span className="tag" title="The game's hero data names another file as this hero's model, or no hero has this one. It can be an older model, or a form a hero takes.">not a main model</span>}
@@ -407,31 +474,87 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   );
   // The picked part is brought into view in the list.
   useEffect(() => {
-    if (sel) document.querySelector(".phys-parts .pp.on")?.scrollIntoView({ block: "nearest" });
+    document.querySelector(".pl-parts .pl-row.on")?.scrollIntoView({ block: "nearest" });
   }, [sel]);
-  const stats = useMemo(() => {
-    if (!info) return null;
-    const dyn = info.nodes.filter((n) => !n.pinned).length;
-    return { dyn, rods: info.rods.length, colliders: info.colliders.length };
-  }, [info]);
+  const label = path ? (labels.get(path) ?? modelLabel(path, names)) : "";
+  const clip = clips.find((c) => c.index === clipIdx);
+  const kin = families(groups.filter((g) => sel.set.has(g.id)), 2);
+  const title = parts.length > 1 ? `${kin.length === 1 && kin[0].name && !chains.length ? `${kin[0].name}, ` : ""}${parts.length} parts` : (parts[0]?.label ?? (jiggle ? partName(jiggle.bones[0]) : collider ? colliderName(collider) : chains[0] ? partName(chains[0].bones[0]) : ""));
+  const modelMenu = (e: React.MouseEvent) =>
+    openMenu(e, [
+      { label: "Use the model's own physics", icon: Undo2, off: !info?.edited || !!busy, run: () => void revert() },
+      { label: "Save this model as its own VPK…", icon: PackagePlus, off: !path || dirty || !!busy, run: () => path && void filesToVpk(path.split("/").pop()!.replace(".vmdl_c", "_physics"), { paths: [path] }) },
+    ]);
+  const partMenu = (e: React.MouseEvent, id: string, nodes: number[], c?: AddChain) => {
+    if (!sel.set.has(id)) choose(id);
+    openMenu(e, [
+      { label: isOn(nodes) ? "Turn its physics off" : "Turn its physics on", run: () => turn(nodes, !isOn(nodes)) },
+      { label: "Back to the original", icon: RotateCcw, off: !isChanged(nodes), run: () => forget(nodes) },
+      ...(c ? (["line", { label: "Remove this physics", icon: Trash2, danger: true, run: () => remove(c) }] as const) : []),
+    ]);
+  };
+  const remove = (c: AddChain) => {
+    setSel(NOTHING);
+    setAdd(c, null);
+  };
+  const partRow = (id: string, name: string, note: string, nodes: number[], c?: AddChain, full = name) => {
+    const on = !nodes.length || isOn(nodes);
+    return (
+      <div key={id} className={`pl-row${sel.set.has(id) ? " on" : ""}${on ? "" : " off"}`} onContextMenu={(e) => partMenu(e, id, nodes, c)}>
+        <button className="pl-name" aria-pressed={sel.set.has(id)} aria-label={full} title={c ? c.bones.join(" → ") : [full, ...nodes.map((i) => info!.nodes[i].name)].join("\n")} onClick={(e) => choose(id, e)}>
+          <span>{name}</span>
+          {isChanged(nodes) && <i className="pl-dot" role="img" aria-label="changed" title="Changed" />}
+          <small>{note}</small>
+        </button>
+        {nodes.length > 0 && <Toggle on={on} label={`Physics of ${full}`} set={(to) => turn(nodes, to)} />}
+      </div>
+    );
+  };
+
+  const oneRow = (g: PhysInfo["groups"][number], family?: string) => partRow(g.id, family ? inFamily(family, g.label) : partName(g.label), g.nodes.length > 1 ? String(g.nodes.length) : "", g.nodes, undefined, partName(g.label));
+  /** Many parts of one kind as one row, which picks them all. */
+  const familyRow = (name: string, parts: PhysInfo["groups"]) => {
+    const ids = parts.map((g) => g.id);
+    const on = ids.every((id) => sel.set.has(id));
+    const shown = folded.get(name) ?? (!on && ids.some((id) => sel.set.has(id)));
+    const nodes = parts.flatMap((g) => g.nodes);
+    return (
+      <div key={`family ${name}`} className="pl-family">
+        <div className={`pl-row${on ? " on" : ""}${isOn(nodes) ? "" : " off"}`} onContextMenu={(e) => (partMenu(e, ids[0], nodes), setSel({ set: new Set(ids), at: ids[0] }))}>
+          <button className="pl-fold" aria-expanded={shown} aria-label={`The parts of ${name}`} title={shown ? "Fold" : "Show each part"} onClick={() => setFolded((f) => new Map(f).set(name, !shown))}>
+            <ChevronRight size={13} className={shown ? "open" : ""} />
+          </button>
+          <button className="pl-name" aria-pressed={on} title={`${name}: all ${parts.length} parts`} onClick={(e) => setSel((p) => ({ set: new Set([...(howOf(e).ctrl ? p.set : []), ...ids]), at: ids[0] }))}>
+            <span>{name}</span>
+            {isChanged(nodes) && <i className="pl-dot" role="img" aria-label="changed" title="Changed" />}
+            <small>{parts.length} parts</small>
+          </button>
+          <Toggle on={isOn(nodes)} label={`Physics of ${name}`} set={(to) => turn(nodes, to)} />
+        </div>
+        {shown && parts.map((g) => oneRow(g, name))}
+      </div>
+    );
+  };
 
   return (
     <div className="phys">
       <aside className={"phys-list " + pane.className} style={pane.style}>
         {path && !choosing ? (
-          <div className="phys-chosen">
-            <span>
-              <small>Model</small>
-              <b title={path}>{labels.get(path) ?? modelLabel(path, names)}</b>
-            </span>
-            <button className="small-btn" onClick={() => setChoosing(true)}>
-              Change
-            </button>
-          </div>
+          <button className="pl-model" title={`${path}\nClick for another model`} onClick={() => setChoosing(true)}>
+            <b>{label}</b>
+            <ChevronDown size={15} />
+          </button>
         ) : (
           <div className="phys-choose">
-            <div className="phys-choose-head">
-              <h2>Pick a model</h2>
+            <div className="pl-choose-head">
+              <div className="seg" role="group" aria-label="Which models">
+                <button className={withGame ? "" : "on"} aria-pressed={!withGame} onClick={() => setWithGame(false)}>
+                  My mod
+                </button>
+                <button className={withGame ? "on" : ""} aria-pressed={withGame} onClick={() => setWithGame(true)}>
+                  All heroes
+                </button>
+              </div>
               {path && (
                 <button className="small-btn" onClick={() => setChoosing(false)}>
                   Cancel
@@ -439,123 +562,73 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
               )}
             </div>
             <FindBox shortcut={choosing || !path} label="Search models" placeholder="Search models" value={modelFind} onChange={setModelFind} />
-            <label className="vfx-check">
-              <input type="checkbox" checked={withGame} onChange={(e) => setWithGame(e.target.checked)} /> Include the heroes from the game
-            </label>
             {models === null ? (
-              <p className="muted small">
-                <Loader2 size={13} className="spin" /> Looking for models with physics…
+              <p className="muted small pl-wait">
+                <Loader2 size={13} className="spin" /> Looking for models…
               </p>
             ) : (
-              <GroupList
-                label="Models"
-                items={modelItems}
-                picked={path}
-                onPick={(p) => void openModel(p)}
-                byEnter
-                openAll
-                first={["In my mod"]}
-                empty={<p className="muted small gl-none">{models.length ? "No model has that name." : "No model in this mod. Tick “Include the heroes from the game” to change a hero's own hair and cloth."}</p>}
-              />
+              <GroupList label="Models" items={modelItems} picked={path} onPick={(p) => void openModel(p)} byEnter openAll first={["In my mod"]} empty={<p className="muted small gl-none">{models.length ? "No model has that name." : "No model in this mod. Look under “All heroes”."}</p>} />
             )}
           </div>
         )}
 
         {info && !choosing && (
           <>
-            <FindBox shortcut label="Search parts" placeholder="Search parts" value={partFind} onChange={setPartFind} />
-            <div className="phys-parts">
-            {offer && hasOwnCloth(offer) && (
-              <>
-                <label className="vfx-check" title="Weaker pull to the animation, no limit on how far it may swing, and better collision with the hips and legs">
-                  <input
-                    type="checkbox"
-                    checked={settings.loose > 0}
-                    onChange={(e) => {
-                      const on = e.target.checked;
-                      const parts = looseBody(offer);
-                      setSettings((s) => ({ ...s, loose: on ? 0.5 : 0, added_body: on ? [...new Set([...s.added_body, ...parts])] : s.added.length ? s.added_body : s.added_body.filter((b) => !parts.includes(b)) }));
-                    }}
-                  />
-                  Loosen the hair and skirt
-                </label>
-                {settings.loose > 0 && (
-                  <PhysSlider label="Looseness" hint="How freely it swings" min={0.05} max={1} step={0.05} value={settings.loose} onChange={(v) => setSettings((s) => ({ ...s, loose: v }))} />
-                )}
-              </>
-            )}
-              {groups.length === 0 && info.colliders.length === 0 && <p className="muted small">This model has no physics of its own.</p>}
-              {partGroups.map(({ name, parts }) => {
-                const on = parts.filter((g) => group(g.id).on).length;
-                return (
-                  <PartSection
-                    key={name}
-                    name={name}
-                    count={parts.length}
-                    find={partFind}
-                    side={
-                      <Toggle
-                        on={on > 0}
-                        some={on > 0 && on < parts.length}
-                        label={`Physics of everything in ${name.toLowerCase()}`}
-                        set={(to) => setSettings((s) => ({ ...s, groups: { ...s.groups, ...Object.fromEntries(parts.map((g) => [g.id, { ...(s.groups[g.id] ?? DEFAULT_GROUP), on: to }])) } }))}
-                      />
-                    }
-                  >
-                    {parts.map((g) => {
-                      const gs = group(g.id);
-                      return (
-                        <div key={g.id} className={`pp${sel === g.id || together.has(g.id) ? " on" : ""}${gs.on ? "" : " off"}`}>
-                          <label className="pp-tick" title="Tick several parts to change them together">
-                            <input type="checkbox" aria-label={`Change ${partName(g.label)} together with others`} checked={together.has(g.id)} onChange={(e) => tick([g.id], e.target.checked)} />
-                          </label>
-                          <button className="pp-name" aria-pressed={sel === g.id} title={g.label} onClick={(e) => (e.ctrlKey || e.metaKey ? tick([g.id], !together.has(g.id)) : setSel(g.id))}>
-                            <span>{partName(g.label)}</span>
-                            <small>
-                              {count(g.nodes.length, g.kind === "cloth" ? "cloth point" : "bone")}
-                              {!isDefault(gs) && <em> · {gs.on ? "changed" : "off"}</em>}
-                            </small>
-                          </button>
-                          <Toggle on={gs.on} label={`Physics of ${partName(g.label)}`} set={(on) => setGroup(g.id, { ...gs, on })} />
-                        </div>
-                      );
-                    })}
-                  </PartSection>
-                );
-              })}
+            <div className="pl-tools">
+              <FindBox shortcut label="Search parts" placeholder="Search parts" value={partFind} onChange={setPartFind} />
+              {offer && (
+                <Popover bare className="icon-btn" panel="pa-add" title="Give physics to bones that have none" label={<Plus size={17} aria-label="Add physics" />}>
+                  <AddPhysicsList offer={offer} settings={settings} onChange={setSettings} onSel={(id) => setSel({ set: new Set([id]), at: id })} />
+                </Popover>
+              )}
+            </div>
+            <div className="pl-parts">
+              {partGroups.map(({ name, parts }) => (
+                <PartSection key={name} name={name} count={parts.length} find={find}>
+                  {(find ? parts.map((g) => ({ name: null, parts: [g] })) : families(parts)).map((f) => (f.name === null ? oneRow(f.parts[0]) : familyRow(f.name, f.parts)))}
+                </PartSection>
+              ))}
+              {addedParts.length > 0 && (
+                <PartSection name="Added" count={addedParts.length} find={find}>
+                  {addedParts.map((c) => partRow(addId(c), partName(c.bones[0]), c.bones.length > 1 ? String(c.bones.length) : "jiggle", c.bones.length > 1 ? jointsOf(c) : [], c))}
+                </PartSection>
+              )}
               {bodyParts.length > 0 && (
-                <PartSection name="Body collision" count={bodyParts.length} find={partFind} closed>
+                <PartSection name="Body collision" count={bodyParts.length} find={find} closed>
                   {bodyParts.map((c) => (
-                    <div key={c.id} className={`pp${sel === c.id ? " on" : ""}`}>
-                      <span className="phys-dot" />
-                      <button className="pp-name" aria-pressed={sel === c.id} onClick={() => setSel(c.id)}>
+                    <div key={c.id} className={`pl-row${sel.set.has(c.id) ? " on" : ""}`}>
+                      <button className="pl-name" aria-pressed={sel.set.has(c.id)} onClick={() => setSel({ set: new Set([c.id]), at: c.id })}>
                         <span>{colliderName(c)}</span>
-                        {Math.abs((settings.colliders[c.id] ?? 1) - 1) > 1e-6 && (
-                          <small>
-                            <em>changed</em>
-                          </small>
-                        )}
+                        {Math.abs((settings.colliders[c.id] ?? 1) - 1) > 1e-6 && <i className="pl-dot" role="img" aria-label="changed" title="Changed" />}
                       </button>
                     </div>
                   ))}
                 </PartSection>
               )}
-              {partFind.trim() && !partGroups.length && !bodyParts.length && <p className="muted small">No part with physics has that name. Look under “Add physics” below for bones without any.</p>}
-              {(offer || bonesErr) && (
-                <PartSection name="Add physics" count={settings.added.length} find="">
-                  {offer ? (
-                    <AddPhysicsList offer={offer} settings={settings} onChange={setSettings} sel={sel} onSel={setSel} />
-                  ) : (
-                    <>
-                      <AddedPhysics settings={settings} onChange={setSettings} sel={sel} onSel={setSel} />
-                      <p className="vfx-err small" title={bonesErr}>
-                        This model's bones can't be read, so no physics can be added to it.
-                      </p>
-                    </>
-                  )}
-                </PartSection>
+              {find && !partGroups.length && !bodyParts.length && !addedParts.length && <p className="muted small pl-none">No part with physics has that name.{offer && " Bones without physics are under +."}</p>}
+              {!find && !groups.length && !settings.added.length && <p className="muted small pl-none">This model has no physics of its own.{offer && " Click + to give it some."}</p>}
+              {bonesErr && (
+                <p className="vfx-err small pl-none" title={bonesErr}>
+                  This model's bones can't be read, so no physics can be added to it.
+                </p>
               )}
             </div>
+            {(dirty || info.edited) && (
+              <div className="pl-foot">
+                {dirty ? (
+                  <button className="primary" disabled={!!busy} title="Saving the mod does this too" onClick={() => void apply().catch(() => {})}>
+                    <Save size={15} /> Put into the mod
+                  </button>
+                ) : (
+                  <span className="pl-in">
+                    <Check size={15} /> In the mod
+                  </span>
+                )}
+                <button className="icon-btn" title="More" aria-label="More for this model" aria-haspopup="menu" onClick={modelMenu}>
+                  <MoreHorizontal size={16} />
+                </button>
+              </div>
+            )}
           </>
         )}
         {grip}
@@ -563,33 +636,20 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
 
       <section className="phys-main">
         {!path && (
-          <div className="phys-empty">
-            <Wind size={30} />
-            <h2>Physics</h2>
-            <p className="muted">
-              Tune how hair, earrings, skirts, coats and other cloth move: which parts swing, how stiff and heavy they are, how far they hang and how they hit the body. The preview runs the
-              physics live while the model plays any of its own game animations.
-            </p>
-            <p className="muted small">You can also give physics to bones that have none: hair, tails, skirts, ears. It is built into the model the way Valve's own tools (CSDK) do it.</p>
+          <div className="empty-page">
+            <div className="empty-card">
+              <Wind size={34} />
+              <h1>Physics</h1>
+              <p>Change how hair, skirts, coats and earrings swing, joint by joint, and see it live on the model. Pick a model on the left.</p>
+            </div>
           </div>
         )}
         {path && (
           <>
-            <div className="phys-head">
-              <strong title={path}>{labels.get(path) ?? modelLabel(path, names)}</strong>
-              <ShaderToggle />
-              {stats && (
-                <span className="muted small">
-                  {count(stats.dyn, "moving point")} · {count(stats.rods, "link")} · {count(stats.colliders, "collider")}
-                </span>
-              )}
-              {clipGlb?.additive && <span className="muted small">Additive clip over bind pose</span>}
-              {info?.edited && !dirty && <span className="tag ok">physics in the mod</span>}
-            </div>
-            <div className="phys-stage" title="Click a part to change it, Ctrl+click to add another. Drag to turn, scroll to zoom.">
+            <div className="phys-stage">
               {glb && info && (
                 <Suspense fallback={null}>
-                  <PhysicsViewer ref={viewer} glb={glb} info={info} settings={settings} clip={clipGlb} constraints={constraints} playing={playing} inPlace={inPlace} speed={speed} wind={wind} windAngle={windAngle} showPoints={showPoints} showColliders={showColliders} focus={focus} also={together} onPick={pickOnModel} />
+                  <PhysicsViewer ref={viewer} glb={glb} info={info} settings={settings} clip={clipGlb} constraints={constraints} playing={playing} inPlace={inPlace} speed={speed} wind={wind} windAngle={windAngle} joints={seen.joints} showColliders={seen.colliders} picked={lit} hot={hot} onPick={pickOnModel} />
                 </Suspense>
               )}
               {busy && (
@@ -598,182 +658,173 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
                   <span>{busy}</span>
                 </div>
               )}
-              <div className="phys-wind" title="Wind affects only the preview">
-                <label><Wind size={15} /> Wind
-                  <input type="range" min={0} max={20} step={1} value={wind} onChange={e => setWind(+e.target.value)} />
-                  <span>{wind ? wind * 5 + "%" : "Off"}</span>
-                </label>
-                <select aria-label="Wind direction" disabled={!wind} value={windAngle} onChange={e => setWindAngle(+e.target.value)}>
-                  <option value={0}>+X</option>
-                  <option value={180}>−X</option>
-                  <option value={90}>+Z</option>
-                  <option value={270}>−Z</option>
-                </select>
-              </div>
+              {(err || clipErr) && !busy && <p className="vfx-err ph-err">{err || `Animation: ${clipErr}`}</p>}
+              {note && !dirty && !err && <p className="ph-note">{note}</p>}
             </div>
-            <div className="phys-toolbar">
+            <div className="ph-bar">
               <button className="icon-btn" title={playing ? "Pause" : "Play"} aria-label={playing ? "Pause" : "Play"} disabled={!glb} onClick={() => setPlaying(!playing)}>
-                {playing ? <Pause size={15} /> : <Play size={15} />}
+                {playing ? <Pause size={16} /> : <Play size={16} />}
               </button>
-              <input className="phys-clip-find" aria-label="Find an animation" placeholder="Find animation…" value={clipFilter} onChange={(e) => setClipFilter(e.target.value)} />
-              <select className="phys-clip" aria-label="Animation" value={clipIdx ?? ""} onChange={(e) => path && pickClip(path, e.target.value === "" ? null : +e.target.value)}>
-                <option value="">Bind pose (no animation)</option>
-                {shownClips.map((c) => (
-                  <option key={c.index} value={c.index}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-              <label className="vfx-check small" title="Keep the model on the spot when the animation moves it forward">
-                <input type="checkbox" checked={inPlace} onChange={(e) => setInPlace(e.target.checked)} /> in place
-              </label>
-              <label className="small" title="Preview speed">
-                speed
-                <input type="range" min={0.1} max={2} step={0.05} value={speed} onChange={(e) => setSpeed(+e.target.value)} />
-              </label>
-              <label className="vfx-check small">
-                <input type="checkbox" checked={showPoints} onChange={(e) => setShowPoints(e.target.checked)} /> points
-              </label>
-              <label className="vfx-check small">
-                <input type="checkbox" checked={showColliders} onChange={(e) => setShowColliders(e.target.checked)} /> colliders
-              </label>
-              <button className="icon-btn" title="Drop the physics back to rest" aria-label="Drop the physics back to rest" onClick={() => viewer.current?.reset()}>
+              <Popover className="ph-clip" panel="ph-clips" disabled={!clips.length} title="The animation it plays" label={<span title={clip?.name}>{clip ? clipLabel(clip.name) : "No animation"}</span>}>
+                {(close) => (
+                  <>
+                    <FindBox label="Find an animation" placeholder="Find an animation" value={clipFilter} onChange={setClipFilter} />
+                    <div className="pa-list">
+                      {!clipFilter.trim() && (
+                        <button className="pick-row" aria-pressed={clipIdx === null} onClick={() => (void pickClip(path, null), close())}>
+                          <span className="pick-tick">{clipIdx === null && <Check size={15} />}</span>
+                          <span>No animation</span>
+                        </button>
+                      )}
+                      {shownClips.map((c) => (
+                        <button key={c.index} className="pick-row" aria-pressed={c.index === clipIdx} title={c.name} onClick={() => (void pickClip(path, c.index), close())}>
+                          <span className="pick-tick">{c.index === clipIdx && <Check size={15} />}</span>
+                          <span>{clipLabel(c.name)}</span>
+                        </button>
+                      ))}
+                      {!shownClips.length && <p className="muted small">No animation has that name.</p>}
+                    </div>
+                  </>
+                )}
+              </Popover>
+              {clipGlb?.additive && <span className="tag" title="This animation is made to be added to another one. Here it is added to the pose the model was built in.">additive</span>}
+              <span className="tb-space" />
+              <Popover bare className="icon-text" title="Speed of the preview" label={<><Gauge size={16} /> {speed}×</>}>
+                <PhysSlider label="Speed" unit="×" min={0.1} max={2} step={0.05} own={1} value={speed} onChange={setSpeed} />
+              </Popover>
+              <Popover bare className="icon-text" title="Wind, only in the preview" label={<><Wind size={16} /> {wind ? `${wind * 5}%` : "Off"}</>}>
+                <PhysSlider label="Wind" unit="%" min={0} max={100} step={5} value={wind * 5} onChange={(v) => setWind(v / 5)} />
+                <div className="seg" role="group" aria-label="Wind direction">
+                  {([["From behind", 0], ["Front", 180], ["Left", 90], ["Right", 270]] as const).map(([name, deg]) => (
+                    <button key={deg} className={windAngle === deg ? "on" : ""} aria-pressed={windAngle === deg} disabled={!wind} onClick={() => setWindAngle(deg)}>
+                      {name}
+                    </button>
+                  ))}
+                </div>
+              </Popover>
+              <Popover bare className="icon-text" title="What the preview shows" label={<><Eye size={16} /> Show</>}>
+                <h4 className="pop-h">Joints</h4>
+                <div className="seg" role="group" aria-label="Joints">
+                  {([["Picked", "picked"], ["All", "all"], ["None", "none"]] as const).map(([name, joints]) => (
+                    <button key={joints} className={seen.joints === joints ? "on" : ""} aria-pressed={seen.joints === joints} onClick={() => setSeen((s) => ({ ...s, joints }))}>
+                      {name}
+                    </button>
+                  ))}
+                </div>
+                <label className="vfx-check">
+                  <input type="checkbox" checked={seen.colliders} onChange={(e) => setSeen((s) => ({ ...s, colliders: e.target.checked }))} /> Body collision
+                </label>
+                <label className="vfx-check" title="Keep the model on the spot when the animation moves it forward">
+                  <input type="checkbox" checked={inPlace} onChange={(e) => setInPlace(e.target.checked)} /> Stay in place
+                </label>
+                <ShaderToggle />
+              </Popover>
+              <button className="icon-btn" title="Let the physics start over" aria-label="Let the physics start over" onClick={() => viewer.current?.reset()}>
                 <RotateCcw size={15} />
               </button>
+              <button className="icon-btn" title="Bring the model back into view" aria-label="Bring the model back into view" onClick={() => viewer.current?.resetView()}>
+                <Home size={15} />
+              </button>
             </div>
-            {err && <p className="vfx-err">{err}</p>}
-            {clipErr && <p className="vfx-err">Animation: {clipErr}</p>}
-
+            {info && title && (
+              <div className={"ph-low " + (parts.length ? low.className : "")} style={parts.length ? low.style : undefined}>
+                {parts.length > 0 && lowGrip}
+                <div className="ph-head">
+                  <h2 title={parts.map((p) => p.label).join("\n") || undefined}>{title}</h2>
+                  {chains.length === 1 && !parts.some((p) => !p.id.startsWith("add:")) && <ChainEnd offer={offer} chain={chains[0]} onChange={(c) => setAdd(chains[0], c)} />}
+                  {collider && <span className="muted small">What hair and cloth bounce off</span>}
+                  <span className="tb-space" />
+                  {jiggle && <JigglePresets chain={jiggle} onChange={(c) => setAdd(jiggle, c)} />}
+                  {parts.length > 0 && m && (
+                    <PresetMenu
+                      suggested={kindGuess(parts[0].nodes.map((i) => info.nodes[i].name).concat(parts[0].anchor.includes(",") ? [] : [parts[0].label]))?.id}
+                      current={() => ({ profile: profileOf(m, settings.joints, parts[0].nodes) })}
+                      onFeel={(f) => eachPart((nodes) => feelValues(m, nodes, f))}
+                      onMine={(p) => ("profile" in p ? eachPart((nodes) => profileValues(m, nodes, p.profile)) : "feel" in p ? eachPart((nodes) => feelValues(m, nodes, p.feel)) : applyKind({ id: "", name: p.name, hint: "", cat: "Hair", match: /$^/, set: p.chain }))}
+                      onKind={(k) => applyKind(k)}
+                    />
+                  )}
+                  <ClothParams info={info} settings={settings} onChange={setSettings} loosen={offer && hasOwnCloth(offer) ? loosen : null} />
+                  {chains.length > 0 && parts.length + (jiggle ? 1 : 0) === chains.length && (
+                    <button className="icon-btn" title="Remove this physics" aria-label="Remove this physics" onClick={() => (setSel(NOTHING), chains.forEach((c) => setAdd(c, null)))}>
+                      <Trash2 size={15} />
+                    </button>
+                  )}
+                </div>
+                {parts.length > 0 && <JointTable info={info} settings={settings} parts={parts} onChange={setSettings} onHot={setHot} />}
+                {jiggle && <JiggleEditor chain={jiggle} onChange={(c) => setAdd(jiggle, c)} />}
+                {collider && (
+                  <div className="pj">
+                    <div className="pj-grid">
+                      <PhysSlider key={collider.id} label="Size" min={0} max={3} step={0.05} unit="×" own={1} value={settings.colliders[collider.id] ?? 1} onChange={(v) => setSettings((s) => ({ ...s, colliders: { ...s.colliders, [collider.id]: v } }))} />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
       </section>
-
-      {path && (
-        <aside className="phys-side" aria-label="The picked part">
-          <div className="phys-edit">
-              {!selGroup && !selCollider && selAdd < 0 && (
-                <div className="phys-hint">
-                  <MousePointerClick size={24} />
-                  <p>Pick a part in the list, or click it on the model, to change how it moves.</p>
-                  <p className="small">The switch beside a part turns its physics on or off.</p>
-                </div>
-              )}
-              {selAdd >= 0 && (
-                <AddPhysicsEditor
-                  chain={settings.added[selAdd]}
-                  full={(offer && chainsOf(offer.bones).find((c) => c[0] === settings.added[selAdd].bones[0])) || settings.added[selAdd].bones}
-                  onChange={(c) => setAdd(selAdd, c)}
-                  onRemove={() => {
-                    setSel(null);
-                    setAdd(selAdd, null);
-                  }}
-                />
-              )}
-              {selGroup && (
-                <>
-                  <div className="phys-edit-head">
-                    <h2 title={editing.map((g) => g.label).join("\n")}>{editing.length > 1 ? `${editing.length} parts together` : partName(selGroup.label)}</h2>
-                    <span className="muted small">
-                      {editing.length > 1 ? editing.map((g) => partName(g.label)).join(", ") : `${selGroup.kind === "cloth" ? "cloth" : "bones"} · hangs from ${selGroup.anchor}`}
-                    </span>
-                    <label className="vfx-check">
-                      <input type="checkbox" checked={group(selGroup.id).on} onChange={(e) => change({ on: e.target.checked })} /> Physics on
-                    </label>
-                    <button className="small-btn" disabled={editing.every((g) => isDefault(group(g.id)))} onClick={() => change(DEFAULT_GROUP)}>
-                      Reset all
-                    </button>
-                  </div>
-                  {(() => {
-                    const nodes = selGroup.nodes.map((i) => info!.nodes[i]);
-                    const { on, ...current } = group(selGroup.id);
-                    const feels = FEELS.map(f => ({ ...f, cat: "Feel", set: { ...f.set, radius: f.id === "own" ? 1 : current.radius } }));
-                    const kinds = KINDS.map(p => {
-                      const { on, ...set } = asKind(p, nodes);
-                      return { ...p, set };
-                    });
-                    return <KindPicker key={selGroup.id} scope="group" disabled={!on} current={current}
-                      options={[...feels, ...kinds]} suggested={kindGuess([selGroup.label, ...nodes.map(n => n.name)])?.id}
-                      onPick={set => {
-                        // A kind means other multipliers on every part: they count from the part's own physics.
-                        const i = kinds.findIndex(k => k.set === set);
-                        if (i < 0) return change(set);
-                        setSettings(s => ({ ...s, groups: { ...s.groups, ...Object.fromEntries(editing.map(g => {
-                          const { on: _, ...own } = asKind(KINDS[i], g.nodes.map(n => info!.nodes[n]));
-                          return [g.id, { ...(s.groups[g.id] ?? DEFAULT_GROUP), ...own }];
-                        })) } }));
-                      }} />;
-                  })()}
-                  {editing.length > 1 ? (
-                    <button className="phys-spread" onClick={() => setSel(selGroup.id)}>
-                      <X size={14} /> Change only {partName(selGroup.label)}
-                    </button>
-                  ) : (
-                    alike.length > 1 && (
-                      <button className="phys-spread" title={alike.map((g) => partName(g.label)).join("\n")} onClick={() => tick(alike.map((g) => g.id), true)}>
-                        <ListChecks size={14} /> Change all {alike.length} in {groupOf(selGroup).toLowerCase()} together
-                      </button>
-                    )
-                  )}
-                  {SLIDERS.map((s) => {
-                    const g = group(selGroup.id);
-                    return <PhysSlider key={`${selGroup.id} ${s.key}`} label={s.label} hint={s.hint} min={s.min} max={s.max} step={0.05} unit="×" own={1} disabled={!g.on} mixed={differ(s.key)} value={g[s.key]} onChange={(v) => change({ [s.key]: v })} />;
-                  })}
-                  <p className="muted small">1× is the model's own physics.</p>
-                </>
-              )}
-              {selCollider && (
-                <>
-                  <div className="phys-edit-head">
-                    <h2>{colliderName(selCollider)}</h2>
-                    <span className="muted small">the body shape cloth and hair bounce off</span>
-                  </div>
-                  <PhysSlider key={selCollider.id} label="Size" min={0} max={3} step={0.05} unit="×" own={1} value={settings.colliders[selCollider.id] ?? 1} onChange={(v) => setCollider(selCollider.id, v)} />
-                </>
-              )}
-          </div>
-            <div className="phys-actions">
-              <button className="primary" disabled={!dirty || !!busy} onClick={() => void apply().catch(() => {})}>
-                <Save size={15} /> Put physics into the mod
-              </button>
-              <button className="ghost" disabled={!info?.edited || !!busy} onClick={revert} title="Remove this model's physics changes">
-                <Undo2 size={15} /> Use the model's own physics
-              </button>
-              <button className="ghost" disabled={!path || dirty || !!busy} onClick={() => path && filesToVpk(path.split("/").pop()!.replace(".vmdl_c", "_physics"), { paths: [path] })} title="This model, with its physics, in a VPK of its own">
-                <PackagePlus size={15} /> Extract to VPK…
-              </button>
-              {dirty && <span className="muted small">Not in the mod yet: the preview shows your changes.</span>}
-              {note && !dirty && <span className="muted small">{note}</span>}
-            </div>
-        </aside>
-      )}
     </div>
   );
 }
 
-/** A switch; `some`: on for a part of what it stands for. */
-function Toggle({ on, some = false, label, set }: { on: boolean; some?: boolean; label: string; set: (on: boolean) => void }) {
+/** Where an added chain ends, and whether it bounces off the body. */
+function ChainEnd({ offer, chain, onChange }: { offer: AddInfo | null; chain: AddChain; onChange: (c: AddChain) => void }) {
+  const full = (offer && chainsOf(offer.bones).find((c) => c[0] === chain.bones[0])) || chain.bones;
+  const jiggle = chain.bones.length === 1;
   return (
-    <button className={"pp-switch" + (on ? " on" : "") + (some ? " some" : "")} role="switch" aria-checked={on} aria-label={label} title={on ? "Physics is on. Click to make it follow the animation exactly." : "Physics is off. Click to let it move again."} onClick={() => set(some || !on)}>
+    <>
+      {full.length > 1 && (
+        <label className="ph-end">
+          <span className="muted">ends at</span>
+          <select
+            value={chain.bones[chain.bones.length - 1]}
+            onChange={(e) => {
+              const bones = full.slice(0, full.indexOf(e.target.value) + 1);
+              const next = { ...chain, bones };
+              // Between a chain and a single bone the numbers mean other things.
+              onChange(bones.length > 1 === jiggle ? suits(next) : next);
+            }}
+          >
+            {full.map((b, i) => (
+              <option key={b} value={b}>
+                {b}
+                {i === 0 ? " (only this bone, jiggling)" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {!jiggle && (
+        <label className="vfx-check" title="Off: it goes through the body">
+          <input type="checkbox" checked={chain.collision ?? true} onChange={(e) => onChange({ ...chain, collision: e.target.checked })} /> Body collision
+        </label>
+      )}
+    </>
+  );
+}
+
+function Toggle({ on, label, set }: { on: boolean; label: string; set: (on: boolean) => void }) {
+  return (
+    <button className={"pp-switch" + (on ? " on" : "")} role="switch" aria-checked={on} aria-label={label} title={on ? "Physics is on. Click to make it follow the animation exactly." : "Physics is off. Click to let it move again."} onClick={() => set(!on)}>
       <i />
     </button>
   );
 }
 
 /** Parts of one sort, to open and close. A search opens it. */
-function PartSection({ name, count, find, closed = false, side, children }: { name: string; count: number; find: string; closed?: boolean; side?: ReactNode; children: ReactNode }) {
+function PartSection({ name, count, find, closed = false, children }: { name: string; count: number; find: string; closed?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(!closed);
-  const shown = open || !!find.trim();
+  const shown = open || !!find;
   return (
-    <section className="ppg">
-      <div className="ppg-head">
-        <button aria-expanded={shown} onClick={() => setOpen(!shown)}>
-          <ChevronRight size={15} className={shown ? "open" : ""} />
-          <b>{name}</b>
-          <span className="gl-count">{count}</span>
-        </button>
-        {side}
-      </div>
-      {shown && <div className="ppg-parts">{children}</div>}
+    <section>
+      <button className="pl-head" aria-expanded={shown} onClick={() => setOpen(!shown)}>
+        <ChevronRight size={14} className={shown ? "open" : ""} />
+        <span>{name}</span>
+        <small>{count}</small>
+      </button>
+      {shown && children}
     </section>
   );
 }

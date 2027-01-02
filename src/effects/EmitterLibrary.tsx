@@ -1,6 +1,8 @@
 // Every emitter of the game and the mod as moving pictures, to take one into the open effect.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Loader2, X } from "lucide-react";
+import { ArrowLeft, Loader2, SlidersHorizontal } from "lucide-react";
+import FindBox from "../components/FindBox";
+import Popover from "../components/Popover";
 import { emitters, findEmitters, shownTiles, ANY, type Emitter, type Wanted } from "./library";
 import { effectFolder, effectName, type EffectFile } from "./list";
 import { DRAWN_AS, lookText, pointsText, useName, type DrawnAs } from "./look";
@@ -10,7 +12,7 @@ import { readText, waysUp, type Known } from "./tree";
 import type { Taken } from "../effect-edit/taken";
 import { grouped } from "../lib/numbers";
 
-const TILE: [number, number] = [172, 176];
+const TILE: [number, number] = [184, 192];
 const FEW = 6;
 
 // The same when it is opened again.
@@ -53,17 +55,31 @@ export default function EmitterLibrary({ files, known, fault, read, into, take, 
   const now = chosen && (all.find((e) => e.path === chosen.path) ?? null);
 
   const want = (some: Partial<Wanted>) => setWanted((w) => ({ ...w, ...some }));
-  const chip = (key: "glows" | "anywhere" | "helpers", text: string, hint: string) => (
-    <button className={"chip" + (wanted[key] ? " on" : "")} aria-pressed={wanted[key]} title={hint} onClick={() => want({ [key]: !wanted[key] })}>
-      {text}
-    </button>
+  const check = (key: "glows" | "anywhere" | "helpers", text: string, hint: string) => (
+    <label className="pop-check" title={hint}>
+      <input type="checkbox" checked={wanted[key]} onChange={() => want({ [key]: !wanted[key] })} /> {text}
+    </label>
   );
+  const picks = <T extends "drawn" | "starts">(key: T, all: [Wanted[T], string][]) => (
+    <div className="chips">
+      {all.map(([v, text]) => (
+        <button key={v} className={"chip" + (wanted[key] === v ? " on" : "")} aria-pressed={wanted[key] === v} onClick={() => want({ [key]: v })}>
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+  const narrowed = +!!wanted.drawn + +!!wanted.starts + +(wanted.anywhere !== ANY.anywhere) + +(wanted.glows !== ANY.glows) + +(wanted.helpers !== ANY.helpers);
   const { across, rows, from, to } = shownTiles(found.length, width, TILE, top, height);
   return (
     <div className="efx-lib">
       <header className="efx-head">
+        <button className="icon-btn" aria-label={into ? "Back to the effect" : "Close the library"} title={into ? "Back to the effect" : "Close the library"} onClick={close}>
+          <ArrowLeft size={18} />
+        </button>
         <h1>Emitter library</h1>
-        <span className="seg" role="group" aria-label="Which emitters">
+        <span className="muted small">{into ? `Pick one to copy it into “${into}”.` : "Open an effect first to copy an emitter into it."}</span>
+        <span className="seg efx-mode" role="group" aria-label="Which emitters">
           <button className={mine ? "" : "on"} aria-pressed={!mine} onClick={() => setMine(false)}>
             All emitters
           </button>
@@ -71,36 +87,42 @@ export default function EmitterLibrary({ files, known, fault, read, into, take, 
             My pieces
           </button>
         </span>
-        <span className="muted small">{into ? `Pick one to copy it into “${into}”.` : "Open an effect first to copy an emitter into it."}</span>
-        <button className="small-btn ghost efx-lib-close" onClick={close}>
-          <X size={13} /> {into ? "Back to the effect" : "Close"}
-        </button>
       </header>
       {mine && <Pieces into={into} take={take} />}
       <div className="efx-lib-filters" hidden={mine}>
-        <input className="search" type="search" placeholder="Hero, effect or texture…" aria-label="Search emitters" value={wanted.search} onChange={(e) => want({ search: e.target.value })} autoFocus />
+        <FindBox value={wanted.search} onChange={(search) => want({ search })} label="Search emitters" placeholder="Hero, effect or texture" shortcut />
         <select aria-label="Hero" value={wanted.hero} onChange={(e) => want({ hero: e.target.value })}>
           <option value="">Any hero</option>
           {heroes.map((h) => (
             <option key={h}>{h}</option>
           ))}
         </select>
-        <select aria-label="Drawn as" value={wanted.drawn} onChange={(e) => want({ drawn: e.target.value as DrawnAs | "" })}>
-          <option value="">Drawn as anything</option>
-          {(Object.keys(DRAWN_AS) as DrawnAs[]).map((k) => (
-            <option key={k} value={k}>
-              {DRAWN_AS[k]}
-            </option>
-          ))}
-        </select>
-        <select aria-label="How its particles come" value={wanted.starts} onChange={(e) => want({ starts: e.target.value as Wanted["starts"] })}>
-          <option value="">Burst or stream</option>
-          <option value="burst">In a burst</option>
-          <option value="stream">In a stream</option>
-        </select>
-        {chip("anywhere", "Works anywhere", "Only emitters that need nothing but the place of the effect")}
-        {chip("glows", "Glows", "Only emitters that add light to what is behind them")}
-        {chip("helpers", "Helpers too", "Also emitters that draw nothing themselves and only start or steer others")}
+        <Popover
+          bare
+          panel="efx-filters"
+          title="Filters"
+          count={narrowed}
+          label={
+            <>
+              <SlidersHorizontal size={16} /> Filters
+            </>
+          }
+        >
+          <h4 className="pop-h">Drawn as</h4>
+          {picks("drawn", [["", "Anything"], ...(Object.keys(DRAWN_AS) as DrawnAs[]).map((k): [DrawnAs, string] => [k, DRAWN_AS[k]])])}
+          <h4 className="pop-h">Its particles come</h4>
+          {picks("starts", [["", "Either way"], ["burst", "In a burst"], ["stream", "In a stream"]])}
+          <h4 className="pop-h">Only show</h4>
+          {check("anywhere", "What works anywhere", "Only emitters that need nothing but the place of the effect")}
+          {check("glows", "What glows", "Only emitters that add light to what is behind them")}
+          <h4 className="pop-h">Also show</h4>
+          {check("helpers", "Helpers", "Also emitters that draw nothing themselves and only start or steer others")}
+          {narrowed > 0 && (
+            <button className="small-btn ghost" onClick={() => setWanted({ ...ANY, search: wanted.search, hero: wanted.hero })}>
+              Clear filters
+            </button>
+          )}
+        </Popover>
         <span className="muted small efx-lib-count">{known ? `${grouped(found.length)} emitter${found.length === 1 ? "" : "s"}` : ""}</span>
       </div>
       <div className="efx-lib-body" hidden={mine}>
@@ -115,7 +137,7 @@ export default function EmitterLibrary({ files, known, fault, read, into, take, 
               )}
             </p>
           )}
-          {known && !found.length && <p className="efx-none muted">No emitter matches. Try fewer words, or turn “Works anywhere” off.</p>}
+          {known && !found.length && <p className="efx-none muted">No emitter matches. Try fewer words, or fewer filters.</p>}
           <div style={{ height: rows * TILE[1], position: "relative" }}>
             {found.slice(from, to).map((e, i) => (
               <button

@@ -21,15 +21,41 @@ export function heroRank(path: string, names: HeroNames, codeOf: CodeOf): number
   return codeOf(m[2], names) === code ? 0 : 1;
 }
 
+/** What a model is called in a list: "Lady Geist" for the hero's own, "Lady Geist: staff" for another file of
+ * the hero, else what its file is called. The file itself belongs under the name. */
+export function modelTitle(path: string, names: HeroNames, codeOf: CodeOf): string {
+  const file = path.slice(path.lastIndexOf("/") + 1).replace(/\.vmdl_c$/, "");
+  const folder = /^models\/heroes[^/]*\/([^/]+)\//.exec(path)?.[1];
+  const code = folder && codeOf(folder, names);
+  const hero = code && names.shown[code];
+  if (!hero) return file;
+  const parts = file.split("_");
+  // "mo_krill_gun": the longest start that is the hero.
+  for (let n = parts.length; n > 0; n--) {
+    const start = parts.slice(0, n).join("_");
+    // A number of a version tells two files of a hero apart.
+    if (/_v\d+$/i.test(start) || codeOf(start, names) !== code) continue;
+    const rest = parts.slice(n).join(" ");
+    return rest ? `${hero}: ${rest}` : hero;
+  }
+  return `${hero}: ${file.replace(/_/g, " ")}`;
+}
+
 /** The place in the physics list: what the game's hero data says of its own files, else what the name says. */
 export function listRank(m: { path: string; origin: string; not_main?: boolean }, names: HeroNames, codeOf: CodeOf): number {
   return m.origin === "game" ? (m.not_main ? 1 : 0) : heroRank(m.path, names, codeOf);
 }
 
-/** The name of each model; those that would read the same get their folder, to tell the files apart. */
+/** The name of each model; those that would read the same get their folder, and their file where that is the same too. */
 export function tellApart(paths: string[], name: (path: string) => string): Map<string, string> {
+  const twice = (all: string[]) => {
+    const often = new Map<string, number>();
+    for (const x of all) often.set(x, (often.get(x) ?? 0) + 1);
+    return (x: string) => often.get(x)! > 1;
+  };
   const names = paths.map(name);
-  const often = new Map<string, number>();
-  for (const x of names) often.set(x, (often.get(x) ?? 0) + 1);
-  return new Map(paths.map((p, i) => [p, often.get(names[i])! > 1 ? `${names[i]} · ${p.split("/").slice(1, -1).join("/")}` : names[i]]));
+  const same = twice(names);
+  const longer = names.map((x, i) => (same(x) ? `${x} · ${paths[i].split("/").slice(1, -1).join("/")}` : x));
+  const still = twice(longer);
+  return new Map(paths.map((p, i) => [p, still(longer[i]) ? `${longer[i]}/${p.slice(p.lastIndexOf("/") + 1).replace(/\.vmdl_c$/, "")}` : longer[i]]));
 }

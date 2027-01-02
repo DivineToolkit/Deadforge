@@ -19,7 +19,7 @@ const fn all(v: f32) -> [f32; 4] {
 }
 
 const TINT: Number = ("g_vColorTint1", all(1.0), FREE);
-const LEVELS: Number = ("g_vAlbedoContrastSaturationBrightness1", all(1.0), [0.0, 2.0]);
+const LEVELS: Number = ("g_vAlbedoContrastSaturationBrightness1", all(1.0), FREE);
 const PARTICLE: Number = ("g_fVertexColorStrength1", all(1.0), [0.0, 1.0]);
 const GLOW_TINT: Number = ("g_vSelfIllumTint1", all(1.0), FREE);
 const GLOW: Number = ("g_flSelfIllumScale1", all(0.0), [0.0, 10.0]);
@@ -37,44 +37,43 @@ const CABLE_GLOW: Number = ("g_flSelfIllumAmount", all(0.0), FREE);
 /// How one texture lies on the surface and scrolls: speed, steps of time, scale, degrees, offset.
 type Flow = [Number; 5];
 const SPEED: [f32; 2] = [-10.0, 10.0];
+/// Of a detail where the textures are not placed. What the shader works a place out of has no bounds.
 const SCALE: [f32; 2] = [0.0, 8.0];
-const TURN: [f32; 2] = [0.0, 360.0];
-const OFFSET: [f32; 2] = [-1.0, 1.0];
 const FLOWS: [Flow; 4] = [
     [
         ("g_vAlbedoScrollSpeed1", all(0.0), SPEED),
         ("g_flAlbedoScrollQuantize1", all(0.0), FREE),
-        ("g_vAlbedoTexcoordScale1", all(1.0), SCALE),
-        ("g_flAlbedoTexcoordRotation1", all(0.0), TURN),
-        ("g_vAlbedoTexcoordOffset1", all(0.0), OFFSET),
+        ("g_vAlbedoTexcoordScale1", all(1.0), FREE),
+        ("g_flAlbedoTexcoordRotation1", all(0.0), FREE),
+        ("g_vAlbedoTexcoordOffset1", all(0.0), FREE),
     ],
     [
         ("g_vTranslucentScrollSpeed0_1", all(0.0), SPEED),
         ("g_flTranslucentScrollQuantize0_1", all(0.0), FREE),
-        ("g_vTranslucentTexcoordScale0_1", all(1.0), SCALE),
-        ("g_flTranslucentTexcoordRotation0_1", all(0.0), TURN),
-        ("g_vTranslucentTexcoordOffset0_1", all(0.0), OFFSET),
+        ("g_vTranslucentTexcoordScale0_1", all(1.0), FREE),
+        ("g_flTranslucentTexcoordRotation0_1", all(0.0), FREE),
+        ("g_vTranslucentTexcoordOffset0_1", all(0.0), FREE),
     ],
     [
         ("g_vTranslucentScrollSpeed1_1", all(0.0), SPEED),
         ("g_flTranslucentScrollQuantize1_1", all(0.0), FREE),
-        ("g_vTranslucentTexcoordScale1_1", all(1.0), SCALE),
-        ("g_flTranslucentTexcoordRotation1_1", all(0.0), TURN),
-        ("g_vTranslucentTexcoordOffset1_1", all(0.0), OFFSET),
+        ("g_vTranslucentTexcoordScale1_1", all(1.0), FREE),
+        ("g_flTranslucentTexcoordRotation1_1", all(0.0), FREE),
+        ("g_vTranslucentTexcoordOffset1_1", all(0.0), FREE),
     ],
     [
         ("g_vSelfIllumScrollSpeed1", all(0.0), SPEED),
         ("g_flSelfIllumScrollQuantize1", all(0.0), FREE),
-        ("g_vSelfIllumTexcoordScale1", all(1.0), SCALE),
-        ("g_flSelfIllumTexcoordRotation1", all(0.0), TURN),
-        ("g_vSelfIllumTexcoordOffset1", all(0.0), OFFSET),
+        ("g_vSelfIllumTexcoordScale1", all(1.0), FREE),
+        ("g_flSelfIllumTexcoordRotation1", all(0.0), FREE),
+        ("g_vSelfIllumTexcoordOffset1", all(0.0), FREE),
     ],
 ];
 
 const DETAIL: Number = ("g_flDetailBlendFactor1", all(1.0), [0.0, 1.0]);
 const DETAIL_TINT: Number = ("g_vDetailColorTint1", all(1.0), FREE);
 const DETAIL_PLACE: [Number; 3] =
-    [("g_vDetailTexCoordScale1", all(1.0), SCALE), ("g_flDetailTexCoordRotation1", all(0.0), TURN), ("g_vDetailTexCoordOffset1", all(0.0), OFFSET)];
+    [("g_vDetailTexCoordScale1", all(1.0), FREE), ("g_flDetailTexCoordRotation1", all(0.0), FREE), ("g_vDetailTexCoordOffset1", all(0.0), FREE)];
 
 const EDGE: Number = ("g_flOverrideNprOutlineThickness1", all(0.2), [0.0, 2.0]);
 /// How wide an outline is when the material does not say.
@@ -136,7 +135,9 @@ struct Reads<'a> {
 
 impl Context for Reads<'_> {
     fn attribute(&self, hash: u32) -> Option<Slot> {
-        self.attributes.iter().find(|(h, _)| *h == hash).map(|(_, v)| Slot::Value(*v))
+        let given = self.attributes.iter().find(|(h, _)| *h == hash).map(|(_, v)| *v);
+        // The engine sets the clock for every view.
+        given.or_else(|| (hash == CLOCK).then_some([self.time; 4])).map(Slot::Value)
     }
 
     fn param(&self, hash: u32) -> Option<ParamValue<'_>> {
@@ -147,6 +148,9 @@ impl Context for Reads<'_> {
         self.time
     }
 }
+
+/// The attribute `time`.
+const CLOCK: u32 = 0x9644_85CC;
 
 pub(crate) use s2_material::expr::attribute_hash as named;
 
@@ -368,7 +372,12 @@ impl Paint {
         out.push(one(DETAIL));
         out.extend([r, g, b].map(linear));
         let [scale, turn, offset] = DETAIL_PLACE.map(get);
-        out.extend(if self.placed { self.flow([[0.0; 4], [0.0; 4], scale, turn, offset], 0.0) } else { [scale[0], 0.0, 0.0, 0.0, scale[1], 0.0] });
+        out.extend(if self.placed {
+            self.flow([[0.0; 4], [0.0; 4], scale, turn, offset], 0.0)
+        } else {
+            let [x, y, ..] = scale.map(|v| v.clamp(SCALE[0], SCALE[1]));
+            [x, 0.0, 0.0, 0.0, y, 0.0]
+        });
         let mut all = [0.0; VALUES];
         all.iter_mut().zip(out).for_each(|(a, v)| *a = v);
         all
@@ -381,6 +390,8 @@ impl Paint {
         if !self.placed {
             return [1.0, 0.0, u, 0.0, 1.0, v];
         }
+        // Whole lengths of a texture that repeats only cost precision.
+        let offset = offset.map(|v| v % 1.0);
         let (s, c) = turn[0].to_radians().sin_cos();
         let row = |k: f32, a: f32, b: f32, shift: f32| [k * a, k * b, k * (a * u + b * v) + shift + 0.5 - 0.5 * k * (a + b)];
         let ([a, b, x], [d, e, y]) = (row(scale[0], c, -s, offset[0]), row(scale[1], s, c, offset[1]));
@@ -423,6 +434,15 @@ mod tests {
     }
 
     #[test]
+    fn the_clock_is_an_attribute_too() {
+        use s2_material::expr::{Expr, Op};
+        let mut p = paint(false, &[("g_flSelfIllumScale1", [5.0; 4])]);
+        p.params[0].code = Some(Expr::from_ops([Op::Attribute(attribute_hash("time")), Op::End]).encode());
+        assert_eq!([0.0, 3.0].map(|t| p.values(&[], t)[19]), [0.0, 3.0]);
+        assert_eq!(p.values(&[(CLOCK, [7.0; 4])], 3.0)[19], 7.0, "what a renderer sets comes first");
+    }
+
+    #[test]
     fn numbers_stay_in_their_bounds_and_textures_scroll() {
         let p = paint(true, &[("g_flSelfIllumScale1", [30.0; 4]), ("g_vAlbedoScrollSpeed1", [0.5, -0.25, 0.0, 0.0]), ("g_vAlbedoTexcoordScale1", [2.0; 4])]);
         assert!(!p.is_still());
@@ -430,6 +450,38 @@ mod tests {
         assert_eq!(v[19], 10.0);
         // Scaled about the middle: 2 * (0.5 - 0.5) + 0.5 + 2 * scrolled.
         assert_eq!(v[31..37], [2.0, 0.0, 0.5, 0.0, 2.0, 1.0]);
+    }
+
+    /// As the glow of the sapphire shrine has it.
+    #[test]
+    fn a_formula_moves_a_texture_without_end() {
+        use s2_material::expr::{Expr, Function, Op};
+        let call = |name| Op::Func(Function::by_name(name).unwrap());
+        let clock = Op::Attribute(attribute_hash("time"));
+        let ops = [clock, Op::Float(-0.1), Op::Mul, clock, Op::Float(0.4), Op::Mul, call("float2"), Op::End];
+        let mut p = paint(true, &[("g_vDetailTexCoordOffset1", [0.0; 4])]);
+        p.params[0].code = Some(Expr::from_ops(ops).encode());
+        for t in [60.0, 3600.0] {
+            let [a, b] = [t, t + 0.5].map(|t| p.values(&[], t));
+            for (i, by) in [(61, -0.05), (64, 0.2)] {
+                let moved = b[i] - a[i] - by;
+                assert!((moved - moved.round()).abs() < 1e-3, "{} to {} at {t}", a[i], b[i]);
+                assert!(a[i].abs() <= 1.0 && b[i].abs() <= 1.0, "whole lengths of the texture go off");
+            }
+        }
+    }
+
+    #[test]
+    fn only_what_a_register_holds_is_bounded() {
+        let numbers = [
+            ("g_vAlbedoContrastSaturationBrightness1", [3.0; 4]),
+            ("g_vAlbedoTexcoordScale1", [9.0; 4]),
+            ("g_flAlbedoTexcoordRotation1", [450.0; 4]),
+            ("g_vDetailTexCoordScale1", [9.0; 4]),
+        ];
+        let [loose, placed] = [false, true].map(|on| paint(on, &numbers).values(&[], 0.0));
+        assert_eq!((&loose[12..15], loose[59], placed[59]), (&[3.0; 3][..], 8.0, 9.0));
+        assert!((placed[32] + 9.0).abs() < 1e-3, "a turn of 450 degrees is one of 90: {}", placed[32]);
     }
 
     #[test]

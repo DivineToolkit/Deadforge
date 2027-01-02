@@ -135,6 +135,9 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             library::library_scan,
             library::library_toggle,
             library::library_put_together,
+            library::library_add,
+            library::library_looks,
+            library::library_remove,
             install::start_game,
             browse::open_vpk,
             browse::set_game_vpk,
@@ -328,6 +331,7 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         })
 }
 
+#[expect(clippy::expect_used, reason = "nothing runs without the window")]
 fn main() {
     let context = tauri::generate_context!();
     // Before the window makes its folder.

@@ -1,0 +1,47 @@
+/* Home: the open mod or a way to open one, what can be changed, and what was open before. */
+.home { flex: 1; overflow: auto; box-sizing: border-box; width: 100%; max-width: 1080px; margin: 0 auto; padding: 30px 32px 28px; display: flex; flex-direction: column; gap: 30px; }
+.home > * { flex: none; }
+.hero { position: relative; min-height: 172px; box-sizing: border-box; display: flex; align-items: center; padding: 26px 30px; border: 1px solid var(--line); border-radius: 18px; overflow: hidden; background: radial-gradient(520px 260px at 92% 10%, rgba(var(--accent-rgb), .26), transparent 70%), var(--surface); }
+/* The hero's portrait on the hero's background, both fading into the card towards the words. */
+.home-art { position: absolute; inset: 0 0 0 auto; width: min(58%, 620px); pointer-events: none; animation: bd-in .5s var(--ease-out) both; mask: linear-gradient(90deg, transparent, #000 55%); -webkit-mask: linear-gradient(90deg, transparent, #000 55%); }
+.home-art i { position: absolute; inset: 0; background: no-repeat 100% 42% / cover; opacity: .8; }
+.home-art img { position: absolute; right: 10%; top: 2%; height: 118%; width: auto; filter: drop-shadow(0 8px 24px rgba(0,0,0,.5)); }
+.hero-text { position: relative; z-index: 1; max-width: min(600px, 100%); min-width: 0; }
+.hero h1 { margin: 0 0 6px; font-size: 30px; line-height: 38px; font-weight: 700; letter-spacing: -.4px; overflow-wrap: anywhere; }
+.hero h1 span { background: linear-gradient(90deg, var(--lilac), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.hero p { margin: 0; color: var(--muted); font-size: 14px; line-height: 20px; }
+.hero .hm-hi { margin-bottom: 4px; color: var(--lilac); font-size: 13.5px; font-weight: 600; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.home-h { margin: 0 0 12px; }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.tile { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-content: start; gap: 3px 12px; padding: 15px 16px 16px; text-align: left; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: none; font-weight: 400; }
+.tile:hover:not(:disabled) { border-color: rgba(var(--lilac-rgb), .4); background: rgba(var(--accent-rgb), .1); }
+.tile svg { color: var(--lilac); }
+.tile-title { font-size: 14.5px; font-weight: 650; line-height: 20px; color: var(--text); }
+.tile-text { grid-column: 2; color: var(--muted); font-size: 12.5px; line-height: 17px; }
+.hm-recent { display: flex; flex-direction: column; gap: 1px; margin: 0 -10px; }
+.hm-recent button { display: flex; align-items: center; gap: 11px; height: 38px; padding: 0 10px; border: 0; border-radius: 9px; background: none; box-shadow: none; text-align: left; font-weight: 400; }
+.hm-recent button:hover { background: rgba(255,255,255,.055); }
+.hm-recent svg { flex: none; color: var(--text-3); }
+.hm-recent b { flex: none; max-width: 46%; font-weight: 550; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-recent span { flex: 1; min-width: 0; color: var(--text-3); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-recent small { flex: none; color: var(--text-3); font-size: 12.5px; }
+.hm-game { display: flex; align-items: center; gap: 9px; margin: 0; color: var(--muted); font-size: 13px; }
+.hm-game .dot { flex: none; }
+.hm-game .link-btn { padding: 2px 4px; border: 0; background: none; box-shadow: none; color: var(--lilac); font-size: 13px; }
+.hm-game .link-btn:hover { text-decoration: underline; }
+/* A large window is filled, not left half empty. */
+@media (min-width: 1400px) and (min-height: 860px) {
+  .home { max-width: 1280px; gap: 38px; padding-top: 44px; }
+  .hero { min-height: 268px; padding: 36px 44px; }
+  .hero h1 { font-size: 42px; line-height: 50px; }
+  .hero p { font-size: 15.5px; line-height: 23px; }
+  .home-art { width: min(58%, 740px); }
+  .tiles { gap: 14px; }
+  .tile { padding: 24px 22px 26px; gap: 5px 14px; }
+  .tile-title { font-size: 16px; line-height: 22px; }
+  .tile-text { font-size: 13.5px; line-height: 19px; }
+  .hm-recent button { height: 44px; }
+}
+@media (max-width: 1080px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 720px) { .home { padding: 18px; } .theme-art, .home-art { display: none; } }

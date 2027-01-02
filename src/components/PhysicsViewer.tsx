@@ -15,6 +15,7 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { solveTwist, type Joint } from "./clothRig";
 import { DT, INCH, stepCloth, type Particle, type Rod, type Collider, type Stray } from "./clothSim";
 import type { BoneConstraint } from "../types";
+import { compiled, linkOf, modelOf, type JointSetting, type Model } from "../lib/joints";
 import { limitBase, limitSwing, type BaseLimits, type SwingLimits } from "./jiggleLimits";
 
 export type PhysNode = {
@@ -38,8 +39,8 @@ export type PhysGroup = { id: string; label: string; kind: "bones" | "cloth"; an
 export type PhysCollider = { id: string; kind: "capsule" | "sphere"; node: number; spheres: [number, number, number, number][]; mask: number };
 export type GroupSetting = { on: boolean; stiffness: number; gravity: number; radius: number; weight: number; friction: number };
 /** Bones given physics they did not have: two or more are a chain, one is a jiggle bone. */
-export type AddChain = { collision?: boolean; bones: string[]; stiff_top: number; stiff_tip: number; gravity: number; radius: number; radius_tip?: number | null; bend: number; friction: number; spring: number; damping: number; angle: number; spring2?: number | null; damping2?: number | null; sag?: number; bounce?: number; bounce_damping?: number; bounce_max?: number };
-export type PhysSettings = { groups: Record<string, GroupSetting>; colliders: Record<string, number>; added: AddChain[]; added_body: string[]; /** How loose to make the hair and skirts the model already has (0 = as they are). */ loose: number };
+export type AddChain = { collision?: boolean; bones: string[]; stiff_top: number; stiff_tip: number; gravity: number; radius: number; radius_tip?: number | null; bend: number; /** A link to the third bone above, against twisting. */ torsion?: number; friction: number; spring: number; damping: number; angle: number; spring2?: number | null; damping2?: number | null; sag?: number; bounce?: number; bounce_damping?: number; bounce_max?: number };
+export type PhysSettings = { /** Older saves: multipliers for a whole part. */ groups: Record<string, GroupSetting>; /** By bone name: what was set for that joint alone. */ joints: Record<string, JointSetting>; /** Settings of the whole cloth, by the names in `PhysInfo.params`. */ model: Record<string, number>; colliders: Record<string, number>; added: AddChain[]; added_body: string[]; /** How loose to make the hair and skirts the model already has (0 = as they are). */ loose: number };
 export type PhysInfo = {
   path: string;
   nodes: PhysNode[];
@@ -54,12 +55,12 @@ export type PhysInfo = {
   jiggles?: { node: number; spring: number; damping: number; spring2: number; damping2: number; angle: number; len: number; sag: number; bounce: number; bounce_damping: number; base_limits: BaseLimits; swing_limits: SwingLimits | null }[];
   colliders: PhysCollider[];
   gravity_scale: number;
+  /** The settings of the whole cloth this file has. */
+  params?: Record<string, number>;
   settings: PhysSettings;
   edited: boolean;
   skipped: number;
 };
-
-export const DEFAULT_GROUP: GroupSetting = { on: true, stiffness: 1, gravity: 1, radius: 1, weight: 1, friction: 1 };
 
 export type PhysicsViewerHandle = { reset(): void; resetView(): void };
 
@@ -80,12 +81,13 @@ type Props = {
   /** Keep the model on the spot when the animation walks it away. */
   inPlace: boolean;
   settings: PhysSettings;
-  showPoints: boolean;
+  /** All joints, those of the picked parts, or none. */
+  joints: "all" | "picked" | "none";
   showColliders: boolean;
-  /** Group or collider id to highlight. */
-  focus: string | null;
-  /** Groups to highlight beside it. */
-  also?: ReadonlySet<string>;
+  /** The picked parts, or a collider. */
+  picked: ReadonlySet<string>;
+  /** Joints picked in the table, by their number. */
+  hot?: ReadonlySet<number>;
   /** A part of the model was clicked; `more`: with Ctrl, to add it to the picked ones. */
   onPick?: (group: string, more: boolean) => void;
   onTime?: (t: number, duration: number) => void;
@@ -121,7 +123,7 @@ const PhysicsViewer = forwardRef<PhysicsViewerHandle, Props>(function PhysicsVie
   }, [props.constraints]);
   useEffect(() => {
     api.current?.refresh();
-  }, [props.settings, props.focus, props.also, props.showPoints, props.showColliders]);
+  }, [props.settings, props.picked, props.hot, props.joints, props.showColliders]);
   useImperativeHandle(ref, () => ({ reset: () => api.current?.resetSim(), resetView: () => api.current?.resetView() }), []);
   return <div className="pv-canvas" ref={host} />;
 });
@@ -205,11 +207,29 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
   let model: THREE.Object3D | null = null;
   let info: PhysInfo | null = null;
   let nodes: SimNode[] = [];
-  let rods: Rod[] = [];
+  /** `k`: which link of the file it is. */
+  let rods: (Rod & { a: SimNode; b: SimNode; k: number })[] = [];
   let twists: PhysInfo["twists"] = [];
   let reverse = new Map<number, { target: SimNode; offset: THREE.Vector3 }>();
   let oriented = new Set<number>();
+  /** A round joint with a dark edge, to be seen on any model. */
+  const dot = (() => {
+    const c = document.createElement("canvas");
+    c.width = c.height = 32;
+    const g = c.getContext("2d")!;
+    for (const [r, color] of [[15, "rgba(8,6,14,.85)"], [10.5, "#fff"]] as const) {
+      g.beginPath();
+      g.arc(16, 16, r, 0, 7);
+      g.fillStyle = color;
+      g.fill();
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  })();
   let strays: Stray[] = [];
+  /** What the shown model was made with, joint by joint. */
+  let values: (Model & { added: AddChain[] }) | null = null;
   let colliders: (Collider & { id: string; anchors: Anchor[] })[] = [];
   let groupOf = new Map<number, string>();
   // Bones the simulation drives, parents first.
@@ -518,8 +538,7 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
       if (!nodes[i] || !nodes[j]) continue;
       reverse.set(i, { target: nodes[j], offset: new THREE.Vector3(...offset).multiplyScalar(INCH) });
     }
-    rods = inf.rods.filter(([a, b]) => nodes[a] && nodes[b]).map(([a, b, min, max, relax, weight]) =>
-      ({ a: nodes[a], b: nodes[b], min: min * INCH, max: max * INCH, relax, weight }));
+    rods = inf.rods.map(([a, b, min, max, relax, weight], k) => ({ a: nodes[a], b: nodes[b], min: min * INCH, max: max * INCH, relax, weight, k })).filter((r) => r.a && r.b);
 
     // Bones driven by the simulation (hair, skirt, earrings and the cloth points' own bones).
     const childOf = new Map<number, number>();
@@ -647,17 +666,17 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
   function buildOverlay() {
     clearOverlay(overlay);
     const pos = new Float32Array(nodes.length * 3);
-    const col = new Float32Array(nodes.length * 3);
+    const col = new Float32Array(nodes.length * 4);
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    g.setAttribute("color", new THREE.BufferAttribute(col, 3));
-    pointsObj = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.022, vertexColors: true, depthTest: false, transparent: true, opacity: 0.95 }));
+    g.setAttribute("color", new THREE.BufferAttribute(col, 4));
+    pointsObj = new THREE.Points(g, new THREE.PointsMaterial({ size: 9 * renderer.getPixelRatio(), sizeAttenuation: false, map: dot, vertexColors: true, depthTest: false, transparent: true }));
     pointsObj.renderOrder = 10;
     pointsObj.frustumCulled = false;
     overlay.add(pointsObj);
     const rg = new THREE.BufferGeometry();
     rg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(rods.length * 6), 3));
-    rodsObj = new THREE.LineSegments(rg, new THREE.LineBasicMaterial({ color: 0xc9a2ff, transparent: true, opacity: 0.25, depthTest: false }));
+    rodsObj = new THREE.LineSegments(rg, new THREE.LineBasicMaterial({ color: 0xc9a2ff, transparent: true, opacity: 0.55, depthTest: false }));
     rodsObj.renderOrder = 9;
     rodsObj.frustumCulled = false;
     overlay.add(rodsObj);
@@ -671,42 +690,43 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
     if (!info || !pointsObj) return;
     const st = props();
     const s = st.settings;
+    const m = (values = values?.info === info && values.added === s.added ? values : { ...modelOf(info, s.added), added: s.added });
     for (const n of nodes) {
-      const raw = info.nodes[n.i];
-      const gs = (n.group && s.groups[n.group]) || DEFAULT_GROUP;
-      n.locked = !gs.on || reverse.has(n.i);
-      n.force = Math.min(1, raw.anim_force * gs.stiffness);
-      n.vtx = Math.min(1, raw.anim_vertex * gs.stiffness);
-      n.grav = raw.gravity * INCH * gs.gravity;
-      n.inv = raw.inv_mass > 0 && gs.weight > 0 ? raw.inv_mass / gs.weight : raw.inv_mass;
-      n.friction = Math.min(1, raw.friction * gs.friction);
-      n.radius = raw.radius * INCH * gs.radius;
+      const c = compiled(m, s.joints, n.i);
+      n.locked = c.locked || reverse.has(n.i);
+      n.force = c.force;
+      n.vtx = c.vtx;
+      n.grav = c.gravity * INCH;
+      n.inv = c.inv;
+      n.friction = Math.min(1, Math.max(0, c.friction));
+      n.radius = Math.max(0, c.radius) * INCH;
     }
+    for (const r of rods) r.relax = linkOf(m, s.joints, r.k);
     for (const cl of colliders) cl.scale = s.colliders[cl.id] ?? 1;
-    strays = info.strays.filter(([i]) => nodes[i]).map(([i, dist, relax]) => {
-      const node = nodes[i];
-      const k = node.group ? s.groups[node.group]?.stiffness ?? 1 : 1;
-      return { node, limit: dist * INCH / (k < 0.999 ? Math.max(0.1, k) : 1), relax };
-    });
+    strays = info.strays.filter(([i]) => nodes[i]).map(([i, dist, relax]) => ({ node: nodes[i], limit: Math.max(0, s.joints[info!.nodes[i].name]?.stray ?? dist) * INCH, relax }));
     const col = pointsObj.geometry.getAttribute("color") as THREE.BufferAttribute;
     const c = new THREE.Color();
+    // A root is shown with the chain that hangs from it.
+    const roots = new Set(nodes.filter((n) => n.group && st.picked.has(n.group)).map((n) => info!.nodes[n.i].parent));
     for (const n of nodes) {
-      const gs = n.group ? s.groups[n.group] : undefined;
-      if (n.pinned) c.set(0x5a5470);
-      else if (n.group && (n.group === st.focus || st.also?.has(n.group))) c.set(0xffd166);
-      else if (gs && !gs.on) c.set(0x777777);
+      const mine = !!n.group && st.picked.has(n.group);
+      if (st.hot?.has(n.i)) c.set(0xffffff);
+      else if (n.pinned) c.set(0x8a80a8);
+      else if (n.locked) c.set(0x777777);
+      else if (mine) c.set(0xffd166);
       else c.set(info.nodes[n.i].name.startsWith("$") ? 0x7ad7ff : 0xff7ad9);
-      col.setXYZ(n.i, c.r, c.g, c.b);
+      const seen = st.joints === "all" || (st.joints === "picked" && (mine || (n.pinned && roots.has(n.i))));
+      col.setXYZW(n.i, c.r, c.g, c.b, seen ? 1 : 0);
     }
     col.needsUpdate = true;
-    pointsObj.visible = st.showPoints;
-    rodsObj!.visible = st.showPoints;
+    pointsObj.visible = rodsObj!.visible = st.joints === "all" || (st.joints === "picked" && st.picked.size > 0);
     // Colliders: wire spheres (a capsule is two spheres and the line joining them).
     clearOverlay(colliderObj!);
-    if (st.showColliders) {
+    {
       for (const cl of colliders) {
+        if (!st.showColliders && !st.picked.has(cl.id)) continue;
         const m = s.colliders[cl.id] ?? 1;
-        const hot = st.focus === cl.id;
+        const hot = st.picked.has(cl.id);
         const mat = new THREE.MeshBasicMaterial({ color: hot ? 0xffd166 : 0x66e3a4, wireframe: true, transparent: true, opacity: hot ? 0.8 : 0.35, depthTest: false });
         cl.radii.forEach((r, k) => {
           const sp = new THREE.Mesh(new THREE.SphereGeometry(Math.max(r * m, 0.002), 12, 8), mat);
@@ -881,9 +901,12 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
       for (const n of nodes) pa.setXYZ(n.i, n.x.x, n.x.y, n.x.z);
       pa.needsUpdate = true;
       const rp = rodsObj!.geometry.getAttribute("position") as THREE.BufferAttribute;
+      const { joints, picked } = props();
       rods.forEach((r, k) => {
+        // A link that is not shown has no length.
+        const b = joints === "all" || (r.b.group && picked.has(r.b.group)) || (r.a.group && picked.has(r.a.group)) ? r.b : r.a;
         rp.setXYZ(k * 2, r.a.x.x, r.a.x.y, r.a.x.z);
-        rp.setXYZ(k * 2 + 1, r.b.x.x, r.b.x.y, r.b.x.z);
+        rp.setXYZ(k * 2 + 1, b.x.x, b.x.y, b.x.z);
       });
       rp.needsUpdate = true;
     }
@@ -969,7 +992,7 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
 
   function simulate() {
     jiggleGoals();
-    stepCloth(nodes, rods, strays, colliders, info?.gravity_scale ?? 1, breeze, Math.min(16, info?.extra_iterations ?? 0));
+    stepCloth(nodes, rods, strays, colliders, props().settings.model.gravity ?? info?.gravity_scale ?? 1, breeze, Math.min(16, Math.max(0, props().settings.model.iterations ?? info?.extra_iterations ?? 0)));
     for (let i = 0; i < 4; i++) stepJiggles(DT / 4);
   }
 

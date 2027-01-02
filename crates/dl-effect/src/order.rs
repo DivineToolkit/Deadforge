@@ -11,7 +11,7 @@ use crate::open::stored;
 /// it is measured on pictures of the game and can change with an update. Without it they lie in the order of the file.
 pub(crate) const SHADERS_BEFORE: Option<u64> = Some(6);
 /// The `ClientVersion` of the game on those pictures.
-pub(crate) const MEASURED_IN: u32 = 6916;
+pub(crate) const MEASURED_IN: u32 = 6965;
 
 /// What a renderer turns on in the shader of the sprites.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

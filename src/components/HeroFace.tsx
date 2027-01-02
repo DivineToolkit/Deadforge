@@ -3,8 +3,11 @@ import { heroCode, heroFace, portraitPath, useHeroNames } from "../lib/heroes";
 import { pictureUrl } from "../lib/picture";
 import Thumb from "./Thumb";
 
+/** Where a page gets the game's pictures from, when that is not the open mod. */
+export type FaceFrom = { id: string; load: (path: string) => Promise<string> };
+
 /** A hero's little portrait, from the game. */
-export default function HeroFace({ hero, size = 26 }: { hero: string | null | undefined; size?: number }) {
+export default function HeroFace({ hero, size = 26, from }: { hero: string | null | undefined; size?: number; from?: FaceFrom }) {
   const names = useHeroNames();
   const h = hero && heroFace(heroCode(hero, names));
   return (
@@ -12,8 +15,8 @@ export default function HeroFace({ hero, size = 26 }: { hero: string | null | un
       {h ? (
         <Thumb
           key={h}
-          id={"face:" + h}
-          load={() => pictureUrl(portraitPath(h), 96)}
+          id={(from?.id ?? "face") + ":" + h}
+          load={() => (from ? from.load(portraitPath(h)) : pictureUrl(portraitPath(h), 96))}
           fallback={<Image size={size * 0.55} />}
         />
       ) : (

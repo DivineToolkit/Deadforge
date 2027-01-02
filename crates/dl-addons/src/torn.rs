@@ -68,6 +68,20 @@ pub fn missing_parts(v: &VpkArchive, pak: &Path, every: bool) -> Vec<String> {
     named.filter(|(part, files)| bad(part, files)).map(|(part, _)| part).collect()
 }
 
+/// The numbered parts the mod `v` at `pak` has beside it, by number.
+pub(crate) fn parts_beside(v: &VpkArchive, pak: &Path) -> Vec<(u16, PathBuf)> {
+    parts_of(v).into_keys().map(|n| (n, pak.with_file_name(part_name(pak, n)))).collect()
+}
+
+/// Whether `beside` is not the part of the mod at `pak` that its name says, but `away`, of the same name, is.
+pub(crate) fn only_away_fits(pak: &Path, beside: &Path, away: &Path) -> bool {
+    let name = name_of(beside).to_ascii_lowercase();
+    let n = name.strip_suffix(".vpk").and_then(|s| s.rsplit_once('_')?.1.parse::<u16>().ok());
+    let Ok(v) = VpkArchive::open(pak) else { return false };
+    let Some(files) = n.and_then(|n| parts_of(&v).remove(&n)) else { return false };
+    matches!(fit(beside, &files, false), Fit::No) && matches!(fit(away, &files, false), Fit::Proven | Fit::Maybe)
+}
+
 /// A numbered part in addons or among the mods that are off.
 struct Part {
     at: PathBuf,
@@ -295,4 +309,63 @@ pub(crate) fn moved(files: &[(PathBuf, PathBuf)]) -> String {
 /// The pak beside `pak` that the numbered parts of the mod `v` go by now.
 pub fn with_parts_of(v: &VpkArchive, pak: &Path) -> Option<PathBuf> {
     files_in(pak.parent()?).into_iter().filter(|p| p != pak && is_pak_name(&name_of(p))).find(|p| missing_parts(v, p, true).is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Nothing;
+    impl crate::Notes for Nothing {
+        fn under(&self, _: &Path) -> Vec<PathBuf> {
+            Vec::new()
+        }
+    }
+
+    /// The list of a mod whose one file, `data`, is in its second part.
+    fn list(data: &[u8]) -> Vec<u8> {
+        let mut tree = b"txt\0a\0b\0".to_vec();
+        tree.extend(crc32fast::hash(data).to_le_bytes());
+        tree.extend([0, 0, 1, 0]);
+        tree.extend(0u32.to_le_bytes());
+        tree.extend((data.len() as u32).to_le_bytes());
+        tree.extend([0xff, 0xff, 0, 0, 0]);
+        let mut all = [0x55aa_1234u32, 1, tree.len() as u32].map(u32::to_le_bytes).concat();
+        all.extend(tree);
+        all
+    }
+
+    #[test]
+    fn the_size_leaves_out_a_file_that_only_has_the_name_of_a_part() {
+        let on = std::env::temp_dir().join(format!("df_addons_size_{}", std::process::id()));
+        let off = on.join(DISABLED);
+        std::fs::create_dir_all(&off).unwrap();
+        let data = [7; 1000];
+        let list = list(&data);
+        std::fs::write(on.join("pak05_dir.vpk"), &list).unwrap();
+        let own = list.len() as u64 + 1000;
+        let (foreign, long) = (b"another mod's".as_slice(), [1; 1500].as_slice());
+        // Its part is in the other folder, beside it, or a copy is in both.
+        for (beside, away) in [
+            (None, Some(&data[..])),
+            (Some(foreign), Some(&data[..])),
+            (Some(long), Some(&data[..])),
+            (Some(&data[..]), Some(foreign)),
+            (Some(&data[..]), Some(&data[..])),
+        ] {
+            for (dir, bytes) in [(&on, beside), (&off, away)] {
+                let part = dir.join("pak05_001.vpk");
+                let _ = std::fs::remove_file(&part);
+                if let Some(b) = bytes {
+                    std::fs::write(&part, b).unwrap();
+                }
+            }
+            for torn in [true, false] {
+                let paks = Addons::new(&on, &Nothing).scan(torn);
+                let what = [beside, away].map(|b| b.map(<[u8]>::len));
+                assert_eq!(paks.iter().map(|p| p.bytes).collect::<Vec<_>>(), [own], "{what:?}");
+            }
+        }
+        std::fs::remove_dir_all(&on).unwrap();
+    }
 }

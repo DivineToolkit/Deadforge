@@ -51,7 +51,7 @@ const SETTINGS: Record<string, [name: string, does: string, instead?: string]> =
 };
 for (const n of [1, 2, 3]) SETTINGS[`F_LAYER${n}_BIPLANAR`] = [`Layer ${n} from two sides`, `The textures of layer ${n} are laid on from two sides.`, "they lie by the model's UVs"];
 
-/** Seen only with the switch under the model. */
+/** Seen only with the button on the model view. */
 const SWITCHED = [
   "F_USE_NPR_LIGHTING", "F_OVERRIDE_NPR_OUTLINE", "F_SOLID_COLOR_OUTLINE", "F_NO_SPECULAR_AT_FULL_ROUGHNESS",
   "F_ADVANCED_TRANSLUCENCY", "F_DETAIL", "F_ENABLE_TEXTURE_TRANSFORMS", "F_SECONDARY_UV",
@@ -174,7 +174,7 @@ export function setting(shader: string, feature: string, { on = [], slots = [], 
   if (UNKNOWN[kind]?.includes(feature)) return say("this does nothing, the game no longer uses it.");
   if (!SETTINGS[feature]) return say("this viewer does not know this setting. In the game it can look different.");
   const [, does, instead] = SETTINGS[feature];
-  const shown = SWITCHED.includes(feature) && !lit ? "Switch on “Deadlock shader” under the model to see it." : "";
+  const shown = SWITCHED.includes(feature) && !lit ? "Switch on “Deadlock shader” (the lamp above the model) to see it." : "";
   if (feature === "F_SOLID_COLOR_OUTLINE") {
     if (!on.includes("F_USE_NPR_LIGHTING") || NO_OUTLINE.some((f) => on.includes(f))) return say("this does nothing here, the material has no outline.");
     // Drawn as the game's code says, but not compared with the game.

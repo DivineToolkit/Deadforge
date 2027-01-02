@@ -7,11 +7,11 @@ import ts from "typescript";
 // The number fields and the details of a replaced model, in React, without a window.
 const FIELD = new URL("../src/effect-edit/Controls.tsx", import.meta.url);
 const INPUT = new URL("../src/components/NumberInput.tsx", import.meta.url);
-const BROWSER = new URL("../src/pages/Browser.tsx", import.meta.url);
+const DETAILS = new URL("../src/components/FileDetails.tsx", import.meta.url);
 const [TAKING, CAST, POINTS, LIST] = ["components/NumberField", "effects/CastField", "effects/EffectPoints", "effects/EffectList"].map((n) => new URL(`../src/${n}.tsx`, import.meta.url));
-const OURS = [FIELD, INPUT, BROWSER, TAKING, CAST, POINTS, LIST].map((u) => u.href);
+const OURS = [FIELD, INPUT, DETAILS, TAKING, CAST, POINTS, LIST].map((u) => u.href);
 /** The parts that are drawn through; any other is left empty. */
-const DRAWN = ["Num", "NumberInput", "Safe", "FileDetails", "ModelSwapCard", "NumberField", "PointFields", "Axis"];
+const DRAWN = ["Num", "NumberInput", "Safe", "ModelActions", "Frame", "NumberField", "PointFields", "Axis"];
 let drawn = [];
 let React;
 /** Only the parts: there is nothing to put text into. A list is kept in one place, by its keys. */
@@ -37,6 +37,7 @@ const hooks = registerHooks({
   resolve: (name, context, next) => {
     const from = context.parentURL;
     if (OURS.includes(from)) {
+      if (name.endsWith(".css")) return data("");
       if (name === "react/jsx-runtime") return data(JSX);
       const real = /\/Number(Input|Field)$/.test(name);
       if (!real && (/^lucide/.test(name) || existsSync(new URL(`${name}.tsx`, from)))) return data(standIn(readFileSync(new URL(from), "utf8").replaceAll("\r", ""), name));
@@ -54,8 +55,6 @@ const hooks = registerHooks({
 
 const MODEL = "models/heroes_wip/kelvin/kelvin.vmdl_c";
 const REPLIES = {
-  list_dir: { folders: [], files: [{ path: MODEL, size: 236134, ext: "vmdl_c", origin: "mod" }] },
-  search_vpk: { total_files: 1, matches: 0, exts: {}, rows: [], layers: { mod_path: "C:/m_dir.vpk", game_path: null, mod_files: 1, game_files: 0 } },
   edited_paths: [],
   texture_edits: [],
   model_edits: [{ target: MODEL, source: "C:/s_dir.vpk", model: MODEL, files: 2, bytes: 7270, missing: [] }],
@@ -76,7 +75,7 @@ React = (await import("react")).default;
 const { createRoot } = (await import("react-dom/client")).default;
 const { Num } = await import(FIELD.href);
 const { default: NumberInput } = await import(INPUT.href);
-const { default: Browser } = await import(BROWSER.href);
+const { default: FileDetails } = await import(DETAILS.href);
 const { default: CastField } = await import(CAST.href);
 const { default: EffectPoints } = await import(POINTS.href);
 const { default: EffectList } = await import(LIST.href);
@@ -170,13 +169,7 @@ test("a field that takes its value at once keeps the typed text while the number
 
 test("the details of a replaced model say its new size", async () => {
   const at = root();
-  const nothing = () => {};
-  await act(() => at.render(React.createElement(Browser, { mod: "C:/m_dir.vpk", request: { n: 0 }, onChanged: nothing, onMoved: nothing })));
-  await act(() => {});
-  drawn = [];
-  const tile = () => drawn.findLast((d) => d.props.onDoubleClick)?.props;
-  if (!tile()) await act(() => window.dispatchEvent(new CustomEvent("df-edits", { detail: { external: false } })));
-  await act(() => tile().onClick());
+  await act(() => at.render(React.createElement(FileDetails, { file: { path: MODEL, size: 236134, ext: "vmdl_c", origin: "mod" }, ver: 0 })));
   await act(() => {});
   const head = drawn.findLast((d) => d.type === "span" && d.props.className === "muted" && "title" in d.props);
   assert.equal(head.props.children, "7.1 KB");
@@ -260,10 +253,9 @@ test("the list says how many tests of the developers it leaves out", async () =>
   const at = root();
   drawn = [];
   await act(() => at.render(React.createElement(EffectList, { files, picked: null, onPick() {}, search: "", setSearch() {}, known: new Map(), indexFault: null, read: null, abilities: [], heroes: {}, grades, grade: null, library() {}, make() {} })));
-  await act(() => drawn.findLast((d) => d.type === "button" && "aria-expanded" in d.props).props.onClick());
   const box = drawn.findLast((d) => d.type === "label" && /tests of the developers/.test(d.props.title ?? "")).props;
   assert.match(box.title, /^Also lists 2 tests/);
-  assert.match([box.children].flat(2).join(""), /Show the developers' tests too \(2\)$/);
+  assert.match([box.children].flat(2).join(""), /The developers' tests too \(2\)$/);
   await act(() => at.unmount());
 });
 
@@ -275,7 +267,6 @@ test("the list marks what nothing in the game's files names, beside its grade", 
   const at = root();
   drawn = [];
   await act(() => at.render(React.createElement(EffectList, { files, picked: null, onPick() {}, search: "", setSearch() {}, known, indexFault: null, read: null, abilities: [], heroes: {}, grades, grade: null, library() {}, make() {} })));
-  await act(() => drawn.findLast((d) => d.type === "button" && "aria-expanded" in d.props).props.onClick());
   const text = (d) => [d.props.children].flat(9).join("");
   const tags = drawn.filter((d) => d.type === "span" && d.props.className === "tag");
   assert.deepEqual([...new Set(tags.map(text))], ["not named"]);
@@ -283,8 +274,27 @@ test("the list marks what nothing in the game's files names, beside its grade", 
   const options = drawn.filter((d) => d.type === "option").map(text);
   assert.ok(options.includes("Exact (2)"), "the grades count it as before");
   assert.ok(options.includes("Not named by the game (1)"), options.join());
-  assert.ok(drawn.some((d) => d.type === "span" && text(d) === "1 of them not named"));
   await act(() => at.unmount());
+});
+
+test("how many are not named is not said before the index knows them all", async () => {
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  const files = ["particles/a.vpcf_c", "particles/b.vpcf_c"].map((path) => ({ path, mod: false }));
+  const grades = { of: new Map(), step: 0, isRunning: false, fault: null, subscribe: () => () => {}, time: () => null };
+  const index = (some, unnamed) => new Map(some.map(({ path }) => [path, { classes: [], plays: "alike", parents: [], homes: [], unnamed }]));
+  const text = (d) => [d.props.children].flat(9).filter((c) => c !== false).join("");
+  const said = async (known) => {
+    const at = root();
+    drawn = [];
+    await act(() => at.render(React.createElement(EffectList, { files, picked: null, onPick() {}, search: "", setSearch() {}, known, indexFault: null, read: null, abilities: [], heroes: {}, grades, grade: null, library() {}, make() {} })));
+    const option = drawn.findLast((d) => d.type === "option" && d.props.value === "unnamed");
+    const select = drawn.findLast((d) => d.type === "select" && d.props.title && (d.props.value === "" || d.props.value === "unnamed"));
+    await act(() => at.unmount());
+    return [text(option), select.props.disabled];
+  };
+  for (const known of [null, new Map(), index(files.slice(1), false)]) assert.deepEqual(await said(known), ["Not named by the game", true]);
+  assert.deepEqual(await said(index(files, true)), ["Not named by the game (2)", false]);
+  assert.deepEqual(await said(index(files, false)), ["Not named by the game (0)", false], "a count of none is one too");
 });
 
 test("every count of the list is of what it shows, with a search too", async () => {
@@ -297,14 +307,11 @@ test("every count of the list is of what it shows, with a search too", async () 
     const at = root();
     drawn = [];
     await act(() => at.render(React.createElement(EffectList, { files, picked: null, onPick() {}, search, setSearch() {}, known, indexFault: null, read: null, abilities: [], heroes: {}, grades, grade: null, library() {}, make() {} })));
-    const { onClick } = drawn.findLast((d) => d.type === "button" && "aria-expanded" in d.props).props;
-    drawn = [];
-    await act(() => onClick());
     const all = drawn.filter((d) => ["span", "option"].includes(d.type)).map(text).filter((s) => /effects?( found)?$|of them|^Exact|^Not named by/.test(s));
     await act(() => at.unmount());
     return [...new Set(all)];
   };
-  assert.deepEqual(await said(""), ["Not named by the game (2)", "Exact (3)", "3 effects", "2 of them not named"], "without the test of the developers");
-  assert.deepEqual(await said("b"), ["Not named by the game (2)", "Exact (3)", "3 effects found", "2 of them not named"]);
-  assert.deepEqual(await said("b_test"), ["Not named by the game (1)", "Exact (1)", "1 effect found", "1 of them not named"]);
+  assert.deepEqual(await said(""), ["Exact (3)", "Not named by the game (2)"], "without the test of the developers, and no line that counts what is all there");
+  assert.deepEqual(await said("b"), ["Exact (3)", "Not named by the game (2)", "3 effects found", "2 of them not named"]);
+  assert.deepEqual(await said("b_test"), ["Exact (1)", "Not named by the game (1)", "1 effect found", "1 of them not named"]);
 });

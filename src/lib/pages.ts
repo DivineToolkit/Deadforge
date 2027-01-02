@@ -3,21 +3,21 @@ import { AudioLines, Clapperboard, FolderOpen, House, IdCard, Image as ImageIcon
 export type PageId = "home" | "browser" | "voicelines" | "vfx" | "effects" | "anims" | "images" | "select" | "physics" | "extract" | "mods" | "settings";
 
 /** A page: its name, what it is for, and whether a mod has to be open. */
-export type PageInfo = { id: PageId; label: string; hint: string; icon: LucideIcon; needsVpk?: boolean };
+export type PageInfo = { id: PageId; label: string; hint: string; icon: LucideIcon; needsVpk?: boolean; /** Its heading in the sidebar. */ group?: string };
 
 export const PAGES: PageInfo[] = [
   { id: "home", label: "Home", hint: "Start here", icon: House },
-  { id: "browser", label: "VPK Browser", hint: "Open a mod, look at its files", icon: FolderOpen },
-  { id: "voicelines", label: "Voicelines", hint: "Listen, replace or mute lines", icon: AudioLines, needsVpk: true },
-  { id: "vfx", label: "Recolor", hint: "Change ability effect colors", icon: Palette, needsVpk: true },
-  { id: "effects", label: "Effects", hint: "Watch a game effect and see its parts", icon: Sparkles },
-  { id: "anims", label: "Animations", hint: "See and swap what plays when", icon: Clapperboard, needsVpk: true },
-  { id: "images", label: "Icons & HUD", hint: "Change hero icons, HUD and item images", icon: ImageIcon, needsVpk: true },
-  { id: "select", label: "Hero select", hint: "Change a hero's title, name and art on the select screen", icon: IdCard, needsVpk: true },
-  { id: "physics", label: "Physics", hint: "Tune hair and cloth physics with a live preview", icon: Wind, needsVpk: true },
-  { id: "extract", label: "Extractor", hint: "Get game models out for Blender", icon: PackageOpen },
-  { id: "mods", label: "Mod Library", hint: "Name, thumbnail and credit your mods", icon: LayoutGrid },
-  { id: "settings", label: "Settings", hint: "Themes, size, memory", icon: SettingsIcon },
+  { id: "browser", label: "VPK Browser", hint: "Open a mod, look at its files", icon: FolderOpen, group: "Mods" },
+  { id: "mods", label: "Mod Library", hint: "Add, switch on and off, and name your mods", icon: LayoutGrid, group: "Mods" },
+  { id: "voicelines", label: "Voicelines", hint: "Listen to, replace or remove lines", icon: AudioLines, needsVpk: true, group: "Edit" },
+  { id: "vfx", label: "Recolor", hint: "Give ability effects other colors", icon: Palette, needsVpk: true, group: "Edit" },
+  { id: "effects", label: "Effects", hint: "Watch any effect, change its parts or build one", icon: Sparkles, group: "Edit" },
+  { id: "anims", label: "Animations", hint: "Choose which animation plays where", icon: Clapperboard, needsVpk: true, group: "Edit" },
+  { id: "images", label: "Icons & HUD", hint: "Change portraits, icons and HUD pictures", icon: ImageIcon, needsVpk: true, group: "Edit" },
+  { id: "select", label: "Hero select", hint: "Change a hero's title, name and art", icon: IdCard, needsVpk: true, group: "Edit" },
+  { id: "physics", label: "Physics", hint: "Change how hair and cloth move", icon: Wind, needsVpk: true, group: "Edit" },
+  { id: "extract", label: "Extractor", hint: "Get the game's models, ready for Blender", icon: PackageOpen, group: "Game files" },
+  { id: "settings", label: "Settings", hint: "Themes, size, preloading", icon: SettingsIcon },
 ];
 
 export const pageInfo = (id: PageId) => PAGES.find((p) => p.id === id)!;

@@ -13,11 +13,14 @@ const FAKES = {
   // Asked at every drawing of the page.
   "../lib/heroes": `const names = {}; export const useHeroNames = () => (globalThis.page.anew(), names); export const heroNames = async () => names;
     export const heroLabel = (x) => x; export const rememberedHero = () => null; export const rememberHero = () => {};`,
-  "../components/GameTest": `export default () => null;`,
+  "../lib/toast": `export const toast = () => {};`,
+  "./animations.css": "",
+  "lucide-react": `export const ${["ArrowLeft", "Check", "ExternalLink", "FileClock", "ListVideo", "Loader2", "Shuffle", "SquareStack", "TriangleAlert", "Undo2"].join(" = null, ")} = null;`,
+  ...Object.fromEntries(["ClipStage", "FindBox", "HeroPick"].map((c) => [`../components/${c}`, "export default () => null;"])),
 };
 const hooks = registerHooks({
   resolve: (name, context, next) => {
-    if (context.parentURL === PAGE.href && FAKES[name]) return { url: `data:text/javascript,${encodeURIComponent(FAKES[name])}`, shortCircuit: true };
+    if (context.parentURL === PAGE.href && name in FAKES) return { url: `data:text/javascript,${encodeURIComponent(FAKES[name])}`, shortCircuit: true };
     return name.startsWith(".") && existsSync(new URL(`${name}.ts`, context.parentURL)) ? next(`${name}.ts`, context) : next(name, context);
   },
   load: (url, context, next) => {
@@ -174,9 +177,11 @@ test("a hero whose graphs cannot be read is marked in the list, and the page nam
     anim_graphs: ({ variation }) => (variation === "goo" ? [graph] : []),
   };
   const p = await start();
-  assert.deepEqual([p.said("ice  (could not be read in full)"), p.said("goo  (could"), p.said("Could not read this hero's animations:")], [1, 0, 1]);
+  assert.deepEqual([p.said("Could not read this hero's animations:")], [1]);
+  const picker = () => drawn.find((x) => x.onPick);
+  assert.deepEqual(picker().heroes, [{ id: "ice", note: "could not be read in full" }, { id: "goo", note: undefined }]);
   assert.deepEqual([p.said("g/ice.vnmgraph_c: no DATA block"), p.said("Nothing to show"), p.said("has no animation graph")], [1, 1, 0]);
-  await act(() => drawn.find((x) => x.onChange && x.value === "ice").onChange({ target: { value: "goo" } }));
+  await act(() => picker().onPick("goo"));
   assert.deepEqual([p.said("Could not read"), p.said("no DATA block")], [0, 0]);
   answers = {};
   await act(() => event(p.id, "done"));

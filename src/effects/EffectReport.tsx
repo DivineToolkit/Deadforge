@@ -53,13 +53,13 @@ type Props = {
 };
 
 /** The verdict with its reason beside it, for the head of the page. */
-export function EffectBadge({ verdict, info }: { verdict: Verdict; info: EffectInfo | JointInfo }) {
+export function EffectBadge({ verdict, info, open }: { verdict: Verdict; info: EffectInfo | JointInfo; open: () => void }) {
   const why = inShort(info, verdict);
+  const { word, Icon } = VERDICT[verdict];
   return (
-    <>
-      <span className={"efx-badge " + verdict}>{VERDICT[verdict].word}</span>
-      {why && <span className="efx-why">{why}</span>}
-    </>
+    <button className={"efx-badge " + verdict} title={why ? `${why} Click for more.` : "Click for more."} onClick={open}>
+      <Icon size={13} /> {word}
+    </button>
   );
 }
 

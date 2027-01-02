@@ -29,5 +29,4 @@ test("the page says it in both views and does what the button offers", () => {
   const page = readFileSync(new URL("../src/pages/Voicelines.tsx", import.meta.url), "utf8");
   assert.equal(page.split("emptyList()").length, 3);
   assert.match(page, /why\.act === "scope"\) void setScope\(info!\.detected\);\s+else if \(why\.act === "filters"\) setFilter\(EMPTY\);\s+else set\(\{ only_with_clips: false \}\);/);
-  assert.match(page, /info\.detected\.length \? "No hero is picked\." : "Your mod has no voicelines yet\."/);
 });

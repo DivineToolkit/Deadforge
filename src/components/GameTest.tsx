@@ -6,7 +6,9 @@ import { LINGER, noted, wasCancelled } from "../lib/jobs";
 import { useSaidHere } from "../lib/saidHere";
 import { OnPage } from "../lib/onPage";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { modTitle, setModTitle } from "../pages/Library";
+import { modTitle, setModTitle, stem } from "../lib/modNames";
+import { useModLabels } from "../lib/modLabel";
+import { isGamePak } from "../lib/recent";
 import { ask } from "../lib/ask";
 import { fileCount } from "./fileTypes";
 import Safe from "./Safe";
@@ -14,6 +16,8 @@ import { packNotes, asideLine, backupChoices, backupsSize, editTotal, forSavesLi
 
 type Kept = ReturnType<typeof backupChoices>[number];
 type Props = { refresh?: number; bare?: boolean };
+
+const lower = (yes: boolean, text: string) => (yes ? text[0].toLowerCase() + text.slice(1) : text);
 
 /** The panel fails alone: the page around it goes on. */
 export default function GameTest(props: Props) {
@@ -36,15 +40,18 @@ function Panel({ refresh = 0, bare = false }: Props) {
   // Unticked once, the game is not started by surprise later, from this card or another.
   const launch = useSyncExternalStore(watchStartsGame, startsGame);
   // What the mod is called in the Mod Library: asked every time you pack.
-  const [modName, setModName] = useState("");
+  const [typed, setModName] = useState<string | null>(null);
   const vpk = choice?.vpk;
   const named = useRef(vpk);
   useEffect(() => {
     // A name typed for one mod is not the name of the next one.
     const same = named.current === vpk;
     named.current = vpk;
-    setModName((cur) => (name && modTitle(name)) || (same ? cur : ""));
+    setModName((cur) => (name && modTitle(name)) || (same ? cur : null));
   }, [vpk, name]);
+  // Until then what the app calls it, unless that is only its number.
+  const label = useModLabels(vpk && !isGamePak(vpk) ? [vpk] : [])(vpk ?? "");
+  const modName = typed ?? (!vpk || isGamePak(vpk) || label.includes(stem(vpk)) ? "" : label);
   const [busy, setBusy] = useState(false);
   // A model swap that leaves voice and UI to the game or to other mods. Off every time: it drops files.
   const [omitMedia, setOmitMedia] = useState(false);
@@ -64,7 +71,6 @@ function Panel({ refresh = 0, bare = false }: Props) {
     const t = setTimeout(() => setNote(null), LINGER.cancelled);
     return () => clearTimeout(t);
   }, [note]);
-  // Nothing goes into the game until the changes are saved.
   const es = useEditState(refresh);
   const unsaved = !!es?.dirty;
 
@@ -116,6 +122,14 @@ function Panel({ refresh = 0, bare = false }: Props) {
   async function go() {
     setBusy(true);
     setNote(null);
+    // Nothing goes into the game until the changes are saved: the button says that it does both.
+    if (unsaved)
+      try {
+        await saveEdits();
+      } catch (e) {
+        setNote({ ok: false, text: String(e) });
+        return setBusy(false);
+      }
     try {
       const r = await editCall("test_in_game", { name, launch, omitBundledMedia: omitMedia });
       setModTitle(name, modName.trim());
@@ -218,11 +232,11 @@ function Panel({ refresh = 0, bare = false }: Props) {
           </p>
           {!info.game && <p className="small muted">Files identical to the linked game are left out.</p>}
           <label className="small gt-save">
-            Mod name{" "}
+            <span>Mod name</span>
             <input value={modName} placeholder="Name your mod" onChange={(e) => setModName(e.target.value)} />
           </label>
           <label className="small gt-save">
-            Save as{" "}
+            <span>Save as</span>
             <select value={name} onChange={(e) => setChoice({ vpk: info.vpk, name: e.target.value })}>
               {info.opened && <option value={info.opened}>{info.opened} (replace, backup kept)</option>}
               {info.free && <option value={info.free}>{info.free} (new)</option>}
@@ -239,28 +253,21 @@ function Panel({ refresh = 0, bare = false }: Props) {
           {name === info.free && info.paks.length > 0 && (
             <p className="small muted">If another pak in addons changes the same files, the lower number wins.</p>
           )}
-          <label className="small" title="For a model swap: leaves out the mod's own voicelines and UI images wherever the game has a file of the same name. Your edits and files with new names stay in.">
-            <input type="checkbox" checked={omitMedia} onChange={(e) => setOmitMedia(e.target.checked)} /> leave out the mod's own voice and UI files
+          <label className="small gt-tick" title="For a model swap: leaves out the mod's own voicelines and UI images wherever the game has a file of the same name. Your edits and files with new names stay in.">
+            <input type="checkbox" checked={omitMedia} onChange={(e) => setOmitMedia(e.target.checked)} /> Leave out the mod's own voice and UI files
           </label>
           {strips && <p className="small status">This would remove them from the mod you have open. Pick another pak name to test it. The zip export is fine.</p>}
           {info.running && <p className="small status">{runningText(info, name)}</p>}
           {!info.enabled && <p className="small status">The game's gameinfo.gi does not load citadel/addons, so the game will not see the pack.</p>}
-          {unsaved && (
-            <div className="save-gate">
-              <span>Save your changes before they go into the game.</span>
-              <button className="small-btn primary" onClick={() => saveEdits().catch((e) => setNote({ ok: false, text: String(e) }))}>
-                Save changes
-              </button>
-            </div>
-          )}
-          <div className="gt-row">
-            <button className="primary" disabled={busy || unsaved || nothing || strips || !name || !modName.trim()} onClick={go} title={unsaved ? "Save your changes first (Ctrl+S)" : !modName.trim() ? "Name the mod first" : edits ? "" : "Install the existing mod files"}>
-            {launch && !info.running ? "Pack and start Deadlock" : "Pack into addons"}
-          </button>
-            {!modName.trim() && !unsaved && !nothing && !strips && <span className="small muted">Name the mod first.</span>}
-  <label className="small">
-            <input type="checkbox" checked={launch} disabled={info.running} onChange={(e) => setStartsGame(e.target.checked)} /> start Deadlock after
+          <label className="small gt-tick">
+            <input type="checkbox" checked={launch} disabled={info.running} onChange={(e) => setStartsGame(e.target.checked)} /> Start Deadlock after
           </label>
+          <div className="gt-row">
+            <button className="primary" disabled={busy || nothing || strips || !name || !modName.trim()} onClick={go} title={!modName.trim() ? "Name the mod first" : edits ? "" : "Install the existing mod files"}>
+              {unsaved ? "Save, then " : ""}
+              {lower(unsaved, launch && !info.running ? "Pack and start Deadlock" : "Pack into addons")}
+            </button>
+            {!modName.trim() && !nothing && !strips && <span className="small muted">Name the mod first.</span>}
           </div>
           <button className="ghost" disabled={busy || unsaved || nothing} onClick={exportDmm} title={unsaved ? "Save your changes first (Ctrl+S)" : "A .zip with your mod's VPK inside, for Deadlock Mod Manager's Add Local Mod (or to share)"}>
             Export for Mod Manager (.zip)…

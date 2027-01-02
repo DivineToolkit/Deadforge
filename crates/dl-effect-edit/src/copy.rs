@@ -449,8 +449,9 @@ impl Branch {
     fn supply(&self, host: &Host<'_>, group: i64, files: &dyn Files) -> BTreeMap<i64, There> {
         let mut all: BTreeMap<i64, There> = BTreeMap::new();
         let Some(root) = load(host.root, files) else { return all };
-        for n in root.needs() {
-            let holds = n.uses.iter().map(|u| (Has::Given, Holds::of(u.kind)));
+        // A point that only a system in it sets is not given to others.
+        for n in root.needs().iter().filter(|n| n.is_open()) {
+            let holds = n.uses.iter().filter(|u| !u.also_set).map(|u| (Has::Given, Holds::of(u.kind)));
             all.entry(n.point as i64).or_default().0.extend(holds);
         }
         // Without its place in the root, the file alone says what it sets.

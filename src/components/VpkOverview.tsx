@@ -1,21 +1,20 @@
 import { useEffect, useState } from "react";
 import { call, type Reply } from "../lib/call";
-import { Folder, MousePointerClick, Package } from "lucide-react";
+import { Folder, X } from "lucide-react";
 import { fileCount, fileKind, fmtSize } from "./fileTypes";
 import { grouped } from "../lib/numbers";
 
-/** What the opened mod holds, shown until a file is picked. */
-export default function VpkOverview({ onOpenDir }: { onOpenDir: (dir: string) => void }) {
+/** What the opened mod holds, shown when asked for. */
+export default function VpkOverview({ onOpenDir, onClose }: { onOpenDir: (dir: string) => void; onClose: () => void }) {
   const [o, setO] = useState<Reply<"vpk_overview"> | null>(null);
   useEffect(() => {
     call("vpk_overview").then(setO, () => setO(null));
   }, []);
   if (!o)
     return (
-      <div className="details-empty">
-        <MousePointerClick size={28} />
-        <p>Click a file to see it here.</p>
-      </div>
+      <p className="muted small" role="status">
+        Counting…
+      </p>
     );
   // File types merged by kind (texture, model, ...), biggest first.
   const kinds = new Map<string, { label: string; tone: string; count: number; bytes: number }>();
@@ -31,11 +30,13 @@ export default function VpkOverview({ onOpenDir }: { onOpenDir: (dir: string) =>
   return (
     <div className="ov">
       <div className="ov-head">
-        <Package size={18} />
         <div>
-          <div className="ov-big">{fileCount(o.files)}</div>
-          <div className="muted small">{fmtSize(o.bytes)} in this VPK</div>
+          <h2>{fileCount(o.files)}</h2>
+          <p className="muted small">{fmtSize(o.bytes)} in this mod</p>
         </div>
+        <button className="icon-btn" title="Close" aria-label="Close" onClick={onClose}>
+          <X size={16} />
+        </button>
       </div>
       <div className="ov-bar">
         {list.map((k) => (
@@ -69,7 +70,7 @@ export default function VpkOverview({ onOpenDir }: { onOpenDir: (dir: string) =>
           const k = fileKind(p.slice(p.lastIndexOf(".") + 1));
           return (
             <button key={p} className="ov-file" onClick={() => onOpenDir(p.slice(0, p.lastIndexOf("/")))} title={p}>
-              <span className={`row-icon ft-${k.tone}`}>
+              <span className={`ov-icon ft-${k.tone}`}>
                 <k.icon size={13} />
               </span>
               <span className="ov-fname">{p.slice(p.lastIndexOf("/") + 1)}</span>
@@ -78,9 +79,6 @@ export default function VpkOverview({ onOpenDir }: { onOpenDir: (dir: string) =>
           );
         })}
       </div>
-      <p className="muted small ov-tip">
-        <MousePointerClick size={13} /> Click a file to preview it. Models show in 3D right here, sounds play, textures show full size.
-      </p>
     </div>
   );
 }

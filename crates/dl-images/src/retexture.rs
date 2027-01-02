@@ -197,6 +197,18 @@ pub fn fitted(v: &View, path: &str, png: &[u8]) -> Result<Option<dl_preview::Fit
     Ok(dl_preview::fit_picture(&cur, png)?)
 }
 
+/// The part `frame` of a picture, as large as the texture (or the color texture of the material) at `path`.
+pub fn framed(v: &View, path: &str, png: &[u8], frame: dl_preview::Frame) -> Result<dl_preview::Fitted, TextureError> {
+    let texture = if path.ends_with(".vmat_c") {
+        let m = v.upto(Kind::Texture, path).map_err(TextureError::Unread)?;
+        picture_textures(&m).into_iter().next().ok_or_else(|| TextureError::NoColor(path.into()))?
+    } else {
+        path.to_owned()
+    };
+    let cur = v.upto(Kind::Texture, &texture).map_err(|why| TextureError::Texture { path: texture.clone(), why })?;
+    Ok(dl_preview::frame_picture(&cur, png, frame)?)
+}
+
 /// A see-through picture given to the material at `path`, which is `m` now.
 fn through_material(v: &View, path: &str, png: &[u8], m: &[u8], patched: Option<&BTreeSet<String>>) -> Result<NewImage, TextureError> {
     // The outline stays out of it when the creator left it out.

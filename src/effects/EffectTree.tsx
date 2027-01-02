@@ -33,8 +33,6 @@ function Alive({ live, system }: { live: Live<number[]>; system: number }) {
 
 type Props = {
   root: Node;
-  /** How the tags go with the verdict. */
-  note: string | null;
   /** Who the effect belongs to. */
   hero?: string;
   /** The system that is open on its own. */
@@ -49,18 +47,17 @@ type Props = {
   take: (t: Taken) => void;
 };
 
-export default function EffectTree({ root, note, hero, place, busy, open, together, parents, openPath, take }: Props) {
+export default function EffectTree({ root, hero, place, busy, open, together, parents, openPath, take }: Props) {
   const rows = rowsOf(root);
   const here = placeKey(place);
   return (
     <section>
       <h3>
-        Systems <span className="muted">{rows.length}</span>
+        <span title="Each one is a particle system of its own. The game plays them all together">Layers</span> <span className="muted">{rows.length}</span>
         {hero && <span className="efx-hero">{hero}</span>}
       </h3>
-      {rows.length > 1 && <p className="muted small">{together?.only.length ? "All play, and only this part is seen. Click another to see that alone." : together ? "All play together. The eye hides a system, the headphones leave only it." : "The game starts these with the effect. Click one to see it alone."}</p>}
-      {note && <p className="muted small">{note}</p>}
-      <ul className="efx-tree" aria-label="Systems of this effect">
+      {rows.length > 1 && !together && <p className="muted small">Click one to see it alone.</p>}
+      <ul className="efx-tree" aria-label="Layers of this effect">
         {rows.map(({ node, place: at }) => {
           const key = placeKey(at);
           // Below the system that plays, a key counts from it.
@@ -82,14 +79,13 @@ export default function EffectTree({ root, note, hero, place, busy, open, togeth
                   <span>{node.path ? effectName(node.path) : "No file named"}</span>
                 )}
                 {node.found && (
-                  <span className="efx-node-look" title={node.look.uses.join("\n") || undefined}>
+                  <span className="efx-node-look" title={[`Parts: ${parts(node)}`, node.look.uses.length ? `Draws with ${usesText(node.look.uses)}` : ""].filter(Boolean).join("\n")}>
                     {lookText(node.look)}
-                    {node.look.uses.length > 0 && <span className="muted"> · {usesText(node.look.uses)}</span>}
                   </span>
                 )}
                 <span className="efx-node-more">
                   {node.found && node.plays !== "alike" && (
-                    <span className={"tag " + plays.tag} title={plays.hint}>
+                    <span className={"tag " + plays.tag} title={`${plays.hint} (${parts(node)})`}>
                       {plays.text}
                     </span>
                   )}
@@ -116,7 +112,6 @@ export default function EffectTree({ root, note, hero, place, busy, open, togeth
                       not played
                     </span>
                   )}
-                  {node.found && <span>{parts(node)}</span>}
                 </span>
               </div>
               <span className="efx-node-side">
@@ -128,7 +123,7 @@ export default function EffectTree({ root, note, hero, place, busy, open, togeth
                 )}
                 {node.found && at.length > 0 && (
                   <button className="efx-mini" aria-label={`Take ${effectName(node.path)} for another effect`} title="Take it for another effect" onClick={() => take(takenAt(root, at))}>
-                    <Copy size={13} />
+                    <Copy size={15} />
                   </button>
                 )}
               </span>
@@ -147,10 +142,10 @@ export function SeenButtons({ shown, set, at, name }: { shown: Shown; set: (s: S
   return (
     <>
       <button className={"efx-mini" + (hidden ? " on" : "")} aria-pressed={hidden} aria-label={`Hide ${name}`} title={hidden ? "Show it again" : "Hide it"} onClick={() => set(toggled(shown, "hidden", at))}>
-        {hidden ? <EyeOff size={13} /> : <Eye size={13} />}
+        {hidden ? <EyeOff size={15} /> : <Eye size={15} />}
       </button>
       <button className={"efx-mini" + (solo ? " on" : "")} aria-pressed={solo} aria-label={`Show only ${name}`} title={solo ? "Show the others again" : "Show only this"} onClick={() => set(toggled(shown, "solo", at))}>
-        <Headphones size={13} />
+        <Headphones size={15} />
       </button>
     </>
   );

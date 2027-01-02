@@ -1,0 +1,96 @@
+/* Physics: the model's parts on the left, the live preview, and the picked parts' joints under it. */
+.phys { display: flex; height: 100%; min-height: 0; }
+.phys-list { position: relative; flex: none; --usual: clamp(244px, 21vw, 340px); --beside: 480px; width: var(--usual); min-height: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 12px 10px 10px; border-right: 1px solid var(--line); background: var(--panel); }
+.phys-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+
+.pl-model { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; padding: 0 10px; background: none; }
+.pl-model b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 650; }
+.pl-model svg { flex: none; color: var(--muted); }
+.phys-choose { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.phys-choose .gl { margin: 0 -10px -10px; }
+.pl-choose-head { display: flex; align-items: center; gap: 8px; }
+.pl-choose-head .seg { flex: 1; display: flex; }
+.pl-choose-head .seg button { flex: 1; }
+.pl-wait { padding: 8px 6px; }
+.pl-tools { flex: none; display: flex; gap: 4px; }
+.pl-tools .find { flex: 1; min-width: 0; }
+.pl-parts { flex: 1; min-height: 0; overflow: auto; margin: 0 -10px; padding: 0 10px 8px; }
+.pl-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 6px; width: 100%; min-height: 0; height: 30px; padding: 0 8px 0 4px; border-radius: 0; background: var(--panel) !important; color: var(--muted); font-size: 12.5px; font-weight: 600; text-align: left; }
+.pl-head:hover { color: var(--text); }
+.pl-head span { flex: 1; }
+.pl-head small { font-size: 12px; font-weight: 500; color: var(--text-3); }
+.pl-head svg { flex: none; transition: transform .12s; }
+.pl-head svg.open { transform: rotate(90deg); }
+.pl-row { display: flex; align-items: center; height: 30px; padding-right: 6px; border-radius: 7px; }
+.pl-row:hover { background: rgba(255,255,255,.05); }
+.pl-row.on { background: var(--sel); }
+.pl-name { flex: 1; min-width: 0; min-height: 0; height: 100%; display: flex; align-items: center; gap: 7px; padding: 0 4px 0 24px; background: none !important; color: var(--text-2); font-weight: 500; text-align: left; }
+.pl-row.on .pl-name, .pl-row:hover .pl-name { color: var(--text); }
+.pl-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-row.off .pl-name span { color: var(--text-3); text-decoration: line-through; }
+.pl-name small { margin-left: auto; padding-left: 6px; color: var(--text-3); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.pl-row { position: relative; }
+.pl-fold { position: absolute; left: 2px; width: 22px; min-height: 0; height: 100%; display: grid; place-items: center; padding: 0; border: 0; background: none !important; box-shadow: none; color: var(--text-3); }
+.pl-fold:hover { color: var(--text); }
+.pl-fold svg { transition: transform .12s; }
+.pl-fold svg.open { transform: rotate(90deg); }
+.pl-family > .pl-row ~ .pl-row .pl-name { padding-left: 38px; }
+.pl-name small { flex: none; }
+.pl-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--lilac); }
+.pl-row .pp-switch { opacity: 0; }
+.pl-row:hover .pp-switch, .pl-row.off .pp-switch, .pl-row .pp-switch:focus-visible { opacity: 1; }
+.pl-none { padding: 6px 8px; margin: 0; }
+.pl-foot { flex: none; display: flex; gap: 6px; }
+.pl-foot > button:first-child { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+
+.pl-in { flex: 1; display: flex; align-items: center; gap: 7px; padding: 0 8px; min-height: var(--ctl); color: var(--muted); font-size: 13px; }
+.pl-in svg { color: #6ee7a8; }
+
+.phys-stage { position: relative; flex: 1; min-height: 160px; overflow: hidden; background: radial-gradient(120% 90% at 50% 0%, rgba(var(--accent-rgb), .13), transparent 60%), rgba(0,0,0,.25); }
+.ph-err, .ph-note { position: absolute; left: 12px; right: 12px; bottom: 10px; width: fit-content; max-width: calc(100% - 24px); box-sizing: border-box; margin: 0 auto; padding: 6px 12px; border-radius: 9px; background: rgba(10,8,16,.82); font-size: 13px; }
+.ph-note { color: var(--text-2); pointer-events: none; animation: df-pop .2s var(--ease-out) both; }
+.ph-bar { flex: none; display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 10px; border-top: 1px solid var(--line); }
+.ph-bar .pop-btn { min-height: 30px; }
+.icon-text { background: transparent; color: var(--text-2); font-weight: 500; font-variant-numeric: tabular-nums; }
+.ph-clip { max-width: 300px; background: transparent; }
+.ph-clip span { overflow: hidden; text-overflow: ellipsis; }
+.ph-clips { width: 340px; }
+.ph-bar .tag { margin-left: 4px; }
+
+.ph-low { position: relative; flex: none; display: flex; flex-direction: column; min-height: 0; max-height: 60%; border-top: 1px solid var(--line); background: var(--panel); }
+.ph-low.pane { height: 276px; }
+.ph-low.pane.paned { width: auto; height: var(--pane); }
+.ph-head { flex: none; display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 10px 0 14px; }
+.ph-head h2 { margin: 0; min-width: 0; font-size: 15px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ph-head .pop-btn { min-height: 30px; background: transparent; }
+.ph-head .vfx-check { white-space: nowrap; }
+.ph-end { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.ph-end select { max-width: 190px; min-height: 28px; }
+.pane-grip.up { inset: -4px 0 auto; width: auto; height: 8px; cursor: ns-resize; }
+
+/* What is in the panels of the buttons. */
+.pick-row { flex: none; display: flex; align-items: center; justify-content: flex-start !important; gap: 8px; width: 100%; min-height: 30px; padding: 0 8px; border-radius: 7px; background: none; color: var(--text); font-weight: 500; text-align: left; }
+.pick-row > span:not(.pick-tick, .tag) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-row small { color: var(--muted); font-weight: 400; font-size: 12px; }
+.pick-row > svg { flex: none; color: var(--muted); }
+.pick-row.two { min-height: 44px; }
+.pick-row.two small { display: block; }
+.pick-tick { flex: none; display: grid; place-items: center; width: 16px; color: var(--lilac); }
+.pa-list { display: flex; flex-direction: column; margin: 0 -6px; overflow: auto; }
+.pa-add { width: 300px; }
+.pa-add .pa-list { max-height: 340px; }
+.pa-tabs { display: flex; }
+.pa-tabs button { flex: 1; }
+.pa-presets { width: 340px; }
+.pa-kinds { display: grid; grid-template-columns: 1fr 1fr; margin: 4px -6px 0; }
+.pa-kinds.one { grid-template-columns: 1fr; margin-top: 0; }
+.pa-mine { display: flex; align-items: center; gap: 4px; }
+.pa-mine input { flex: 1; min-width: 0; }
+.pa-params { width: 300px; }
+.pa-param { display: flex; align-items: center; gap: 6px; min-height: 30px; font-size: 13px; }
+.pa-param span { flex: 1; color: var(--text-2); }
+.pa-param.own span { color: var(--lilac); font-weight: 600; }
+.pa-param input { width: 72px; min-height: 28px; text-align: right; font-variant-numeric: tabular-nums; }
+.pa-param .icon-btn { width: 26px; min-width: 26px; min-height: 26px; }
+.pj { padding: 4px 14px 14px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.pj-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 6px 28px; }

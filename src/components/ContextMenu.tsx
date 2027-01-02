@@ -2,15 +2,28 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 
 export type MenuItem = { label: string; icon?: LucideIcon; run: () => void; off?: boolean; danger?: boolean; keys?: string } | "line" | { title: string };
-type At = { x: number; y: number; items: MenuItem[] };
+/** `over` is the top of the button the menu belongs to: with no room below, it opens above it. */
+type At = { x: number; y: number; over?: number; items: MenuItem[] };
 
 let show: ((m: At | null) => void) | null = null;
+/** The button whose menu is open. */
+let opener: HTMLElement | null = null;
+/** What had the keyboard before the menu took it. */
+let before: HTMLElement | null = null;
+const giveBack = () => before?.isConnected && before.focus({ preventScroll: true });
 
-/** Right click (or a ⋯ button): open a menu where the mouse is. */
+/** A right click opens the menu where the mouse is, a button (by mouse or keyboard) below itself. */
 export function openMenu(e: React.MouseEvent, items: MenuItem[]) {
   e.preventDefault();
   e.stopPropagation();
-  show?.({ x: e.clientX, y: e.clientY, items });
+  const button = e.type === "click" && e.currentTarget instanceof HTMLButtonElement ? e.currentTarget : null;
+  // The same button again closes it.
+  if (button && button === opener) return show?.(null);
+  opener = button;
+  const here = document.activeElement;
+  if (!here?.closest(".ctx")) before = button ?? (here instanceof HTMLElement && here !== document.body ? here : null);
+  const r = button?.getBoundingClientRect();
+  show?.(r ? { x: r.left, y: r.bottom + 4, over: r.top - 4, items } : { x: e.clientX, y: e.clientY, items });
 }
 
 /** The one menu of the window (mounted once). */
@@ -27,15 +40,20 @@ export default function ContextMenu() {
     const z = Number(getComputedStyle(document.documentElement).zoom) || 1;
     const w = box.current.offsetWidth + 8;
     const h = box.current.offsetHeight + 8;
-    setPos({ left: Math.max(4, Math.min(m.x / z, window.innerWidth / z - w)), top: Math.max(4, Math.min(m.y / z, window.innerHeight / z - h)) });
+    const low = window.innerHeight / z - h;
+    const above = m.over !== undefined && m.y / z > low ? m.over / z - h + 8 : low;
+    setPos({ left: Math.max(4, Math.min(m.x / z, window.innerWidth / z - w)), top: Math.max(4, Math.min(m.y / z, above)) });
     box.current.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
   }, [m]);
   useEffect(() => {
-    if (!m) return;
+    if (!m) return void (opener = null);
     const close = () => setM(null);
-    const down = (e: Event) => !box.current?.contains(e.target as Node) && close();
+    const down = (e: Event) => !box.current?.contains(e.target as Node) && !(e.type === "mousedown" && opener?.contains(e.target as Node)) && close();
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
+      if (e.key === "Escape") {
+        giveBack();
+        close();
+      }
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
       e.preventDefault();
       const all = [...(box.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
@@ -72,6 +90,7 @@ export default function ContextMenu() {
             disabled={it.off}
             className={it.danger ? "danger" : ""}
             onClick={() => {
+              giveBack();
               setM(null);
               it.run();
             }}

@@ -3,6 +3,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { abilityLabels, codeWords, effectName, type EffectFile } from "../effects/list";
 import Still from "../effects/Still";
 import type { Ability, Known } from "../effects/tree";
+import { useFocusBack } from "../lib/dialog";
 import { toast } from "../lib/toast";
 import { checkPut, giveBack, putAlone, putEffect, readSlots, revertEdit } from "./api";
 import { Num } from "./Controls";
@@ -29,6 +30,7 @@ let last = { from: "", hero: "", ability: "" };
 const intoView = (e: HTMLElement | null) => e?.scrollIntoView({ block: "nearest" });
 
 export default function SlotSheet({ from, files, known, abilities, heroes, close, done }: Props) {
+  useFocusBack();
   const names = useMemo(() => [...new Set(abilities.flatMap((a) => a.heroes.map((h) => heroes[h])).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [abilities, heroes]);
   const [start] = useState(() => startAt(from, files.find((f) => f.path === from)?.hero, names, last));
   const [hero, setHero] = useState(start.hero);

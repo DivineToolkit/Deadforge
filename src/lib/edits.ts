@@ -17,10 +17,10 @@ export { askNow };
 
 const EDIT_LABELS: Record<string, string> = {
   voice_replace: "replace voiceline",
-  voice_revert: "undo voiceline",
-  voice_mute_clips: "mute voicelines",
-  voice_mute_matching: "mute voicelines",
-  voice_revert_matching: "reset voicelines",
+  voice_revert: "restore voicelines",
+  voice_mute_clips: "delete voicelines",
+  voice_mute_matching: "delete voicelines",
+  voice_revert_matching: "restore voicelines",
   voice_replace_spread: "replace voicelines",
   vfx_apply: "recolor",
   vfx_revert: "undo recolor",
@@ -121,7 +121,7 @@ export async function savedFirst(): Promise<boolean> {
 }
 
 /** One undo step on the mod that is open now; dropped, with a note, once another one is open. */
-function edit<T>(label: string, run: (call: typeof coreInvoke) => Promise<T>): Promise<T> {
+function edit<T>(label: string, run: (call: typeof coreInvoke) => Promise<T>, /** It is a change whatever its commands are called. */ sure = false): Promise<T> {
   const still = onMod();
   return asOneStep(async () => {
     let done = false;
@@ -129,13 +129,15 @@ function edit<T>(label: string, run: (call: typeof coreInvoke) => Promise<T>): P
       await stepsOver();
       await still();
       await coreInvoke("undo_checkpoint", { label }).catch(() => {});
-      return await run((async (cmd: string, args?: InvokeArgs, options?: InvokeOptions) => {
+      const all = await run((async (cmd: string, args?: InvokeArgs, options?: InvokeOptions) => {
         await still();
         const r = await coreInvoke(cmd, args, options);
         // One that found nothing to change is no step.
         if (cmd in EDIT_LABELS && (r as { changed?: unknown } | null)?.changed !== false) done = true;
         return r;
       }) as typeof coreInvoke);
+      if (sure) done = true;
+      return all;
     } catch (e) {
       if (e !== LEFT) throw e;
       toast(leftBehind(label));
@@ -355,3 +357,5 @@ export function useEditAnswer(epoch = 0): { state: EditState | null; failed: str
 
 /** Several edits that count as one step for Ctrl+Z. */
 export const invokeGroup = (label: string, run: (call: typeof coreInvoke) => Promise<void>): Promise<void> => edit(label, run);
+/** One command as a step for Ctrl+Z that is an edit only the way it is asked here. */
+export const invokeAsEdit: <T>(label: string, run: (call: typeof coreInvoke) => Promise<T>) => Promise<T> = (label, run) => edit(label, run, true);

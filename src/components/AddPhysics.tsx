@@ -1,11 +1,11 @@
 // "Add physics": give swing to bones that have none, built the way Valve's ModelDoc (CSDK) does it.
 import { useMemo, useState } from "react";
-import { Plus, X } from "lucide-react";
+import { Check, Plus } from "lucide-react";
 import type { AddChain, PhysSettings } from "./PhysicsViewer";
-import { JIGGLES, jiggleGuess, kindGuess, KINDS, presetOr } from "./physPresets";
+import { JIGGLES, jiggleGuess, presetOr } from "./physPresets";
 import FindBox from "./FindBox";
-import KindPicker from "./KindPicker";
 import PhysSlider from "./PhysSlider";
+import Popover from "./Popover";
 import { partName } from "../lib/physParts";
 import { whyNotListed } from "../lib/boneSearch";
 
@@ -30,7 +30,7 @@ export function newChain(bones: string[]): AddChain {
   return { bones, ...presetOr(bones).set, ...jiggleGuess(bones[0]).set };
 }
 /** What suits a chain: its kind's numbers, or a jiggle bone's. */
-const suits = (c: AddChain): AddChain => ({ ...c, ...(c.bones.length > 1 ? presetOr(c.bones).set : jiggleGuess(c.bones[0]).set) });
+export const suits = (c: AddChain): AddChain => ({ ...c, ...(c.bones.length > 1 ? presetOr(c.bones).set : jiggleGuess(c.bones[0]).set) });
 
 /** The body parts a chain should not go through. */
 function bodyFor(bones: string[], free: string[]): string[] {
@@ -80,63 +80,16 @@ export function chainsOf(bones: AddBone[]): string[][] {
 
 const label = (c: string[]) => partName(c[0]);
 
-/** The physics added so far, each with a button to remove it. */
-export function AddedPhysics({ settings, onChange, sel, onSel }: { settings: PhysSettings; onChange: (s: PhysSettings) => void; sel: string | null; onSel: (id: string | null) => void }) {
-  const remove = (k: number) => {
-    onSel(null);
-    onChange({ ...settings, added: settings.added.filter((_, i) => i !== k) });
-  };
-  if (!settings.added.length) return null;
-  return (
-    <div className="phys-groups">
-      {settings.added.map((c, k) => (
-        <div key={c.bones[0]} className={`pp${sel === `add:${c.bones[0]}` ? " on" : ""}`}>
-          <span className="phys-dot add" />
-          <button className="pp-name" aria-pressed={sel === `add:${c.bones[0]}`} title={c.bones.join(" → ")} onClick={() => onSel(`add:${c.bones[0]}`)}>
-            <span>{label(c.bones)}</span>
-            <small>{c.bones.length > 1 ? `${c.bones.length} bones` : "one bone that jiggles"}</small>
-          </button>
-          <button
-            className="icon-btn"
-            title="Remove this physics"
-            aria-label={`Remove the physics of ${label(c.bones)}`}
-            onClick={() => remove(k)}
-          >
-            <X size={13} />
-          </button>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-export function AddPhysicsList({
-  offer,
-  settings,
-  onChange,
-  sel,
-  onSel,
-}: {
-  offer: AddInfo;
-  settings: PhysSettings;
-  onChange: (s: PhysSettings) => void;
-  sel: string | null;
-  onSel: (id: string | null) => void;
-}) {
+/** What bones without physics can be given some, in the panel of the "Add" button. */
+export function AddPhysicsList({ offer, settings, onChange, onSel }: { offer: AddInfo; settings: PhysSettings; onChange: (s: PhysSettings) => void; onSel: (id: string) => void }) {
   const [find, setFind] = useState("");
   const [all, setAll] = useState(false);
-  const [bodyOpen, setBodyOpen] = useState(false);
+  const [body, setBody] = useState(false);
   // Bones no part of the mesh is attached to would move nothing you can see.
   const chains = useMemo(() => {
-    const shown = new Set(offer.bones.filter((b) => b.skinned !== false).map((b) => b.name));
-    return chainsOf(offer.bones).filter((c) => c.some((b) => shown.has(b)));
+    const seen = new Set(offer.bones.filter((b) => b.skinned !== false).map((b) => b.name));
+    return chainsOf(offer.bones).filter((c) => c.some((b) => seen.has(b)));
   }, [offer]);
-  const unlisted = useMemo(() => {
-    const listed = new Set(chains.flat());
-    const why = new Map<string, number>();
-    for (const b of offer.bones) if (b.hidden && !listed.has(b.name)) why.set(b.hidden, (why.get(b.hidden) ?? 0) + 1);
-    return [...why].map(([reason, n]) => `${reason} (${n})`).join("; ");
-  }, [offer, chains]);
   const taken = new Set(settings.added.flatMap((c) => c.bones));
   const q = find.trim().toLowerCase();
   // A side branch of something that swings just rides along with it.
@@ -160,69 +113,67 @@ export function AddPhysicsList({
     for (let i = offer.bones[at.get(c[0]) ?? -1]?.parent ?? -1; i >= 0; i = offer.bones[i].parent) if (inner.has(offer.bones[i].name)) return false;
     return true;
   });
-  const retune = () => onChange({ ...settings, added: settings.added.map(suits) });
-  const add = (bones: string[]) => {
-    addAll([bones]);
-    onSel(`add:${bones[0]}`);
-  };
-  const setBody = (list: string[]) => onChange({ ...settings, added_body: list });
+  const bodyList = bodyFree.filter((b) => !q || b.toLowerCase().includes(q));
   return (
     <>
-      <AddedPhysics settings={settings} onChange={onChange} sel={sel} onSel={onSel} />
-      {easy.length > 0 && (
-        <button className="primary small" title={easy.map(label).join("\n")} onClick={() => addAll(easy)}>
-          Add all hair and skirts ({easy.length})
-        </button>
-      )}
-      {settings.added.length > 0 && (
-        <button className="ghost small" title="Set every added part to the values Valve uses for that kind of part" onClick={retune}>
-          Use the right settings for all
-        </button>
-      )}
-      {open.length > 0 && <FindBox label="Search bones" placeholder="Hair, skirt, tail…" value={find} onChange={setFind} />}
-      <div className="phys-groups phys-add-list">
-        {match.map((c) => (
-          <button key={c[0]} className="pp pp-add" onClick={() => add(c)} title={`${c.join(" → ")}\nClick to add physics`}>
-            <Plus size={15} />
-            <span className="pp-name">
-              <span>{label(c)}</span>
-              <small>{c.length > 1 ? `${c.length} bones` : "1 bone"}</small>
-            </span>
-          </button>
-        ))}
-        {match.length === 0 && <p className="muted small">{q ? (whyNotListed(q, searched) ?? "No bone with that name.") : "No hair, cloth or tail bones without physics."}</p>}
-        {hidden > 0 && (
-          <button className="ghost small" onClick={() => setAll(true)}>
-            show {hidden} other bones
-          </button>
-        )}
-        {unlisted && <p className="muted small">Bones not listed: {unlisted}.</p>}
-      </div>
       {bodyFree.length > 0 && (
-        <>
-          <label className="vfx-check">
-            <input
-              type="checkbox"
-              checked={settings.added_body.length > 0}
-              ref={(el) => {
-                if (el) el.indeterminate = settings.added_body.length > 0 && settings.added_body.length < bodyFree.length;
-              }}
-              onChange={(e) => setBody(e.target.checked ? bodyFree : [])}
-            />
-            Bounce off the body
-            <button className="ghost small" onClick={() => setBodyOpen(!bodyOpen)}>
-              {bodyOpen ? "hide parts" : `${settings.added_body.length}/${bodyFree.length} parts`}
+        <div className="seg pa-tabs" role="group" aria-label="What to add">
+          <button className={body ? "" : "on"} aria-pressed={!body} onClick={() => setBody(false)}>
+            Hair, cloth, tails
+          </button>
+          <button className={body ? "on" : ""} aria-pressed={body} title="Shapes of the body that hair and cloth bounce off" onClick={() => setBody(true)}>
+            Body shapes
+          </button>
+        </div>
+      )}
+      <FindBox label="Search bones" placeholder={body ? "Search body parts" : "Hair, skirt, tail…"} value={find} onChange={setFind} />
+      {body ? (
+        <div className="pa-list">
+          {!q && (
+            <button className="pick-row" role="menuitemcheckbox" aria-checked={settings.added_body.length === bodyFree.length} onClick={() => onChange({ ...settings, added_body: settings.added_body.length === bodyFree.length ? [] : bodyFree })}>
+              <span className="pick-tick">{settings.added_body.length === bodyFree.length && <Check size={15} />}</span>
+              <span>The whole body</span>
             </button>
-          </label>
-          {bodyOpen && (
-            <div className="phys-groups phys-add-body">
-              {bodyFree.map((b) => (
-                <label key={b} className="vfx-check small">
-                  <input type="checkbox" checked={settings.added_body.includes(b)} onChange={(e) => setBody(e.target.checked ? [...settings.added_body, b] : settings.added_body.filter((x) => x !== b))} />
-                  {b}
-                </label>
-              ))}
-            </div>
+          )}
+          {bodyList.map((b) => {
+            const on = settings.added_body.includes(b);
+            return (
+              <button key={b} className="pick-row" role="menuitemcheckbox" aria-checked={on} title={b} onClick={() => onChange({ ...settings, added_body: on ? settings.added_body.filter((x) => x !== b) : [...settings.added_body, b] })}>
+                <span className="pick-tick">{on && <Check size={15} />}</span>
+                <span>{partName(b)}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <>
+          {easy.length > 0 && !q && (
+            <button className="primary pa-all" title={easy.map(label).join("\n")} onClick={() => addAll(easy)}>
+              Add all hair and skirts ({easy.length})
+            </button>
+          )}
+          <div className="pa-list">
+            {match.map((c) => (
+              <button
+                key={c[0]}
+                className="pick-row"
+                title={c.join(" → ")}
+                onClick={() => {
+                  addAll([c]);
+                  onSel(`add:${c[0]}`);
+                }}
+              >
+                <Plus size={15} />
+                <span>{label(c)}</span>
+                <small>{c.length > 1 ? `${c.length} bones` : "1 bone"}</small>
+              </button>
+            ))}
+            {match.length === 0 && <p className="muted small">{q ? (whyNotListed(q, searched) ?? "No bone with that name.") : "Every hair, cloth and tail bone has physics."}</p>}
+          </div>
+          {hidden > 0 && (
+            <button className="small-btn" onClick={() => setAll(true)}>
+              Show {hidden} other bones
+            </button>
           )}
         </>
       )}
@@ -230,18 +181,8 @@ export function AddPhysicsList({
   );
 }
 
-type ChainKey = "stiff_top" | "stiff_tip" | "gravity" | "radius" | "radius_tip" | "bend" | "friction";
 type JiggleKey = "spring" | "damping" | "spring2" | "damping2" | "angle" | "sag" | "bounce" | "bounce_damping" | "bounce_max";
-type Slider = { key: ChainKey | JiggleKey; label: string; hint: string; min: number; max: number; step: number; unit?: string };
-const CHAIN: Slider[] = [
-  { key: "stiff_top", label: "Stiffness, top", hint: "How hard the top of the chain holds its animated shape. 0 = only hangs.", min: 0, max: 1, step: 0.01 },
-  { key: "stiff_tip", label: "Stiffness, tip", hint: "The same at the end of the chain. Lower than the top = the end swings more.", min: 0, max: 1, step: 0.01 },
-  { key: "gravity", label: "Gravity", hint: "How much it hangs down. 1 = normal.", min: 0, max: 3, step: 0.05 },
-  { key: "bend", label: "Resist folding", hint: "How much the chain resists folding on itself.", min: 0, max: 1, step: 0.01 },
-  { key: "radius", label: "Thickness, top", hint: "How far from the body it stays when it hits it.", min: 0, max: 6, step: 0.1, unit: "in" },
-  { key: "radius_tip", label: "Thickness, tip", hint: "The same at the end of the chain.", min: 0, max: 8, step: 0.1, unit: "in" },
-  { key: "friction", label: "Friction", hint: "How much it drags when it rubs on the body.", min: 0, max: 1, step: 0.01 },
-];
+type Slider = { key: JiggleKey; label: string; hint: string; min: number; max: number; step: number; unit?: string };
 const SWAY: Slider[] = [
   { key: "spring", label: "Springiness", hint: "Higher = snaps back faster and wobbles quicker.", min: 10, max: 500, step: 5 },
   { key: "damping", label: "Settling", hint: "Higher = stops wobbling sooner.", min: 0, max: 20, step: 0.5 },
@@ -259,82 +200,62 @@ const BOUNCE: Slider[] = [
   { key: "bounce_damping", label: "Bounce settling", hint: "Higher = it stops bouncing sooner.", min: 0, max: 20, step: 0.5 },
   { key: "bounce_max", label: "Bounce reach", hint: "The furthest the bone may move from its place.", min: 0.1, max: 4, step: 0.1, unit: "in" },
 ];
+const FILL: Partial<Record<JiggleKey, number>> = { sag: 0, bounce: 120, bounce_damping: 5, bounce_max: 1 };
 
-export function AddPhysicsEditor({ chain, full, onChange, onRemove }: { chain: AddChain; full: string[]; onChange: (c: AddChain) => void; onRemove: () => void }) {
-  const jiggle = chain.bones.length === 1;
+/** Ready-made wobbles for one bone. */
+export function JigglePresets({ chain, onChange }: { chain: AddChain; onChange: (c: AddChain) => void }) {
+  const suits = jiggleGuess(chain.bones[0]).id;
+  return (
+    <Popover label="Presets" panel="pa-presets">
+      {(close) => (
+        <div className="pa-list">
+          {JIGGLES.map((j) => {
+            const on = Object.entries(j.set).every(([k, v]) => (chain[k as JiggleKey] ?? FILL[k as JiggleKey] ?? null) === v);
+            return (
+              <button
+                key={j.id}
+                className="pick-row two"
+                aria-pressed={on}
+                onClick={() => {
+                  onChange({ ...chain, ...j.set });
+                  close();
+                }}
+              >
+                <span className="pick-tick">{on && <Check size={15} />}</span>
+                <span>
+                  {j.name} {j.id === suits && <span className="tag">suits it</span>}
+                  <small>{j.hint}</small>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </Popover>
+  );
+}
+
+/** The values of a single bone that jiggles. */
+export function JiggleEditor({ chain, onChange }: { chain: AddChain; onChange: (c: AddChain) => void }) {
   const split = chain.spring2 != null;
   const bouncing = (chain.bounce ?? 0) > 0;
-  const FILL: Partial<Record<JiggleKey, number>> = { sag: 0, bounce: 120, bounce_damping: 5, bounce_max: 1 };
-  const valueOf = (s: Slider): number =>
-    s.key === "radius_tip" ? (chain.radius_tip ?? chain.radius) : s.key === "spring2" ? (chain.spring2 ?? chain.spring) : s.key === "damping2" ? (chain.damping2 ?? chain.damping) : (chain[s.key] ?? FILL[s.key as JiggleKey] ?? 0);
-  const sliders = (list: Slider[]) =>
-    list.map((s) => (
-      <PhysSlider key={s.key} label={s.label} hint={s.hint} min={s.min} max={s.max} step={s.step} unit={s.unit} value={valueOf(s)} onChange={(v) => onChange({ ...chain, [s.key]: v })} />
-    ));
-  const { stiff_top, stiff_tip, gravity, bend, radius, radius_tip = radius, friction, collision = true,
-    spring, damping, spring2 = null, damping2 = null, angle, sag = 0, bounce = 0, bounce_damping = 5, bounce_max = 1 } = chain;
+  const valueOf = (s: Slider): number => (s.key === "spring2" ? (chain.spring2 ?? chain.spring) : s.key === "damping2" ? (chain.damping2 ?? chain.damping) : (chain[s.key] ?? FILL[s.key] ?? 0));
+  const list = [...SWAY, ...(split ? SWAY2 : []), ...LEAN, ...(bouncing ? BOUNCE : [])];
   return (
-    <>
-      <div className="phys-edit-head">
-        <strong>{label(chain.bones)}</strong>
-        <span className="muted small">{jiggle ? "added physics · one bone that jiggles" : `added physics · hangs from ${chain.bones[0]}`}</span>
-        {full.length > 1 && (
-          <label className="small phys-add-end">
-            ends at
-            <select
-              value={chain.bones[chain.bones.length - 1]}
-              onChange={(e) => {
-                const bones = full.slice(0, full.indexOf(e.target.value) + 1);
-                const next = { ...chain, bones };
-                // Between a chain and a single bone the numbers mean other things.
-                onChange(bones.length > 1 !== !jiggle ? suits(next) : next);
-              }}
-            >
-              {full.map((b, i) => (
-                <option key={b} value={b}>
-                  {b}
-                  {i === 0 ? " (jiggle only this bone)" : ""}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <button className="ghost small" onClick={onRemove}>
-          remove
-        </button>
+    <div className="pj">
+      <div className="pj-grid">
+        {list.map((s) => (
+          <PhysSlider key={s.key} label={s.label} hint={s.hint} min={s.min} max={s.max} step={s.step} unit={s.unit} value={valueOf(s)} onChange={(v) => onChange({ ...chain, [s.key]: v })} />
+        ))}
       </div>
-      {jiggle ? (
-        <>
-          <KindPicker key={chain.bones[0]} scope="jiggle" options={JIGGLES}
-            current={{ spring, damping, spring2, damping2, angle, sag, bounce, bounce_damping, bounce_max }}
-            onPick={set => onChange({ ...chain, ...set })} />
-          {sliders(SWAY)}
-          <label className="vfx-check small phys-opt">
-            <input type="checkbox" checked={split} onChange={(e) => onChange({ ...chain, spring2: e.target.checked ? chain.spring : null, damping2: e.target.checked ? chain.damping : null })} />
-            Different up and down than side to side
-          </label>
-          {split && sliders(SWAY2)}
-          {sliders(LEAN)}
-          <label className="vfx-check small phys-opt">
-            <input type="checkbox" checked={bouncing} onChange={(e) => onChange({ ...chain, bounce: e.target.checked ? 120 : 0, bounce_damping: chain.bounce_damping ?? 5, bounce_max: chain.bounce_max || 1 })} />
-            Bounce in place too (the whole part moves, not only turns)
-          </label>
-          {bouncing && sliders(BOUNCE)}
-        </>
-      ) : (
-        <>
-          <KindPicker key={chain.bones[0]} scope="chain" suggested={kindGuess(chain.bones)?.id}
-            options={KINDS.map(p => ({ ...p, set: { ...p.set, radius_tip: p.set.radius_tip ?? p.set.radius, collision: true } }))}
-            current={{ stiff_top, stiff_tip, gravity, bend, radius, radius_tip: radius_tip ?? radius, friction, collision }}
-            onPick={set => onChange({ ...chain, ...set })} />
-          {sliders(CHAIN.slice(0, 4))}
-          <label className="vfx-check small phys-opt">
-            <input type="checkbox" checked={collision} onChange={e => onChange({ ...chain, collision: e.target.checked })} />
-            Body collision
-          </label>
-          {collision && sliders(CHAIN.slice(4))}
-        </>
-      )}
-    </>
+      <label className="vfx-check">
+        <input type="checkbox" checked={split} onChange={(e) => onChange({ ...chain, spring2: e.target.checked ? chain.spring : null, damping2: e.target.checked ? chain.damping : null })} />
+        Different up and down than side to side
+      </label>
+      <label className="vfx-check">
+        <input type="checkbox" checked={bouncing} onChange={(e) => onChange({ ...chain, bounce: e.target.checked ? 120 : 0, bounce_damping: chain.bounce_damping ?? 5, bounce_max: chain.bounce_max || 1 })} />
+        Bounce in place too (the whole part moves, not only turns)
+      </label>
+    </div>
   );
 }

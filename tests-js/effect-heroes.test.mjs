@@ -32,7 +32,7 @@ test("the list narrows to what nothing in the game's files names", () => {
   const known = new Map([["a", { classes: [], plays: "alike", unnamed: true }], ["b", { classes: [], plays: "alike", unnamed: false }]]);
   const left = (more, about = known) => filterEffects(files, "", false, { unnamed: true, ...more }, about).map((f) => f.path);
   assert.deepEqual([left({}), left({ plays: "partly" }), left({}, null)], [["a"], [], []], "one that is not read is not said to be so");
-  assert.deepEqual([countUnnamed(["a", "b", "c"], known), countUnnamed(["a"], null)], [1, 0]);
+  assert.deepEqual([countUnnamed(["a", "b"], known), countUnnamed(["b"], known), countUnnamed(["a", "b", "c"], known), countUnnamed(["a"], null)], [1, 0, null, null], "no count before all is read");
 });
 
 test("a search finds all effects of a hero by the game's name, its code name and the one a mod gave it", () => {

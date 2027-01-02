@@ -37,18 +37,19 @@ function PartRow({ part, list, info, edit, find }: { part: Part; list: string; i
   return (
     <li className={`efx-part ${part.state}${isOff ? " gone" : ""}`}>
       <div className="efx-part-head">
-        <button className="efx-open" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <ChevronRight size={13} />
+        <button className="efx-open" aria-expanded={open} title={part.class} onClick={() => setOpen(!open)}>
+          <ChevronRight size={14} />
           <span>
             <b>{name}</b>
             {what && <span className="efx-what">{what}</span>}
-            {isNamed(part.class) && <span className="efx-class">{part.class}</span>}
           </span>
         </button>
         <span className="efx-part-acts">
-          <span className={"tag " + (isOff ? "" : state.tag)} title={isOff ? "You turned it off here" : state.hint}>
-            {isOff ? "off here" : state.text}
-          </span>
+          {(isOff || part.state !== "exact") && (
+            <span className={"tag " + (isOff ? "" : state.tag)} title={isOff ? "You turned it off here" : state.hint}>
+              {isOff ? "off here" : state.text}
+            </span>
+          )}
           {info.session != null && runs && (
             <span>
               {drawer && <SeenButtons shown={edit.shown} set={edit.setShown} at={String(part.index)} name={name} />}
@@ -59,7 +60,7 @@ function PartRow({ part, list, info, edit, find }: { part: Part; list: string; i
                 title={isOff ? "Turn it on again" : "Play without it. Only here: your mod stays as it is."}
                 onClick={() => edit.setOff(isOff ? edit.off.filter((o) => o.list !== list || o.index !== part.index) : [...edit.off, { system: 0, list, index: part.index }])}
               >
-                <Power size={13} />
+                <Power size={15} />
               </button>
             </span>
           )}
@@ -86,6 +87,7 @@ function PartRow({ part, list, info, edit, find }: { part: Part; list: string; i
       ))}
       {open && (
         <div className="efx-inside">
+          {isNamed(part.class) && <span className="efx-class">{part.class}</span>}
           <Settings settings={part.settings} textures={textures} />
           <button className="small-btn" onClick={() => find(part.class)}>
             <Search size={12} /> Effects that use this
@@ -96,7 +98,7 @@ function PartRow({ part, list, info, edit, find }: { part: Part; list: string; i
   );
 }
 
-export default function EffectParts({ info, note, edit, find }: { info: EffectInfo; /** How the tags go with the verdict. */ note: string | null; edit: Edit; find: (cls: string) => void }) {
+export default function EffectParts({ info, note, edit, find }: { info: EffectInfo; /** What makes the whole look otherwise than in the game. */ note: string | null; edit: Edit; find: (cls: string) => void }) {
   return (
     <>
       {note && <p className="muted small">{note}</p>}

@@ -1,8 +1,9 @@
 import type { Opened } from "./Browser";
-import { ago, fileName, mods, useHomeInfo } from "./Home";
+import { useModLabels } from "../lib/modLabel";
+import { ago, mods, useHomeInfo } from "./Home";
 import logoUrl from "../assets/logo.png";
 import { MENU, pageInfo, type PageId } from "../lib/pages";
-import { isGamePak, shortFolder } from "../lib/recent";
+import { shortFolder } from "../lib/recent";
 
 /** Home in the GMod theme: everything the app does, in one list over the backdrop. */
 export default function MainMenu({
@@ -22,7 +23,12 @@ export default function MainMenu({
   startTour: () => void;
   quit: () => void;
 }) {
-  const { recent, game, found, asking, card } = useHomeInfo(active, opened, epoch);
+  const { recent, game, found, asking } = useHomeInfo(active, opened, epoch);
+  // The open one is the first line of the menu.
+  const others = recent.filter((r) => r.path !== opened?.path).slice(0, 5);
+  const nameOf = useModLabels([...(opened ? [opened.path] : []), ...others.map((r) => r.path)]);
+  const dir = game?.dir ?? found?.dir ?? null;
+  const count = game?.dir ? game.paks.length : (found?.mods ?? 0);
   const item = (id: PageId) => {
     const p = pageInfo(id);
     return (
@@ -43,7 +49,7 @@ export default function MainMenu({
           <div className="mm-group">
             {opened && (
               <button className="mm-item" onClick={() => go("browser")} title={opened.path}>
-                Resume <span className="mm-file">{fileName(opened.path)}</span>
+                Resume <span className="mm-file">{nameOf(opened.path)}</span>
               </button>
             )}
             <button className="mm-item" onClick={() => openVpk()} title="Open a VPK (Ctrl+O)">
@@ -68,42 +74,30 @@ export default function MainMenu({
       </div>
 
       <aside className="mm-side">
-        <section className="mm-box">
-          <h2>Recent mods</h2>
-          {recent.length === 0 && <p className="mm-none">Mods you open show up here.</p>}
-          <div className="mm-recent">
-            {recent.map((r) => (
-              <button key={r.path} className={"mm-row" + (opened?.path === r.path ? " on" : "")} onClick={() => (opened?.path === r.path ? go("browser") : openVpk(r.path))} title={r.path}>
-                <b>
-                  {fileName(r.path)}
-                  {isGamePak(r.path) && " · the game's own"}
-                </b>
+        {others.length > 0 && (
+          <section className="mm-recent">
+            <h2>Recent mods</h2>
+            {others.map((r) => (
+              <button key={r.path} className="mm-row" onClick={() => openVpk(r.path)} title={r.path}>
+                <b>{nameOf(r.path)}</b>
                 <span>{shortFolder(r.path)}</span>
-                <i>{opened?.path === r.path ? "open now" : ago(r.at)}</i>
+                <i>{ago(r.at)}</i>
               </button>
             ))}
-          </div>
-        </section>
-        <section className="mm-box mm-state">
-          <p>
-            <span className={"dot" + (card.edits ? " warn" : "")} />
-            <b>{card.title}</b>
-            <span>{card.text}</span>
-          </p>
-          <p>
-            <span className={"dot" + (game?.dir ? (game.running ? " warn" : " on") : found?.dir ? " on" : "")} />
-            <b>{game?.dir ? (game.running ? "Deadlock is running" : "Ready to test") : found?.dir ? "Deadlock found" : "Deadlock not found yet"}</b>
-            <span>
-              {asking
-                ? "Checking…"
-                : game?.dir
-                  ? `${mods(game.paks.length)}${game.enabled ? "" : " · addons not enabled in gameinfo.gi"}`
-                  : found?.dir
-                    ? `${mods(found.mods)} · open one to change and test it`
-                    : "Found once a mod with the game's files is open."}
-            </span>
-          </p>
-        </section>
+          </section>
+        )}
+        <p className="mm-state" role="status">
+          <span className={"dot" + (!dir ? "" : game?.running || (game?.dir && !game.enabled) ? " warn" : " on")} />
+          {asking && !dir
+            ? "Looking for Deadlock…"
+            : !dir
+              ? "Deadlock was not found yet"
+              : game?.running
+                ? "Deadlock is running"
+                : game?.dir && !game.enabled
+                  ? "Deadlock does not load mods yet. Test in game sets that up."
+                  : `Deadlock found, ${count ? mods(count) : "no mods turned on"}`}
+        </p>
       </aside>
     </div>
   );

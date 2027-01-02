@@ -1,10 +1,12 @@
 // Asks for a name.
 import { useEffect, useState, type ReactNode } from "react";
+import { useFocusBack } from "../lib/dialog";
 import { refusalOf } from "./model";
 
 type Props = { title: string; text: string; start?: string; button: string; picture?: ReactNode; act: (name: string) => Promise<void>; close: () => void };
 
 export default function NameSheet({ title, text, start = "", button, picture, act, close }: Props) {
+  useFocusBack();
   const [name, setName] = useState(start);
   const [why, setWhy] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

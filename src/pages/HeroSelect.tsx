@@ -1,17 +1,26 @@
+import { useAbilityPictures } from "../lib/abilityNames";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FileUp, ImageUp, Type, Undo2 } from "lucide-react";
-import { useExternalEdits } from "../lib/edits";
-import { showError } from "../lib/call";
+import { Check, FileUp, ImageUp, Loader2, MoreHorizontal, Type, Undo2 } from "lucide-react";
+import { useExternalEdits, useModelSwaps } from "../lib/edits";
+import { call, showError } from "../lib/call";
+import { fetchOpening } from "../lib/backend";
+import ModelPreview from "../components/ModelPreview";
+import type { BoneConstraint } from "../types";
 import type { Font, Hero, HeroText, Picture } from "../lib/commands.gen";
 import { sizedTitle } from "../lib/titleSize";
 import { editCall } from "../lib/editCall";
-import { pickImage, recolorImages, replaceImages, stage } from "../lib/imageEdits";
-import { shapeNote } from "../lib/shapeNote";
-import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
+import { imageIn, pickImage, recolorImages, replaceImages } from "../lib/imageEdits";
+import { rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import { toast } from "../lib/toast";
-import ColorTool, { adjusted, isAdj, NO_ADJ, type Adj } from "../components/ColorTool";
-import GameTest from "../components/GameTest";
+import ColorTool from "../components/ColorTool";
+import { adjusted, isAdj, NO_ADJ, type Adj } from "../lib/adjust";
+import { openMenu } from "../components/ContextMenu";
+import FindBox from "../components/FindBox";
+import HeroPick from "../components/HeroPick";
+import Popover from "../components/Popover";
+import "./images.css";
+import "./hero-select.css";
 
 type Preview = { data_url: string; source_width: number; source_height: number };
 /** "title", "name", or the path of a picture. */
@@ -31,9 +40,30 @@ const ROLE: Record<string, string> = {
 const svgUrl = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 const isFiles = (e: React.DragEvent) => [...e.dataTransfer.types].includes("Files");
 
+/** The hero in 3D, as the mod has it, in the place where the game puts it. Without a word when it cannot be shown: nothing here is changed by it. */
+function Standing({ path, ver }: { path: string; ver: string }) {
+  const [sum, setSum] = useState<{ constraints?: BoneConstraint[] } | null>(null);
+  // Heroes that are only passed by on the way to another are not built.
+  const [wanted, setWanted] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setWanted(true), 350);
+    return () => clearTimeout(t);
+  }, []);
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true;
+    call("model_preview", { path }).then((s) => live && setSum(s as { constraints?: BoneConstraint[] }), () => {});
+    return () => {
+      live = false;
+    };
+  }, [wanted, path, ver]);
+  return <div className="hs-model">{wanted && <ModelPreview stage id={`${path} ${ver}`} load={() => call("model_preview_glb", { path })} opening={() => fetchOpening(path)} constraints={sum?.constraints} />}</div>;
+}
+
 /** One hero's page of the game's select screen: click a part to change it. */
 export default function HeroSelect({ active, epoch }: { active: boolean; epoch: number }) {
   const names = useHeroNames();
+  const abilityNames = useAbilityPictures(active, epoch);
   const [heroes, setHeroes] = useState<Hero[] | null>(null);
   const [err, setErr] = useState("");
   const [code, setCode] = useState("");
@@ -45,8 +75,8 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
   const [busy, setBusy] = useState("");
   const [ver, setVer] = useState(0);
   const [adj, setAdj] = useState<Adj>(NO_ADJ);
-  // Otherwise the new picture has its own outline.
-  const [oldShape, setOldShape] = useState(false);
+  /** The title being written, shown in its place before it is used. */
+  const [draft, setDraft] = useState("");
   const [shot, setShot] = useState<string | null>(null);
 
   const fresh = () => setVer((v) => v + 1);
@@ -55,6 +85,7 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
     if (!active || seen.current === epoch) return;
     seen.current = epoch;
     setHeroes(null);
+    setPics({});
     setErr("");
     editCall("select_heroes")
       .then((l) => {
@@ -68,6 +99,9 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, epoch]);
   useExternalEdits(fresh);
+  // The hero in 3D is built anew when its model was replaced.
+  const [swaps, setSwaps] = useState(0);
+  useModelSwaps(() => setSwaps((n) => n + 1));
 
   const hero = heroes?.find((h) => h.code === code) ?? null;
   const pic = (role: string) => hero?.pictures.find((p) => p.role === role) ?? null;
@@ -87,8 +121,13 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
     editCall("texture_edits")
       .then((l) => live && setEdited(new Set(l.map((x) => x.path))))
       .catch(() => {});
+    // A small one at once: the large one takes longer.
+    for (const { path } of hero.pictures.filter((p) => p.role === "background"))
+      editCall("preview_texture", { path, maxDim: 320 })
+        .then((p) => live && setPics((m) => (m[path] ? m : { ...m, [path]: p })))
+        .catch(() => {});
     for (const { path, role } of hero.pictures)
-      editCall("preview_texture", { path, maxDim: role === "background" ? 1280 : 320 })
+      editCall("preview_texture", { path, maxDim: role === "background" ? 1600 : 512 })
         .then((p) => live && setPics((m) => ({ ...m, [path]: p })))
         .catch(() => {});
     return () => {
@@ -123,12 +162,15 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
     }
   }
   const setTitle = (svg: string) => run("Changing…", () => editCall("hero_title_set", { code, svg }).then(() => "Title changed."));
-  const replace = (path: string, file: string, role = hero?.pictures.find((p) => p.path === path)?.role) =>
-    run("Rebuilding…", async () => {
-      const x = (await replaceImages([path], file, oldShape))[0];
+  async function replace(path: string, file: File) {
+    const role = hero?.pictures.find((p) => p.path === path)?.role ?? "";
+    await run("", async () => {
+      const x = (await replaceImages([path], file, () => ROLE[role] ?? "Picture", () => setBusy("Replacing…")))?.[0];
+      if (!x) return null;
       if (role === "ability" && x.transparent < 0.02) return "That picture has no see-through parts, so the game shows a solid square. Use a PNG with a transparent background.";
-      return `Replaced.${shapeNote(x)}`;
+      return `Replaced the ${(ROLE[role] ?? "picture").toLowerCase()}.`;
     });
+  }
   async function drop(e: React.DragEvent, to: Part) {
     e.preventDefault();
     setDropOn(null);
@@ -136,8 +178,22 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
     if (!f) return;
     setPart(to);
     if (to === "title") return /\.svg$/i.test(f.name) ? void setTitle(await f.text()) : toast("The title takes an SVG file.");
-    if (to !== "name") await stage(f).then((file) => replace(to, file), (er) => showError(er));
+    const file = imageIn(e.dataTransfer);
+    if (to !== "name") file ? await replace(to, file) : toast("Drop a picture: PNG, JPG or WebP.");
   }
+  // A copied picture goes on the picked part, as on Icons & HUD.
+  useEffect(() => {
+    if (!active || !current) return;
+    const paste = (e: ClipboardEvent) => {
+      const file = imageIn(e.clipboardData);
+      if (!file || busy || (e.target as HTMLElement).closest?.("input, textarea")) return;
+      e.preventDefault();
+      void replace(current.path, file);
+    };
+    window.addEventListener("paste", paste);
+    return () => window.removeEventListener("paste", paste);
+  });
+
   /** What makes something on the stage a part you can pick and drop on. */
   const bind = (id: Part, label: string) => ({
     className: `hs-part${part === id ? " on" : ""}${dropOn === id ? " drop" : ""}`,
@@ -164,7 +220,7 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
     const x = p.path === part && shot ? shot : pics[p.path]?.data_url;
     // The game draws ability icons in one color, through their transparency.
     if (x && p.role === "ability") return <span className="hs-icon" style={{ maskImage: `url("${x}")`, WebkitMaskImage: `url("${x}")` }} />;
-    return x ? <img src={x} alt="" draggable={false} /> : <span className="muted small">…</span>;
+    return x ? <img src={x} alt="" draggable={false} /> : <Loader2 size={16} className="spin muted" aria-label="Loading" />;
   };
 
   const background = pic("background");
@@ -173,87 +229,83 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
   const others = hero?.pictures.filter((p) => !["tile", "background", "ability"].includes(p.role)) ?? [];
   const changes = hero ? hero.pictures.filter((p) => edited.has(p.path)).length + Number(!!text?.title_edited) + Number(!!text?.name_edited) : 0;
 
-  if (err) return <div className="ui-page"><p className="vfx-err">{err}</p></div>;
-  if (!heroes) return <div className="ui-page"><p className="muted">Reading the heroes…</p></div>;
-  if (!hero) return <div className="ui-page"><p className="muted">No heroes found. Link the game VPK in the VPK Browser.</p></div>;
+  const say = (text: string) => (
+    <div className="empty-page">
+      <p className="muted">{text}</p>
+    </div>
+  );
+  if (err) return say(err);
+  if (!heroes) return say("Reading the heroes…");
+  if (!hero) return say("No heroes found. Link the game VPK in the VPK Browser.");
+  const title = part === "title" && draft ? draft : text?.title;
   return (
-    <div className="ui-page hs-page">
-      <div className="hs-bar">
-        <select aria-label="Hero" value={code} onChange={(e) => (setCode(e.target.value), rememberHero(e.target.value, names))}>
-          {heroes.map((h) => (
-            <option key={h.code} value={h.code}>
-              {heroLabel(h.code, names)}
-              {h.in_mod ? " · in your mod" : ""}
-            </option>
-          ))}
-        </select>
-        <span className="muted small">{changes ? `${changes} part${changes === 1 ? "" : "s"} changed` : "Click a part to change it, or drop a file on it."}</span>
-      </div>
-      <div className="ui-cols">
+    <div className="ip hs">
+      <div className="ip-main">
+        <div className="ip-top">
+          <HeroPick heroes={heroes.map((h) => ({ id: h.code, note: h.in_mod ? "in your mod" : undefined }))} value={code} onPick={(h) => h && (setCode(h), rememberHero(h, names))} />
+          <span className="muted small">{changes ? `${changes} part${changes === 1 ? "" : "s"} changed` : "Click a part to change it, or drop a picture on it."}</span>
+        </div>
         <div className="hs-mid">
           <div className="hs-stage">
             {background ? <button {...bind(background.path, "Background")} className={bind(background.path, "").className + " hs-bg"}>{img(background)}</button> : <div className="hs-bg muted small">This hero has no background picture.</div>}
-            <div className="hs-model">The 3D model stands here in the game</div>
+            {hero.model && <Standing key={hero.model} path={hero.model} ver={`${epoch} ${swaps}`} />}
             {tile && <button {...bind(tile.path, "Roster tile")} className={bind(tile.path, "").className + " hs-tile"}>{img(tile)}</button>}
             <button {...bind("name", "Name in lists")} className={bind("name", "").className + " hs-name"}>{text?.name ?? "…"}</button>
             {hero.titles.length > 0 && (
-              <button {...bind("title", "Title")} className={bind("title", "").className + " hs-title"}>{text?.title ? <img src={svgUrl(text.title)} alt={text.name ?? ""} draggable={false} /> : "Reading the title…"}</button>
+              <button {...bind("title", "Title")} className={bind("title", "").className + " hs-title"}>{title ? <img src={svgUrl(title)} alt={text?.name ?? ""} draggable={false} /> : "…"}</button>
             )}
             <div className="hs-abilities">
               {abilities.map((p, i) => (
-                <button key={p.path + i} {...bind(p.path, `Ability ${i + 1}`)}>{img(p)}</button>
+                <button key={p.path + i} {...bind(p.path, abilityNames.get(p.path) ?? `Ability ${i + 1}`)}>{img(p)}</button>
               ))}
             </div>
           </div>
-          <div className="sec-title">Also this hero's</div>
-          <div className="hs-others">
-            {others.map((p) => (
-              <div key={p.path}>
-                <button {...bind(p.path, ROLE[p.role])}>{img(p)}</button>
-                <span className="small muted">{ROLE[p.role]}</span>
-              </div>
-            ))}
-          </div>
         </div>
-        <aside className="img-side">
-          {part === "title" ? (
-            <TitleTool key={code} name={text?.name ?? ""} busy={busy} edited={!!text?.title_edited} onUse={setTitle} onReset={() => void run("", () => editCall("texture_revert", { paths: hero.titles }))} />
-          ) : part === "name" ? (
-            <NameTool key={code + (text?.name ?? "")} name={text?.name ?? ""} busy={!!busy} edited={!!text?.name_edited} onSet={(name) => void run("Renaming…", () => editCall("hero_name_set", { code, name }).then(() => (name ? `Called ${name} in every language.` : "Back to the old name.")))} />
-          ) : current ? (
-            <>
-              <div className="fd-name">{ROLE[current.role]}</div>
-              {shown && <div className="muted small">{shown.source_width}×{shown.source_height} in the game. A picture of this shape fills it as it is.</div>}
-              {current.role === "ability" && <div className="muted small">The game draws this in one color: only the shape of the see-through parts counts.</div>}
-              <div className="ui-acts">
-                <button className="primary" disabled={!!busy} onClick={() => void pickImage().then((f) => (f ? replace(current.path, f) : undefined))}>
-                  <ImageUp size={14} /> {busy || "Replace…"}
-                </button>
-                {edited.has(current.path) && (
-                  <button disabled={!!busy} onClick={() => void run("", () => editCall("texture_revert", { paths: [current.path] }))}>
-                    <Undo2 size={14} /> Original
-                  </button>
-                )}
-              </div>
-              <label className="small" title="For a picture without transparency of its own">
-                <input type="checkbox" checked={oldShape} onChange={(e) => setOldShape(e.target.checked)} /> cut it to the old picture's outline
-              </label>
-              <ColorTool adj={adj} setAdj={setAdj} busy={!!busy} onApply={() => void run("Recoloring…", () => recolorImages([current.path], adj).then(() => { setAdj(NO_ADJ); return "Recolored."; }))} />
-            </>
-          ) : null}
-          {edited.size > 0 && (
-            <div className="fd-test">
-              <div className="sec-title">Try it in game</div>
-              <GameTest refresh={ver} bare />
-            </div>
-          )}
-        </aside>
+        <div className="hs-others">
+          {others.map((p) => (
+            <button key={p.path} {...bind(p.path, ROLE[p.role])}>
+              <span className="hs-thumb">{img(p)}</span>
+              <small>{ROLE[p.role]}{edited.has(p.path) && <i className="ip-dot" title="You changed it" />}</small>
+            </button>
+          ))}
+        </div>
       </div>
+      <aside className="insp" key={part} aria-label="The picked part">
+        {part === "title" ? (
+          <TitleTool key={code} name={text?.name ?? ""} busy={busy} edited={!!text?.title_edited} onUse={setTitle} onDraft={setDraft} onReset={() => void run("", () => editCall("texture_revert", { paths: hero.titles }))} />
+        ) : part === "name" ? (
+          <NameTool key={code + (text?.name ?? "")} name={text?.name ?? ""} busy={!!busy} edited={!!text?.name_edited} onSet={(name) => void run("Renaming…", () => editCall("hero_name_set", { code, name }).then(() => (name ? `Called ${name} in every language.` : "Back to the old name.")))} />
+        ) : current ? (
+          <>
+            <div className="insp-pic">{img(current)}</div>
+            <div>
+              <h2>{abilityNames.get(current.path) ?? ROLE[current.role]}</h2>
+              <p className="muted small">{shown ? `${shown.source_width}×${shown.source_height}` : "\u00a0"}{edited.has(current.path) && ", changed"}</p>
+            </div>
+            <div className="insp-acts">
+              <button className="primary" disabled={!!busy} title="Or drop a picture on it, or paste one (Ctrl+V)" onClick={() => void pickImage().then((f) => (f ? replace(current.path, f) : undefined))}>
+                <ImageUp size={15} /> {busy || "Replace…"}
+              </button>
+              {edited.has(current.path) && (
+                <button className="icon-btn" disabled={!!busy} title="Back to the original" aria-label="Back to the original" onClick={() => void run("", () => editCall("texture_revert", { paths: [current.path] }))}>
+                  <Undo2 size={16} />
+                </button>
+              )}
+            </div>
+            {current.role === "ability" ? (
+              <p className="muted small">The game draws ability icons in one color: only the shape of the see-through parts counts.</p>
+            ) : (
+              <ColorTool adj={adj} setAdj={setAdj} busy={!!busy} onApply={() => void run("Recoloring…", () => recolorImages([current.path], adj).then(() => { setAdj(NO_ADJ); return "Recolored."; }))} />
+            )}
+          </>
+        ) : null}
+      </aside>
     </div>
   );
 }
 
-function TitleTool({ name, busy, edited, onUse, onReset }: { name: string; busy: string; edited: boolean; onUse: (svg: string) => Promise<void>; onReset: () => void }) {
+const same = (a: Font, b: Font | null) => a.path === b?.path && a.index === b.index;
+function TitleTool({ name, busy, edited, onUse, onDraft, onReset }: { name: string; busy: string; edited: boolean; onUse: (svg: string) => Promise<void>; /** What is being written, to show in its place. */ onDraft: (svg: string) => void; onReset: () => void }) {
   const [fonts, setFonts] = useState<Font[]>([]);
   const [find, setFind] = useState("");
   const [font, setFont] = useState<Font | null>(null);
@@ -266,11 +318,21 @@ function TitleTool({ name, busy, edited, onUse, onReset }: { name: string; busy:
   const svg = useMemo(() => sizedTitle(drawn, size, height), [drawn, size, height]);
   const [bad, setBad] = useState("");
   const words = typed ?? name.toUpperCase();
+  /** Something here was changed: until then the stage shows the title the hero has. */
+  const [touched, setTouched] = useState(false);
   useEffect(() => {
-    void editCall("title_fonts").then((l) => {
-      setFonts(l);
-      setFont((f) => f ?? l.find((x) => x.name === "Impact") ?? l[0] ?? null);
-    });
+    onDraft(touched ? svg : "");
+    return () => onDraft("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [svg, touched]);
+  useEffect(() => {
+    editCall("title_fonts").then(
+      (l) => {
+        setFonts(l);
+        setFont((f) => f ?? l.find((x) => x.name === "Impact") ?? l[0] ?? null);
+      },
+      (e) => setBad(`The fonts could not be read: ${e}`),
+    );
   }, []);
   useEffect(() => {
     if (!font || !words.trim()) return void setSvg("");
@@ -289,70 +351,68 @@ function TitleTool({ name, busy, edited, onUse, onReset }: { name: string; busy:
   const list = useMemo(() => fonts.filter((f) => f.name.toLowerCase().includes(find.toLowerCase())), [fonts, find]);
   async function pickFont() {
     const f = await open({ multiple: false, title: "Pick a font", filters: [{ name: "Font", extensions: ["ttf", "otf", "ttc"] }] });
-    if (typeof f === "string") setFont({ name: f.split(/[\\/]/).pop()!, path: f, index: 0 });
+    if (typeof f === "string") (setTouched(true), setFont({ name: f.split(/[\\/]/).pop()!, path: f, index: 0 }));
   }
   async function pickSvg() {
     const f = await open({ multiple: false, title: "Title picture", filters: [{ name: "SVG", extensions: ["svg"] }] });
     if (typeof f === "string") await editCall("svg_read", { path: f }).then(onUse, (e) => showError(e));
   }
+  const touch = <T,>(set: (v: T) => void) => (v: T) => (setTouched(true), set(v));
+  const slide = (label: string, value: number, set: (v: number) => void, min: number, max: number, step: number, home: number, unit: string, tip: string) => (
+    <label className="ct-slide" title={tip} onDoubleClick={() => set(home)}>
+      <span>{label}</span>
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => set(+e.target.value)} />
+      <em>{value}{unit}</em>
+    </label>
+  );
   return (
     <>
-      <div className="fd-name">Title</div>
-      <div className="ui-acts">
-        <button disabled={!!busy} onClick={() => void pickSvg()} title="Shapes only: turn text into outlines first">
-          <FileUp size={14} /> Use an SVG…
+      <div>
+        <h2>Title</h2>
+        <p className="muted small">The big name beside the hero</p>
+      </div>
+      <input aria-label="Title text" value={words} maxLength={40} onChange={(e) => touch(setTyped)(e.target.value)} />
+      <Popover className="hs-font" panel="hs-fonts" label={<><Type size={15} /> <span>{font?.name ?? "Reading the fonts…"}</span></>}>
+        {(close) => (
+          <>
+            <FindBox label="Find a font" placeholder="Find a font" value={find} onChange={setFind} />
+            <div className="pa-list">
+              {!fonts.length && <p className="muted small">Reading the fonts on this computer. This can take a while…</p>}
+              {list.map((f) => (
+                <button key={f.path + f.index} className="pick-row" aria-pressed={same(f, font)} onClick={() => (touch(setFont)(f), close())}>
+                  <span className="pick-tick">{same(f, font) && <Check size={15} />}</span>
+                  <span>{f.name}</span>
+                </button>
+              ))}
+            </div>
+            <button onClick={() => void pickFont().then(close)}>From a file…</button>
+          </>
+        )}
+      </Popover>
+      <div className="ct">
+        {slide("Size", size, touch(setSize), 25, 100, 1, 100, "%", "100% fills the space the game has for the title. Double-click for 100%.")}
+        {slide("Height", height, touch(setHeight), 50, 250, 5, 100, "%", "Stretches the letters. Taller letters make a long name look bigger. Double-click for 100%.")}
+        {slide("Spacing", spacing, touch(setSpacing), -10, 40, 1, 0, "", "Space between the letters. Double-click for none.")}
+        <label className="ct-slide">
+          <span>Color</span>
+          <input type="color" value={color} onChange={(e) => touch(setColor)(e.target.value)} />
+        </label>
+      </div>
+      {bad && <p className="vfx-err small">{bad}</p>}
+      <div className="insp-acts">
+        <button className="primary" disabled={!svg || !!busy} onClick={() => void onUse(svg).then(() => setTouched(false))}>
+          {busy || "Use this title"}
         </button>
         {edited && (
-          <button disabled={!!busy} onClick={onReset}>
-            <Undo2 size={14} /> Original
+          <button className="icon-btn" disabled={!!busy} title="Back to the original" aria-label="Back to the original" onClick={() => (setTouched(false), onReset())}>
+            <Undo2 size={16} />
           </button>
         )}
+        <button className="icon-btn" title="More" aria-label="More" aria-haspopup="menu" onClick={(e) => openMenu(e, [{ label: "Use an SVG file…", icon: FileUp, off: !!busy, run: () => void pickSvg() }])}>
+          <MoreHorizontal size={16} />
+        </button>
       </div>
-      <div className="ui-color">
-        <div className="sec-title">
-          <Type size={13} /> Or write it
-        </div>
-        <div className="hs-draw">{svg ? <img src={svgUrl(svg)} alt={words} /> : <span className={"small " + (bad ? "vfx-err" : "muted")}>{bad || (fonts.length ? "Drawing your title…" : "Reading the fonts on this computer. This can take a while…")}</span>}</div>
-        <input aria-label="Title text" value={words} maxLength={40} onChange={(e) => setTyped(e.target.value)} />
-        <input aria-label="Find a font" placeholder="Find a font" value={find} onChange={(e) => setFind(e.target.value)} />
-        <select aria-label="Font" size={6} value={font ? `${font.path}|${font.index}` : ""} onChange={(e) => setFont(fonts.find((f) => `${f.path}|${f.index}` === e.target.value) ?? null)}>
-          {!fonts.length && <option disabled>Reading the fonts…</option>}
-          {font && !fonts.includes(font) && <option value={`${font.path}|${font.index}`}>{font.name}</option>}
-          {list.map((f) => (
-            <option key={f.path + f.index} value={`${f.path}|${f.index}`}>
-              {f.name}
-            </option>
-          ))}
-        </select>
-        <button className="ghost" onClick={() => void pickFont()}>Font file…</button>
-        <label className="ui-slide" title="100% fills the space the game has for the title. Double-click for 100%.">
-          <span>Size</span>
-          <input type="range" min={25} max={100} value={size} onChange={(e) => setSize(+e.target.value)} onDoubleClick={() => setSize(100)} />
-          <em>{size}%</em>
-        </label>
-        <label className="ui-slide" title="Stretches the letters. Taller letters make a long name look bigger. Double-click for 100%.">
-          <span>Height</span>
-          <input type="range" min={50} max={250} step={5} value={height} onChange={(e) => setHeight(+e.target.value)} onDoubleClick={() => setHeight(100)} />
-          <em>{height}%</em>
-        </label>
-        <label className="ui-slide">
-          <span>Spacing</span>
-          <input type="range" min={-10} max={40} value={spacing} onChange={(e) => setSpacing(+e.target.value)} />
-          <em>{spacing}</em>
-        </label>
-        <label className="ui-slide">
-          <span>Color</span>
-          <input type="color" value={color} onChange={(e) => setColor(e.target.value)} />
-          <em />
-        </label>
-        <div className="ui-acts">
-          <button className="primary" disabled={!svg || !!busy} onClick={() => void onUse(svg)}>
-            {busy || "Use this title"}
-          </button>
-        </div>
-        <p className="muted small">Players see this in English, German, Czech, Indonesian, Thai and Japanese. In other languages the game writes the hero's name, so change that too.</p>
-        <p className="muted small">The game's own titles are white. Check that a font's license lets you share it in a mod.</p>
-      </div>
+      <p className="muted small">Seen in English, German, Czech, Indonesian, Thai and Japanese. Other languages show the hero's name instead: click it to change that too. Check that a font's license lets you share it in a mod.</p>
     </>
   );
 }
@@ -364,23 +424,25 @@ function NameTool({ name, busy, edited, onSet }: { name: string; busy: boolean; 
       className="hs-form"
       onSubmit={(e) => {
         e.preventDefault();
-        onSet(v);
+        onSet(v.trim());
       }}
     >
-      <div className="fd-name">Name in lists</div>
+      <div>
+        <h2>Name in lists</h2>
+        <p className="muted small">Also used by search and sorting, in every language</p>
+      </div>
       <input aria-label="Hero name" value={v} maxLength={40} onChange={(e) => setV(e.target.value)} />
-      <div className="ui-acts">
+      <div className="insp-acts">
         <button className="primary" disabled={busy || !v.trim() || v.trim() === name}>
           Rename
         </button>
         {edited && (
-          <button type="button" disabled={busy} onClick={() => onSet(null)}>
-            <Undo2 size={14} /> Original
+          <button type="button" className="icon-btn" disabled={busy} title="Back to the original" aria-label="Back to the original" onClick={() => onSet(null)}>
+            <Undo2 size={16} />
           </button>
         )}
       </div>
-      <p className="muted small">Changes the name, search and sorting in every language. The big title is a picture: change that too.</p>
-      <p className="muted small">The game keeps all names in one file per language, so only one installed mod can rename heroes.</p>
+      <p className="muted small">The big title is a picture: change that too. The game keeps all names in one file per language, so only one installed mod can rename heroes.</p>
     </form>
   );
 }

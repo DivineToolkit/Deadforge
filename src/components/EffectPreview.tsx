@@ -55,6 +55,8 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
   now.current = { playing, compare, zoom };
   /** The one that was turned last; the other looks from the same place. */
   const lead = useRef<"before" | "after">("before");
+  /** The view is the person's own. */
+  const turned = useRef(false);
   const visible = useRef(false);
   const [stale, setStale] = useState(false);
 
@@ -152,6 +154,7 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
     setRefused(null);
     if (!plan) return;
     lead.current = "before";
+    turned.current = false;
     void (async () => {
       const info = await s.before.open(plan, "before", () => null);
       if (!live || !info) return;
@@ -159,7 +162,13 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
       note(0, noteOf(info));
       setState({ path: plan.path, dealt: info.table.state !== "missing" });
       const ground = await s.before.ground().catch(() => "dark" as const);
-      if (live) [s.before, s.after].forEach((x) => x.scene.backdrop(ground));
+      if (!live) return;
+      [s.before, s.after].forEach((x) => x.scene.backdrop(ground));
+      // Unless it was turned meanwhile.
+      if (!turned.current) {
+        s.before.face();
+        s.before.scene.nearer(now.current.zoom);
+      }
     })().catch((e) => live && setFault(text(e)));
     return () => void (live = false);
   }, [plan]);
@@ -219,7 +228,7 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
     const s = sides.current;
     if (!s?.before.probe) return;
     lead.current = "before";
-    s.before.scene.aim(s.before.probe);
+    s.before.face();
     s.before.scene.nearer(zoom);
   };
   const loading = near && !state && !fault;
@@ -231,12 +240,12 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
       ref={wrap}
       onDoubleClick={aim}
       // The wheel moves the page.
-      onWheelCapture={(e) => e.stopPropagation()}
+      onWheelCapture={(e) => ((turned.current = true), e.stopPropagation())}
     >
-      <div className={"fx-side" + (compare ? "" : " off")} ref={hosts[0]} onPointerDownCapture={() => (lead.current = "before")}>
+      <div className={"fx-side" + (compare ? "" : " off")} ref={hosts[0]} onPointerDownCapture={() => ((lead.current = "before"), (turned.current = true))}>
         {!fault && !refused && lines[0] && <span className="fx-msg">{lines[0]}</span>}
       </div>
-      <div className="fx-side" ref={hosts[1]} onPointerDownCapture={() => (lead.current = "after")}>
+      <div className="fx-side" ref={hosts[1]} onPointerDownCapture={() => ((lead.current = "after"), (turned.current = true))}>
         {state && !fault && !refused && after && !(compare && lines[0] === after) && <span className="fx-msg">{after}</span>}
       </div>
       {loading && <span className="fx-msg">Reading the effect and its textures…</span>}

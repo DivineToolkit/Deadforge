@@ -1,5 +1,6 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import Browser, { type Opened, type OpenRequest } from "./pages/Browser";
+import { Loader2 } from "lucide-react";
+import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import Browser, { recentVpks, type Opened, type OpenRequest } from "./pages/Browser";
 import Home from "./pages/Home";
 import MainMenu from "./pages/MainMenu";
 import logoUrl from "./assets/logo.png";
@@ -10,7 +11,7 @@ import Images from "./pages/Images";
 import HeroSelect from "./pages/HeroSelect";
 import Physics from "./pages/Physics";
 import Extractor from "./pages/Extractor";
-import Settings from "./pages/Settings";
+import Settings, { type SettingsTab } from "./pages/Settings";
 import Library from "./pages/Library";
 import Tour from "./components/Tour";
 import Safe from "./components/Safe";
@@ -18,10 +19,13 @@ import { OnPage } from "./lib/onPage";
 import Snow, { THEME_PARTICLES } from "./components/Snow";
 import Ritoshark from "./components/Ritoshark";
 import Welcome from "./components/Welcome";
-import EditBar from "./components/EditBar";
+import TopBar from "./components/TopBar";
 import JobBar from "./components/JobBar";
 import AskBox, { Unasked } from "./components/AskBox";
+import ModDrop from "./components/ModDrop";
+import FrameDialog from "./components/FrameDialog";
 import ContextMenu from "./components/ContextMenu";
+import OpenedBefore from "./components/OpenedBefore";
 import SideTools from "./components/SideTools";
 import Backdrop from "./components/Backdrop";
 import BottomBar from "./components/BottomBar";
@@ -30,8 +34,7 @@ import { beginCache, useCache } from "./lib/gameCache";
 import { askNow, leaveMod, notifyMod } from "./lib/edits";
 import { editCall } from "./lib/editCall";
 import { toast } from "./lib/toast";
-import { fileCount } from "./components/fileTypes";
-import { isGamePak, movedTo } from "./lib/recent";
+import { movedTo } from "./lib/recent";
 import { PAGES, pageInfo, type PageId } from "./lib/pages";
 import { getSettings, GMOD, memory, remember, setSettings, useSettings } from "./lib/settings";
 // three.js is big; only the viewer window and the Effects page need it.
@@ -51,12 +54,19 @@ function isViewerWindow() {
 }
 const VIEWER = isViewerWindow();
 
+/** In the middle of a page whose code is still loading. */
+const Opening = ({ what }: { what: string }) => (
+  <div className="opening-page muted" role="status">
+    <Loader2 size={22} className="spin" />
+    {what}
+  </div>
+);
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
 export default function App() {
   if (VIEWER)
     return (
-      <Suspense fallback={<p className="muted">Opening the model viewer: loading the 3D parts of the app…</p>}>
+      <Suspense fallback={<Opening what="Opening the model viewer…" />}>
         <ViewerWindow />
       </Suspense>
     );
@@ -87,8 +97,11 @@ function MainApp() {
   const [opened, setOpened] = useState<Opened | null>(null);
   const [visited, setVisited] = useState<Set<PageId>>(new Set(["home", "browser"]));
   const current = pageInfo(page);
+  /** The page of Settings that something else than its own menu leads to. */
+  const [settingsAt, setSettingsAt] = useState<{ tab: SettingsTab; n: number }>();
   const go = (id: PageId) => {
     setPage(id);
+    setSettingsAt(undefined);
     remember({ page: id });
     setVisited((v) => (v.has(id) ? v : new Set(v).add(id)));
   };
@@ -130,6 +143,7 @@ function MainApp() {
     const key = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "o") {
         e.preventDefault();
+        setWelcoming(false);
         openRef.current();
       }
     };
@@ -181,7 +195,7 @@ function MainApp() {
 
   const toCache = () => {
     go("settings");
-    setTimeout(() => document.getElementById("game-cache")?.scrollIntoView({ behavior: "smooth", block: "center" }), 100);
+    setSettingsAt((a) => ({ tab: "cache", n: (a?.n ?? 0) + 1 }));
   };
 
   return (
@@ -199,50 +213,33 @@ function MainApp() {
               Deadforge
             </span>
           </div>
-          {PAGES.map((p) => (
-            <button
-              key={p.id}
-              data-tour={p.id}
-              className={"nav" + (p.id === page ? " active" : "")}
-              onClick={() => go(p.id)}
-              title={p.needsVpk && !opened ? "Open a VPK first" : p.hint}
-            >
-              <p.icon className="nav-icon" size={16} strokeWidth={2} />
-              <span className="nav-label">{p.label}</span>
-              <span className="nav-hint">{p.hint}</span>
-            </button>
+          {PAGES.map((p, i) => (
+            <Fragment key={p.id}>
+              {p.group && p.group !== PAGES[i - 1]?.group && <div className="nav-group">{p.group}</div>}
+              <button
+                data-tour={p.id}
+                className={"nav" + (p.id === page ? " active" : "") + (p.id === "settings" ? " nav-last" : "") + (p.needsVpk && !opened ? " later" : "")}
+                aria-current={p.id === page ? "page" : undefined}
+                onClick={() => go(p.id)}
+                title={`${p.label}: ${p.hint[0].toLowerCase()}${p.hint.slice(1)}${p.needsVpk && !opened ? ". Open a mod first" : ""}`}
+              >
+                <p.icon className="nav-icon" size={16} strokeWidth={2} />
+                <span className="nav-label">{p.label}</span>
+              </button>
+            </Fragment>
           ))}
-          <Safe line="The tools in this bar stopped working. Ctrl+O still opens a mod.">
-            <SideTools opened={opened} epoch={epoch} openVpk={openHere} />
+          <Safe line="The links in this bar stopped working.">
+            <SideTools />
           </Safe>
           <Safe line="The loading status stopped working. Loading goes on; Settings shows it too.">
             <CacheStatus onClick={toCache} />
           </Safe>
-          <div className="side-foot" data-tour="opened">
-            <div className="side-foot-title">
-              <span className={"dot" + (opened ? " on" : "")} />
-              Opened mod
-            </div>
-            {opened ? (
-              <>
-                <div className="side-foot-name" title={opened.path}>
-                  {fileName(opened.path)}
-                </div>
-                <div className="muted small">
-                  {fileCount(opened.files)}
-                  {opened.game ? " · game linked" : isGamePak(opened.path) ? " · the game's own" : " · no game VPK"}
-                </div>
-              </>
-            ) : (
-              <div className="muted small">None yet.</div>
-            )}
-          </div>
         </nav>
       )}
       <main className={"content" + (gmod && page !== "home" ? " paged" : "")}>
         {/* Save, Ctrl+S and the short messages go with it. Closing still asks, from the window itself. */}
-        <Safe line="The Save and Undo bar stopped working. Press Reopen, or close Deadforge and choose Save when it asks: only saved changes come back.">
-          <EditBar epoch={epoch} opened={opened != null} />
+        <Safe line="The bar with Save and Undo stopped working. Press Reopen, or close Deadforge and choose Save when it asks: only saved changes come back.">
+          <TopBar opened={opened} epoch={epoch} openVpk={openHere} plain={gmod && page === "home"} />
         </Safe>
         {/* Pages stay mounted so switching tabs keeps their state. */}
         <div className="page" hidden={page !== "home"}>
@@ -250,7 +247,7 @@ function MainApp() {
             {gmod ? (
               <MainMenu active={page === "home"} opened={opened} epoch={epoch} go={go} startTour={tour} quit={() => void quit()} openVpk={openHere} />
             ) : (
-              <Home active={page === "home"} opened={opened} epoch={epoch} go={go} startTour={tour} openVpk={openHere} />
+              <Home active={page === "home"} opened={opened} epoch={epoch} go={go} openVpk={openHere} />
             )}
           </Safe>
         </div>
@@ -296,7 +293,7 @@ function MainApp() {
         {visited.has("effects") && (
           <div className="page" hidden={page !== "effects"}>
             <Safe>
-              <Suspense fallback={<p className="muted">Opening the Effects page: loading the 3D preview. This takes a moment the first time…</p>}>
+              <Suspense fallback={<Opening what="Opening the effects…" />}>
                 <Effects active={page === "effects"} epoch={epoch} />
               </Suspense>
             </Safe>
@@ -346,11 +343,13 @@ function MainApp() {
         {current.needsVpk && !opened && (
           <div className="empty-page">
             <div className="empty-card">
+              <current.icon size={38} strokeWidth={1.6} />
               <h1>{current.label}</h1>
-              <p>{current.hint}. First open the mod you want to change.</p>
-              <button className="primary" onClick={() => openHere()}>
-                Open VPK…
+              <p>{current.hint}. Open the mod you want to change first.</p>
+              <button className="primary big" onClick={() => openHere()}>
+                Open a mod…
               </button>
+              <OpenedBefore recent={recentVpks().slice(0, 5)} open={openHere} />
             </div>
           </div>
         )}
@@ -368,9 +367,9 @@ function MainApp() {
           </div>
         )}
         {page === "settings" && (
-          <div className="page scrolls">
+          <div className="page">
             <Safe>
-              <Settings startTour={tour} />
+              <Settings startTour={tour} at={settingsAt} />
             </Safe>
           </div>
         )}
@@ -380,7 +379,7 @@ function MainApp() {
       </main>
       {gmod && (
         <Safe float line="The bar at the bottom stopped working. Ctrl+O still opens a mod.">
-          <BottomBar page={page} go={go} opened={opened} epoch={epoch} openVpk={openHere} toCache={toCache} />
+          <BottomBar page={page} go={go} opened={opened} toCache={toCache} />
         </Safe>
       )}
       {asking && (
@@ -406,6 +405,10 @@ function MainApp() {
       <Safe float line="A question could not be shown, so it was closed and nothing was done. Press Reopen and try again." instead={<Unasked />}>
         <AskBox />
       </Safe>
+      <Safe float line="The window to fit a picture stopped working. Press Reopen and try again.">
+        <FrameDialog />
+      </Safe>
+      <ModDrop onDrop={() => go("mods")} />
     </div>
   );
 }

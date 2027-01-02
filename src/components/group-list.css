@@ -25,85 +25,33 @@
 
 .find { flex: none; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 6px 0 11px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--field); color: var(--muted); }
 .find:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(var(--accent-rgb), .3); }
-.shell .find input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; box-shadow: none; outline: none; font-size: 13.5px; color: var(--text); }
-.shell .find button { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; background: none; box-shadow: none; color: var(--muted); }
-.shell .find button:hover { color: var(--text); }
+:is(.shell, .vw) .find input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; box-shadow: none; outline: none; font-size: 13.5px; color: var(--text); }
+:is(.shell, .vw) .find button { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; background: none; box-shadow: none; color: var(--muted); }
+:is(.shell, .vw) .find button:hover { color: var(--text); }
 .find svg { flex: none; }
 html[data-corners="sharp"] .find { border-radius: 3px; }
 
 /* Which part of a list is shown. */
 .list-tabs { flex: none; display: flex; gap: 4px; }
-.shell .list-tabs button { flex: 1; min-width: 0; height: 30px; padding: 0 4px; border: 1px solid transparent; background: none; box-shadow: none; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.shell .list-tabs button { flex: 1 1 auto; min-width: 0; height: 30px; padding: 0 4px; border: 1px solid transparent; background: none; box-shadow: none; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 .shell .list-tabs button:hover { color: var(--text); background: var(--hover); }
 .shell .list-tabs button.on { background: var(--sel); color: var(--text); border-color: rgba(var(--accent-rgb), .55); }
 .gl-none { padding: 10px; margin: 0; }
 
-/* Physics: the model, its parts, and the picked part beside the preview. */
-.phys-chosen { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--field); }
-.phys-chosen span { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.phys-chosen small { color: var(--muted); font-size: 11.5px; }
-.phys-chosen b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; text-transform: capitalize; }
-.phys-choose { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
-.phys-choose .gl { margin: 0 -12px -12px; }
-.phys-choose-head { display: flex; align-items: center; justify-content: space-between; min-height: 28px; }
-.phys-choose-head h2 { margin: 0; font-size: 15px; }
-.phys-parts { flex: 1; min-height: 0; overflow: auto; margin: 0 -12px -12px; padding: 0 12px 12px; display: flex; flex-direction: column; gap: 10px; }
-.ppg { flex: none; }
-.ppg-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding-right: 8px; background: var(--panel); }
-.shell .ppg-head > button:first-child { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 2px; border: 0; background: none; box-shadow: none; color: var(--text); text-align: left; font-size: 13.5px; }
-.ppg-head svg { flex: none; color: var(--muted); }
-.ppg-head svg.open { transform: rotate(90deg); }
-.ppg-parts { display: flex; flex-direction: column; gap: 4px; }
-.shell .pp { flex: none; display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); box-shadow: none; }
-.shell .pp:hover { background: var(--hover); }
-.shell .pp.on { background: var(--sel); border-color: var(--accent); }
-.pp.off .pp-name > span { color: var(--muted); }
-.shell .pp-name { flex: 1; min-width: 0; min-height: 40px; display: flex; flex-direction: column; justify-content: center; align-items: stretch; padding: 0; border: 0; background: none; box-shadow: none; color: var(--text); text-align: left; font-weight: 500; transform: none; }
-.pp-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; line-height: 18px; }
-.pp-name small { color: var(--muted); font-size: 12px; line-height: 15px; }
-.pp-name em { font-style: normal; color: var(--lilac); }
-.shell .pp-add { width: 100%; border-style: dashed; color: var(--text); }
-.pp-add svg { flex: none; color: var(--icon); }
-.shell .pp-switch { flex: none; position: relative; width: 38px; height: 24px; padding: 0; border: 0; background: none; box-shadow: none; transform: none; }
-.pp-switch::before { content: ""; position: absolute; inset: 2px 0; border-radius: 999px; background: var(--raised); border: 1px solid var(--line-strong); }
+/* A small switch. */
+.shell .pp-switch { flex: none; position: relative; width: 32px; height: 24px; padding: 0; border: 0; background: none; box-shadow: none; transform: none; }
+.pp-switch::before { content: ""; position: absolute; inset: 3px 0; border-radius: 999px; background: var(--raised); border: 1px solid var(--line-strong); }
 .pp-switch.on::before { background: var(--accent); border-color: var(--accent); }
-.pp-switch.some::before { opacity: .55; }
-.pp-switch i { position: absolute; top: 5px; left: 4px; width: 14px; height: 14px; border-radius: 50%; background: var(--text-3); transition: left var(--t-fast); }
-.pp-switch.on i { left: 20px; background: #fff; }
-.pp-switch.some i { left: 12px; }
-.phys-side { width: 330px; flex: none; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--panel); }
-.phys-side .phys-edit { flex: 1; min-height: 0; overflow: auto; padding: 14px; }
-.phys-side .phys-edit h2 { flex: 1 1 100%; margin: 0; font-size: 17px; overflow-wrap: anywhere; }
-.phys-side .phys-actions { flex: none; flex-direction: column; align-items: stretch; gap: 7px; padding: 12px 14px; border-top: 1px solid var(--line); }
-.phys-side .phys-actions button { justify-content: center; min-height: 32px; }
-.shell .phys-spread { width: 100%; display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 32px; margin: 4px 0 8px; font-size: 13px; }
-.phys-side .phys-presets, .phys-side .phys-presets label { width: 100%; }
-.phys-side .phys-presets select { flex: 1; width: auto; min-width: 0; }
-.phys-hint { display: grid; justify-items: center; gap: 8px; padding: 36px 14px; text-align: center; color: var(--muted); }
-.phys-hint p { margin: 0; }
-.phys-hint svg { color: var(--icon); }
-.ps { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 2px 6px; padding: 9px 0; }
-.ps + .ps { border-top: 1px solid var(--line); }
+.pp-switch i { position: absolute; top: 6px; left: 4px; width: 12px; height: 12px; border-radius: 50%; background: var(--text-3); transition: left var(--t-fast); }
+.pp-switch.on i { left: 16px; background: #fff; }
+/* A value with its slider. */
+.ps { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 2px 6px; padding: 4px 0; }
 .ps label { font-size: 13.5px; }
 .ps input[type="range"] { grid-column: 1 / -1; width: 100%; height: 22px; padding: 0; }
 .ps-num { display: inline-flex; align-items: center; gap: 3px; color: var(--muted); font-size: 12.5px; }
 .shell .ps-num input { width: 54px; height: 26px; padding: 0 6px; text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; }
 .shell .ps-own { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; background: none; box-shadow: none; color: var(--muted); }
 .ps-own:disabled { opacity: .25; }
-.ps-hint { grid-column: 1 / -1; margin: 0; font-size: 12px; line-height: 1.35; color: var(--muted); }
-@media (max-width: 1250px) { .phys-list { width: 270px; } .phys-side { width: 290px; } }
-/* No room for three columns: the picked part goes below the preview. */
-@media (max-width: 1060px) {
-  .shell .phys { display: grid; grid-template: minmax(0, 11fr) minmax(0, 9fr) / 250px minmax(0, 1fr); }
-  .shell .phys-list { width: auto; grid-row: 1 / 3; }
-  .shell .phys-main:last-child { grid-row: 1 / 3; }
-  .shell .phys-main { padding: 8px 10px; }
-  .shell .phys-stage { min-height: 150px; }
-  .shell .phys-side { width: auto; border-left: 0; border-top: 1px solid var(--line); }
-  .shell .phys-side .phys-actions { flex-flow: row wrap; padding: 8px 10px; }
-  .shell .phys-hint { padding: 12px; }
-}
-
 /* A box to tick at the start of a row, and at the end of a group's head. */
 .gl-tick { flex: none; display: grid; place-items: center; width: 28px; height: 36px; margin-left: -8px; }
 .gl-head .gl-tick { margin: 0 -4px 0 0; }
@@ -131,36 +79,15 @@ html[data-corners="sharp"] .find { border-radius: 3px; }
 .pane-grip:hover::after, .pane-grip:active::after { opacity: 1; }
 .pane-grip:focus-visible { outline: none; }
 .pane-grip:focus-visible::after { opacity: 1; }
-@media (min-width: 1061px) { .shell .pane.paned { width: min(var(--pane), 45vw); } }
-/* The physics page has no room to give there. */
-@media (max-width: 1060px) { .pane-grip { display: none; } }
+/* Its size is read right after it is set; with reduced motion every change would take a frame. */
+.pane { transition: none !important; }
+/* --usual: the width before any drag. --beside: what stands beside the list, with the room its preview keeps. */
+@media (min-width: 1061px) { .shell .pane.paned { width: min(var(--pane), 45vw, max(var(--usual, 240px), 100% - var(--beside, 0px))); } }
+@media (max-width: 1060px) { .pane-grip:not(.up) { display: none; } }
 
 /* What is done with the ticked effects. */
-.vfx-batch { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 9px; border: 1px solid var(--accent); border-radius: 9px; background: var(--panel-2); }
-.vfx-batch-head { flex: 1 1 100%; display: flex; align-items: center; justify-content: space-between; }
-.vfx-batch > button { flex: 1; min-height: 32px; white-space: nowrap; }
-.vfx-batch .primary { flex: 1 1 100%; }
-.vfx-batch p { flex: 1 1 100%; margin: 0; }
 
 /* The parts of an effect. */
-.vfx-parts-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-.vfx-parts-head .muted { flex: 1; }
-.vfx-parts ul { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow: auto; }
-.vfx-parts li { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 6px; border-radius: 7px; }
-.vfx-parts li:hover { background: var(--hover); }
-.vfx-parts li.off label span { color: var(--muted); }
-.vfx-parts label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; min-height: 36px; cursor: pointer; font-size: 13.5px; }
-.vfx-parts label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.vfx-parts label span::first-letter { text-transform: uppercase; }
-
-.pp-tick { flex: none; display: grid; place-items: center; width: 28px; height: 40px; margin: 0 -6px 0 -8px; cursor: pointer; }
-.pp-tick input { width: 17px; height: 17px; }
 .ps em { font-style: normal; font-size: 12px; color: var(--lilac); }
 
 /* The rows hold a tick, colors and a star beside the name. */
-.shell .vfx > .vfx-list { width: 320px; flex: none; }
-.shell .vfx > .vfx-list.paned { width: min(var(--pane), 45vw); }
-@media (max-width: 1060px) {
-  .shell .vfx > .vfx-list { width: 270px; }
-  .vfx-list .gl-row .swatches { display: none; }
-}

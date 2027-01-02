@@ -23,13 +23,13 @@ function Axis({ label, title, value, set }: { label: string; title: string; valu
 function PointFields({ row, hero, unstarted, set }: { row: PointRow; hero: boolean; unstarted: boolean; set: (at: Vec3 | null) => void }) {
   const names = [...new Set(row.classes.map(plainName))];
   return (
-    <li className="efx-point">
+    <li className="efx-point" title={names.length ? `${row.point ? "Read by" : "Read while it plays by"}: ${names.join(", ")}` : undefined}>
       <div className="efx-point-head">
         <b>Control point {row.point}</b>
         {row.point === 0 ? <span className="muted">where the effect stands</span> : <span className="muted">{row.is_place && row.is_value ? "a place and numbers" : row.is_value ? "numbers or a color" : "a place"}</span>}
         {row.byHand && (
           <button className="efx-mini" aria-label={`Reset control point ${row.point}`} title="Back to where it was" onClick={() => set(null)}>
-            <RotateCcw size={13} />
+            <RotateCcw size={15} />
           </button>
         )}
       </div>
@@ -48,7 +48,6 @@ function PointFields({ row, hero, unstarted, set }: { row: PointRow; hero: boole
               </button>
             </>
           )}
-          {names.length > 0 && ` ${row.point ? "Read by" : "Read while it plays by"}: ${names.join(", ")}.`}
       </p>
     </li>
   );
@@ -65,7 +64,7 @@ export default function EffectPoints({ info, hand, setHand }: { info: Playable; 
       <h3>
         Control points <span className="muted">{info.points.length}</span>
       </h3>
-      <p className="muted small">{info.points.length ? "The effect reads these. Type their places, or drag the marks in the picture." : "It reads no other point than its own. You can still move the effect, or add a point."}</p>
+      <p className="muted small">{info.points.length ? "Type a place, or drag the marks in the picture." : "It reads only its own place."}</p>
       <ul>
         {pointRows(info, hand).map((r) => (
           <PointFields key={r.point} row={r} hero={!!info.hero && !info.hero.fault} unstarted={info.unstarted} set={(at) => set(r.point, at)} />

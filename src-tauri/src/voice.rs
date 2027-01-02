@@ -4,7 +4,7 @@ use dl_voice::{EventsMap, LineTakes, Prepared, Rebuilt, VoiceFilter, VoiceIndex,
 use dl_workspace::Kind;
 use s2_vpk::Layers;
 use serde::Serialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Manager, Runtime, State};
@@ -398,7 +398,9 @@ fn with_edit_sets(mut f: VoiceFilter, state: &State<AppState>) -> VoiceFilter {
 
 /// Save the bytes of a file dropped on the page (the page cannot see its
 /// path) to a temp file and return that path. Body = the file; header `x-ext`
-/// = its extension. Drops older than an hour are cleaned up on the way.
+/// = its extension. Drops older than an hour are cleaned up on the way. A large
+/// file comes in parts: with header `x-to`, the name of the file an earlier part
+/// made, the bytes go to its end.
 #[tauri::command]
 pub(crate) async fn voice_stage_file(request: Request<'_>) -> Result<String, AppError> {
     let InvokeBody::Raw(bytes) = request.body() else {
@@ -406,12 +408,38 @@ pub(crate) async fn voice_stage_file(request: Request<'_>) -> Result<String, App
     };
     let ext: String =
         request.headers().get("x-ext").and_then(|v| v.to_str().ok()).unwrap_or("bin").chars().filter(char::is_ascii_alphanumeric).take(5).collect();
+    let to = request.headers().get("x-to").and_then(|v| v.to_str().ok()).map(str::to_owned);
     let bytes = bytes.clone();
-    run_blocking(move || stage(&ext, &bytes)).await
+    run_blocking(move || to.map_or_else(|| stage(&ext, &bytes), |to| stage_more(&to, &bytes))).await
+}
+
+fn drops() -> PathBuf {
+    std::env::temp_dir().join("deadlock-tool-drops")
+}
+
+/// The file `name` that [`stage`] made.
+fn staged(name: &str) -> Option<PathBuf> {
+    let ours = name.strip_prefix("drop-").is_some_and(|r| r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.'));
+    Some(drops().join(name)).filter(|p| ours && p.is_file())
+}
+
+fn stage_more(name: &str, bytes: &[u8]) -> Result<String, String> {
+    let path = staged(name).ok_or("the first part of the dropped file is gone: drop it again")?;
+    let put = std::fs::File::options().append(true).open(&path).and_then(|mut f| std::io::Write::write_all(&mut f, bytes));
+    put.map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Deletes the file at `path` when it is only the copy of something dropped on the page.
+pub(crate) fn unstage(path: &Path) {
+    let ours = path.file_name().and_then(|n| staged(&n.to_string_lossy()));
+    if let Some(p) = ours.filter(|p| p == path) {
+        let _ = std::fs::remove_file(p);
+    }
 }
 
 fn stage(ext: &str, bytes: &[u8]) -> Result<String, String> {
-    let dir = std::env::temp_dir().join("deadlock-tool-drops");
+    let dir = drops();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     if let Ok(rd) = std::fs::read_dir(&dir) {
         for e in rd.flatten() {
@@ -838,6 +866,27 @@ mod tests {
         assert_eq!(ends(&[("x-ext", "../M4a.exe")]), "M4aex", "only letters and digits, five at most");
         assert_eq!((ends(&[("x-ext", "..")]), ends(&[])), ("bin".into(), "bin".into()));
         assert!(matches!(h.call("voice_stage_file", json!({})), Reply::Err(e) if e == "expected the file's bytes"));
+    }
+
+    #[test]
+    fn a_large_dropped_file_comes_in_parts() {
+        let h = Harness::new();
+        let path = PathBuf::from(h.call_bytes("voice_stage_file", b"one ".to_vec(), &[("x-ext", "vpk")]).ok().as_str().unwrap());
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert_eq!(h.call_bytes("voice_stage_file", b"two".to_vec(), &[("x-to", name)]).ok().as_str(), path.to_str());
+        assert_eq!(std::fs::read(&path).unwrap(), b"one two");
+        for other in ["drop-1.vpk", "../drop-1.vpk", "notes.txt"] {
+            assert!(
+                matches!(h.call_bytes("voice_stage_file", b"x".to_vec(), &[("x-to", other)]), Reply::Err(e) if e == "the first part of the dropped file is gone: drop it again"),
+                "{other}"
+            );
+        }
+        let mine = std::env::temp_dir().join(name);
+        std::fs::write(&mine, "mine").unwrap();
+        super::unstage(&mine);
+        super::unstage(&path);
+        assert!(mine.is_file() && !path.exists(), "only what was dropped is deleted");
+        std::fs::remove_file(mine).unwrap();
     }
 
     /// Calls `cmd` and gives its reply and the `job` events; with `cancel` the page cancels at the first.

@@ -76,11 +76,18 @@ test("a texture turns and grows around its middle, after the scroll", () => {
   near(at({ scale: [1.5, 1], speed: [1.25, 0] }, 1, 0.5, 0.5).x, 0.5 + 1.5 * 0.25);
 });
 
-test("an offset that follows the clock stops where the engine holds it", () => {
-  const at = time => new Vector3(0, 0, 1).applyMatrix3(place({ shift: [["time", -0.03, "*", -1, 1, "clamp"], 0.25] }, time, new Matrix3()));
-  near(at(10).x, -0.3);
-  near(at(10).y, 0.25);
-  near(at(100).x, -1);
+test("an offset that follows the clock never stops and stays small", () => {
+  // The glow of the sapphire shrine.
+  const shift = [["time", -0.1, "*"], ["time", 0.4, "*"]];
+  const at = time => new Vector3(0, 0, 1).applyMatrix3(place({ shift }, time, new Matrix3()));
+  near(at(2).x, -0.2);
+  near(at(2).y, 0.8);
+  for (const time of [60, 3600]) {
+    const [a, b] = [at(time), at(time + 0.5)];
+    near(a.x - b.x, 0.05);
+    near(b.y - a.y, 0.2);
+    assert.ok([a.x, a.y, b.x, b.y].every(v => Math.abs(v) <= 1));
+  }
 });
 
 test("a scale follows its formula, down to nothing", () => {

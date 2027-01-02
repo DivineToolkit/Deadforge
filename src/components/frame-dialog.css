@@ -1,0 +1,29 @@
+.fr { box-sizing: border-box; width: min(900px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; border-radius: 16px; background: var(--raised); border: 1px solid var(--line-strong); box-shadow: 0 30px 90px rgba(0,0,0,.7); animation: df-pop .18s var(--ease-out) both; }
+.fr header { display: flex; align-items: center; height: 52px; padding: 0 10px 0 20px; }
+.fr header h3 { flex: 1; margin: 0; font-size: 16px; font-weight: 650; }
+.fr-body { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 20px; padding: 0 20px 20px; }
+.fr-left { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.fr-stage { display: grid; place-items: center; overflow: hidden; border-radius: 12px; background: rgba(0,0,0,.35); }
+.fr-box { position: relative; max-width: 100%; border-radius: 3px; outline: 1px solid rgba(255,255,255,.18); outline-offset: 1px; background: repeating-conic-gradient(#2b2638 0 25%, #1f1b2a 0 50%) 0 0 / 18px 18px; touch-action: none; }
+.fr-box.grab { cursor: grab; }
+.fr-box.grab:active { cursor: grabbing; }
+.fr-box:focus-visible { outline: 2px solid var(--lilac); }
+.fr-box canvas { display: block; }
+.fr-strip { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 2px; }
+.fr-strip button { flex: none; display: grid; place-items: center; width: 64px; height: 64px; padding: 0; }
+.fr-strip button.on { box-shadow: 0 0 0 2px var(--accent-2); }
+.fr-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; font-size: 13px; }
+.fr-side p { margin: 4px 0 0; }
+.fr-name { font-size: 14px; font-weight: 600; }
+.fr-side > .seg { display: flex; }
+.fr-side > .seg button { flex: 1; }
+.fr-zoom { display: grid; grid-template-columns: auto 1fr 44px; align-items: center; gap: 10px; }
+.fr-zoom input { width: 100%; }
+.fr-zoom em { font-style: normal; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fr-row { display: flex; align-items: center; gap: 10px; }
+.fr-row > span { flex: 1; }
+.fr-warn { padding: 8px 10px; border-radius: 9px; background: rgba(245,165,36,.12); color: #fbd38d; line-height: 1.45; }
+.fr-acts { display: flex; gap: 8px; }
+.fr-acts button { height: 36px; }
+.fr-acts .primary { flex: 1; }
+@media (max-width: 820px) { .fr-body { grid-template-columns: 1fr; } }

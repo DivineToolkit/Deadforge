@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ImageOff } from "lucide-react";
 import { stillFailed, useClip, useStill } from "./stills";
 
 type Props = {
@@ -9,9 +10,17 @@ type Props = {
   className?: string;
 };
 
+/** Small frames have no room for the words. */
+const Nothing = ({ text }: { text: string }) => (
+  <span className="efx-nothing" title={text}>
+    <ImageOff size={16} />
+    <span>{text}</span>
+  </span>
+);
+
 /** A picture that is there already, in the same frame. */
 export const Picture = ({ url, className = "" }: { url: string | null; className?: string }) => (
-  <span className={`efx-still ${className}`}>{url ? <img src={url} alt="" /> : <span className="efx-nothing">no picture</span>}</span>
+  <span className={`efx-still ${className}`}>{url ? <img src={url} alt="" /> : <Nothing text="No picture" />}</span>
 );
 
 /** A small picture of an effect that plays; an empty frame while there is none. */
@@ -28,7 +37,7 @@ export default function Still({ path, moving, over = false, className = "" }: Pr
       ) : (
         url && <img src={url} alt="" />
       )}
-      {url === null && <span className="efx-nothing">{stillFailed(path) ? "no picture could be made" : "nothing to see alone"}</span>}
+      {url === null && <Nothing text={stillFailed(path) ? "No picture could be made" : "Nothing to see alone"} />}
     </span>
   );
 }

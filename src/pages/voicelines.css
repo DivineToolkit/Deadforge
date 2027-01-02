@@ -1,0 +1,116 @@
+/* Voicelines: the lines, and your own sounds beside them. */
+.vl { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 280px; }
+.vl-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
+.vl-top { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 14px 0; }
+.vl-top .find { flex: 1; min-width: 0; }
+.vl-kinds { flex: none; padding: 10px 14px 4px; }
+.vl-subs { margin-top: 6px; }
+.vl-filters { width: 340px; }
+
+.vl-head { flex: none; display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 0 14px; padding: 0 10px; border-bottom: 1px solid var(--line); box-sizing: border-box; }
+.vl-head .chip { display: inline-flex; align-items: center; gap: 6px; }
+.vl-head.picking { border-radius: 10px 10px 0 0; background: var(--sel); }
+.vl-head > b { white-space: nowrap; font-weight: 600; }
+.vl-space { flex: 1; }
+.vl-acts { flex: 1; min-width: 0; display: flex; justify-content: flex-end; gap: 4px; }
+.vl-acts button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.vl-acts > button, .vl-acts > .pop > button { min-height: 30px; padding: 0 10px; background: transparent; }
+.vl-acts > button:hover:not(:disabled), .vl-acts > .pop > button:hover:not(:disabled) { background: rgba(255,255,255,.1); }
+.vl-acts .danger-btn { border: 0 !important; }
+.vl-db { width: 48px; text-align: right; font-variant-numeric: tabular-nums; }
+
+.vl-list { flex: 1; min-height: 0; overflow: auto; padding: 4px 14px 14px; outline: none; }
+.vl-list:focus-visible { outline: none; }
+.vl-msg { padding: 24px 10px; }
+.vl-msg button { margin-top: 4px; }
+.vl-rest { display: block; margin: 8px auto; }
+.vl-row { border-radius: 8px; content-visibility: auto; contain-intrinsic-size: auto 38px; }
+.vl-line { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 4px 0 10px; cursor: default; user-select: none; -webkit-user-select: none; }
+.vl-line input[type=checkbox] { opacity: 0; }
+.vl-row:hover .vl-line input[type=checkbox], .vl-row.picked .vl-line input[type=checkbox], .picking ~ .vl-list .vl-line input[type=checkbox] { opacity: 1; }
+.vl-row:hover { background: rgba(255,255,255,.04); }
+.vl-row.picked { background: var(--sel); }
+.vl-list:focus-visible .vl-row.at { box-shadow: inset 0 0 0 1.5px var(--lilac); }
+.vl-row.here .vl-label { color: var(--lilac); }
+.vl-row.gone > .vl-line .vl-label, .vl-take.gone .vl-label { text-decoration: line-through; color: var(--text-3); }
+.vl-play { flex: none; display: grid; place-items: center; width: 28px; height: 28px; min-height: 0; padding: 0; border-radius: 50%; background: transparent; color: var(--muted); }
+.vl-row:hover .vl-line .vl-play, .vl-take .vl-play { background: rgba(255,255,255,.08); color: var(--text); }
+.vl-play:hover:not(:disabled), .vl-row .vl-play.on { background: var(--accent) !important; color: var(--on-accent, #fff) !important; }
+.vl-play:disabled { opacity: .3; }
+.vl-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.vl-line .vl-label::first-letter { text-transform: uppercase; }
+.vl-kind { flex: none; width: 170px; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vl-takes { flex: none; width: 76px; min-height: 26px; display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 0 6px; box-sizing: border-box; background: none; color: var(--muted); font-size: 12.5px; font-weight: 500; }
+.vl-takes svg { transition: transform .15s; }
+.vl-row.open .vl-takes svg { transform: rotate(180deg); }
+.vl-dur { flex: none; width: 42px; text-align: right; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.vl-more { opacity: 0; }
+.vl-row:hover .vl-more, .vl-more:focus-visible { opacity: 1; }
+.vl-row.open { background: rgba(255,255,255,.03); margin-bottom: 4px; }
+.vl-list-takes { padding: 0 4px 6px 38px; }
+.vl-take { display: flex; align-items: center; gap: 2px; height: 34px; border-radius: 8px; }
+.vl-take .vl-play { width: 24px; height: 24px; margin-right: 8px; }
+.vl-take .vl-label { font-size: 13px; color: var(--text-2); }
+.vl-take .tag { margin-right: 6px; }
+.vl-list.dragging .vl-row { outline: 1px dashed transparent; }
+.vl-row.drop, .vl-take.drop, .vl-group.drop { background: rgba(var(--accent-rgb), .3); box-shadow: inset 0 0 0 1.5px var(--lilac); }
+
+.vl-group { display: flex; align-items: center; height: 38px; border-radius: 8px; }
+.vl-group:hover { background: rgba(255,255,255,.04); }
+.vl-group.top { position: sticky; top: -4px; z-index: 2; background: var(--bg); }
+.vl-fold { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 100%; padding: 0 8px; background: none !important; font-weight: 500; }
+.vl-fold b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vl-group.top .vl-fold b { font-weight: 600; }
+.vl-fold svg { flex: none; color: var(--muted); }
+.vl-group > .small-btn { display: inline-flex; align-items: center; gap: 5px; margin-right: 4px; opacity: 0; }
+.vl-group:hover > .small-btn, .vl-group:focus-within > .small-btn { opacity: 1; }
+.vl-in { padding-left: 18px; }
+
+.vl-note { flex: none; display: flex; align-items: center; gap: 8px; margin: 0 14px 8px; padding: 3px 4px 3px 12px; border-radius: 9px; background: rgba(255,255,255,.055); font-size: 13px; overflow-wrap: anywhere; animation: df-pop .2s var(--ease-out) both; }
+.vl-note span { flex: 1; padding: 4px 0; }
+.vl-note.bad { color: #fca5a5; background: rgba(239,68,68,.12); }
+.vl-player { flex: none; display: flex; align-items: center; gap: 6px; height: 60px; padding: 0 16px; border-top: 1px solid var(--line); }
+.vl-big { flex: none; display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent, #fff); }
+.vl-big:hover:not(:disabled) { background: var(--accent-2); }
+.vl-big:disabled { opacity: 1; background: rgba(255,255,255,.07); color: var(--text-3); }
+.vl-now { width: 200px; min-width: 0; margin: 0 8px 0 4px; display: flex; flex-direction: column; line-height: 18px; }
+.vl-now b, .vl-now small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vl-now b { font-weight: 600; font-size: 13px; }
+.vl-now b::first-letter { text-transform: uppercase; }
+.vl-now small { color: var(--muted); font-size: 12px; }
+.vl-scrub { flex: 1; min-width: 60px; }
+.vl-time { flex: none; min-width: 98px; text-align: right; margin-right: 8px; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.vl-vol { width: 80px; flex: none; }
+
+.vl-side { display: flex; flex-direction: column; min-height: 0; padding: 12px; border-left: 1px solid var(--line); background: var(--panel); }
+.vl-click { flex: none; padding: 10px 4px 0; color: var(--muted); font-size: 12.5px; }
+
+/* Your sounds */
+.snd-lib { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.snd-head { flex: none; display: flex; align-items: center; height: 36px; }
+.snd-head h3 { flex: 1; margin: 0 0 0 4px; font-size: 14px; font-weight: 600; }
+.snd-tree { flex: 1; min-height: 0; overflow: auto; margin: 0 -6px; padding: 0 6px; border-radius: 10px; outline: none; }
+.snd-tree:focus-visible { outline: none; }
+.snd-tree.over { background: rgba(var(--accent-rgb), .16); box-shadow: inset 0 0 0 1.5px var(--lilac); }
+.snd-row { display: flex; align-items: center; gap: 6px; height: 34px; padding-right: 4px; border-radius: 8px; font-size: 13px; cursor: grab; user-select: none; -webkit-user-select: none; }
+.snd-row:hover { background: rgba(255,255,255,.05); }
+.snd-row.picked { background: var(--sel); }
+.snd-row.over { background: rgba(var(--accent-rgb), .3); box-shadow: inset 0 0 0 1.5px var(--lilac); }
+.snd-play { flex: none; display: grid; place-items: center; width: 24px; height: 24px; min-height: 0; padding: 0; border-radius: 50%; background: none; color: var(--muted); }
+button.snd-play:hover { background: var(--accent); color: var(--on-accent, #fff); }
+.snd-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snd-size { color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.snd-more { width: 26px; min-width: 0; min-height: 26px; display: none; }
+.snd-row:hover .snd-more { display: inline-grid; }
+.snd-row:hover .snd-size { display: none; }
+.snd-row .chev { color: var(--muted); transition: transform .12s; }
+.snd-row .chev.open { transform: rotate(90deg); }
+.snd-new { flex: 1; width: 100%; min-width: 0; box-sizing: border-box; }
+.snd-row .snd-new { min-height: 26px; height: 26px; }
+.snd-empty { height: 100%; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 16px; text-align: center; color: var(--muted); border: 1.5px dashed var(--line-strong); border-radius: 12px; }
+.snd-empty b { color: var(--text); font-weight: 600; }
+.snd-empty button { margin-top: 8px; display: inline-flex; align-items: center; gap: 6px; }
+.snd-use { flex: none; height: 36px; }
+
+@media (max-width: 1240px) { .vl-kind { width: 120px; } .vl { grid-template-columns: minmax(0, 1fr) 240px; } .vl-now { width: 130px; } }
+@media (max-width: 1080px) { .vl-acts > button, .vl-acts > .pop > button { font-size: 0; gap: 0; padding: 0 8px; } .vl-kind, .vl-time { display: none; } .vl { grid-template-columns: minmax(0, 1fr) 210px; } }

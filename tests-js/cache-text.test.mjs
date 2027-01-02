@@ -55,21 +55,21 @@ test("a delete is offered only when it frees something", () => {
   const offered = (bytes, doing = null) => canDelete(info({ ...half, bytes }), doing);
   assert.deepEqual([0, 499_999, 500_000, 2e9].map((b) => offered(b)), [false, false, true, true]);
   assert.equal(offered(0, "deleting"), true, "it still says that it deletes");
-  assert.match(card, /const remove = canDelete\(info, doing\) && \(\s*<div className="set-row">\s*<div className="set-text">\s*<b>Delete the preloaded files/);
+  assert.match(card, /const remove = canDelete\(info, doing\) && \(\s*<SetRow title="Delete the preloaded files"/);
   assert.equal(card.match(/^ +\{remove\}$/gm).length, 2, "also once it is turned off");
 });
 
 test("a preload can be turned off at any time, and that deletes nothing", () => {
   // Right in the part for a preload that is on, under no other condition.
-  assert.match(card, /\n {10}<div className="set-row">\s*<div className="set-text">\s*<b>Turn off preloading<\/b>[^]*?<button disabled=\{held\} onClick=\{\(\) => wait\(turnOffCache\)\}>/);
+  assert.match(card, /\n {6}<SetRow title="Turn off preloading"[^\n]*>\s*<button disabled=\{held\} onClick=\{\(\) => wait\(turnOffCache\)\}>/);
   assert.match(card, /held = busy \|\| \(doing !== null && doing !== "checking"\);/);
   assert.match(source("lib/gameCache.ts"), /turnOffCache = \(\) => during\("turning off", startCache\("off"\)\)/);
   assert.equal(cardTitle(info({ running: true, ...half }), "turning off"), "Turning off…");
 });
 
 test("the folder can be changed while a preload is there, but not while it runs", () => {
-  assert.match(card, /<b>Folder<\/b>[^]*?<ChangeFolder info=\{info\} \/>\s*<\/div>\s*<div className="set-row">\s*<div className="set-text">\s*<b>Turn off/);
-  assert.match(card, /disabled=\{info\.running \|\| doing !== null\} onClick=\{\(\) => void change\(\)\}/);
+  assert.match(card, /const folder = \(\s*<SetRow\s*title="Folder"[^]*?<ChangeFolder info=\{info\} \/>[^]*?\{folder\}\s*<SetRow title="Turn off/);
+  assert.match(card, /disabled=\{info\.running \|\| doing !== null\}[^\n]* onClick=\{\(\) => void change\(\)\}/);
   assert.match(source("lib/gameCache.ts"), /moveCache = .*during\("moving", run\(call\("cache_folder"/);
   assert.equal(cardTitle(info(half), "moving"), "Changing the folder…");
 });

@@ -12,6 +12,7 @@ use s2_vpk::Layers;
 use serde::{Deserialize, Serialize};
 
 use crate::phys_add::{self, AddChain, Output};
+use crate::phys_joints::{self, JointSetting};
 use crate::Error;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -31,6 +32,8 @@ pub struct GroupSetting {
     #[serde(default = "one")]
     pub friction: f64,
 }
+/// The model's own physics.
+const AS_MADE: GroupSetting = GroupSetting { on: true, stiffness: 1.0, gravity: 1.0, radius: 1.0, weight: 1.0, friction: 1.0 };
 fn yes() -> bool {
     true
 }
@@ -54,6 +57,12 @@ pub struct PhysSettings {
     /// How loose to make the hair and skirts the model already has (0 = as they are).
     #[serde(default)]
     pub loose: f64,
+    /// Bone name -> what was set for that joint alone, over what its group has.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub joints: BTreeMap<String, JointSetting>,
+    /// Settings of the whole cloth model, by the names in [`PhysInfo::params`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub model: BTreeMap<String, f64>,
 }
 impl PhysSettings {
     /// Changes the physics model itself, not only its numbers.
@@ -129,6 +138,8 @@ pub struct PhysInfo {
     jiggles: Vec<phys_add::Jiggle>,
     colliders: Vec<PhysCollider>,
     gravity_scale: f32,
+    /// The settings of the whole cloth model this file has.
+    params: BTreeMap<String, f64>,
     settings: PhysSettings,
     edited: bool,
     skipped: usize,
@@ -284,6 +295,7 @@ fn no_physics(path: &str) -> PhysInfo {
         jiggles: vec![],
         colliders: vec![],
         gravity_scale: 1.0,
+        params: BTreeMap::new(),
         settings: PhysSettings::default(),
         edited: false,
         skipped: 0,
@@ -344,6 +356,7 @@ fn info_of(path: &str, bytes: &[u8], fe: &FeModel, saved: Option<(&PhysSettings,
         jiggles: jiggles.clone(),
         colliders: colliders_of(fe),
         gravity_scale: fe.default_gravity_scale,
+        params: phys_joints::params(bytes),
         settings: saved.map(|(s, _)| s.clone()).unwrap_or_default(),
         edited: saved.is_some(),
         skipped: saved.map_or(0, |(_, n)| n),
@@ -436,38 +449,45 @@ fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings) -> Vec<(Path, f64)
     let mut edits = Vec::new();
     let changed = |a: f64, b: f64| (a - b).abs() > 1e-7 * (1.0 + a.abs());
     for g in groups {
-        let Some(gs) = s.groups.get(&g.id) else { continue };
+        let of_group = s.groups.get(&g.id);
+        let gs = of_group.unwrap_or(&AS_MADE);
         for &i in &g.nodes {
+            let own = phys_joints::of(fe, &s.joints, i);
+            if of_group.is_none() && own.is_none() {
+                continue;
+            }
+            let own = own.cloned().unwrap_or_default();
             let n = &fe.node_integrator[i];
             let (anim_vertex, anim_force, gravity) = (n.animation_vertex_attraction as f64, n.animation_force_attraction as f64, n.gravity as f64);
             let integ = |f: &str| fe_list("m_NodeIntegrator").index(i).key(f);
-            let vtx = if gs.on { (anim_vertex * gs.stiffness).clamp(0.0, 1.0) } else { 1.0 };
+            let times = |v: f64| (v * gs.stiffness).clamp(0.0, 1.0);
+            let (force, vtx) = if gs.on { own.pull(times(anim_force), times(anim_vertex)) } else { (1.0, 1.0) };
             if changed(vtx, anim_vertex) {
                 edits.push((integ("flAnimationVertexAttraction"), vtx));
             }
-            let force = if gs.on { (anim_force * gs.stiffness).clamp(0.0, 1.0) } else { 1.0 };
             if changed(force, anim_force) {
                 edits.push((integ("flAnimationForceAttraction"), force));
             }
-            let grav = gravity * gs.gravity;
+            let grav = own.gravity.map_or(gravity * gs.gravity, |g| g * 360.0);
             if changed(grav, gravity) {
                 edits.push((integ("flGravity"), grav));
             }
             let inv_mass = fe.node_inv_masses[i] as f64;
-            if inv_mass > 0.0 && gs.weight > 0.0 {
-                let im = inv_mass / gs.weight;
+            let mass = own.mass.unwrap_or(gs.weight);
+            if inv_mass > 0.0 && mass > 0.0 {
+                let im = inv_mass / mass;
                 if changed(im, inv_mass) {
                     edits.push((fe_list("m_NodeInvMasses").index(i), im));
                 }
             }
             if let Some(slot) = fe.dynamic_slot(i) {
                 let radius = fe.collision_radius(i).unwrap_or(0.0) as f64;
-                let r = radius * gs.radius;
+                let r = own.radius.map_or(radius * gs.radius, |r| r.max(0.0));
                 if changed(r, radius) {
                     edits.push((fe_list("m_NodeCollisionRadii").index(slot), r));
                 }
                 let friction = fe.friction(i).unwrap_or(0.0) as f64;
-                let f = (friction * gs.friction).clamp(0.0, 1.0);
+                let f = own.friction.unwrap_or(friction * gs.friction).clamp(0.0, 1.0);
                 if changed(f, friction) {
                     edits.push((fe_list("m_DynNodeFriction").index(slot), f));
                 }
@@ -500,9 +520,13 @@ fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings) -> Vec<(Path, f64)
 }
 
 /// Less stiffness also lets a part stray further from its animation.
-fn leash_plan(leashes: &[(Path, usize, f64)], groups: &[PhysGroup], s: &PhysSettings) -> Vec<(Path, f64)> {
+fn leash_plan(fe: &FeModel, leashes: &[(Path, usize, f64)], groups: &[PhysGroup], s: &PhysSettings) -> Vec<(Path, f64)> {
     let mut out = Vec::new();
     for (path, node, dist) in leashes {
+        if let Some(far) = phys_joints::of(fe, &s.joints, *node).and_then(|j| j.stray) {
+            out.push((path.clone(), far.max(0.0)));
+            continue;
+        }
         let gs = groups.iter().find(|g| g.nodes.contains(node)).and_then(|g| s.groups.get(&g.id));
         if let Some(gs) = gs.filter(|g| g.on && g.stiffness < 0.999) {
             out.push((path.clone(), dist / gs.stiffness.max(0.1)));
@@ -545,7 +569,9 @@ pub fn tune(bytes: Vec<u8>, settings: &PhysSettings, donors: &[Vec<u8>]) -> Resu
     let fe = fe_of(&bytes)?;
     let groups = groups_of(&fe);
     let mut edits = plan(&fe, &groups, settings);
-    edits.extend(leash_plan(&phys_add::leashes(&bytes), &groups, settings));
+    edits.extend(leash_plan(&fe, &phys_add::leashes(&bytes), &groups, settings));
+    edits.extend(phys_joints::link_plan(&bytes, &settings.joints));
+    edits.extend(phys_joints::param_plan(&bytes, &settings.model));
     if edits.is_empty() {
         if added {
             let n = settings.added.iter().map(|c| c.bones.len()).sum::<usize>().max(1);
@@ -670,6 +696,32 @@ mod tests {
         assert!(PhysSettings { loose: 0.5, ..Default::default() }.builds());
         let small = crate::phys_add::testdata::small_model(1);
         assert_eq!(build(small.clone(), &PhysSettings::default(), &[], Output::Preview).unwrap(), small);
+    }
+    #[test]
+    fn a_joint_is_set_on_its_own_and_over_its_group() {
+        use crate::phys_add::testdata::small_model;
+        let bytes = small_model(1);
+        let joint = |j: serde_json::Value| -> PhysSettings {
+            serde_json::from_value(serde_json::json!({ "joints": { "skirt_1": j }, "model": { "gravity": 0.5, "iterations": 3.4, "windage": 1.0 } })).unwrap()
+        };
+        let mut s = joint(
+            serde_json::json!({ "goal_strength": 0.5, "goal_damping": 0.0, "gravity": -1.0, "radius": 2.5, "friction": 0.25, "mass": 2.0, "stray": 9.0 }),
+        );
+        s.groups.insert("b:skirt".into(), GroupSetting { gravity: 3.0, ..AS_MADE });
+        let (out, _) = tune(bytes.clone(), &s, &[]).unwrap().unwrap();
+        let fe = fe_of(&out).unwrap();
+        let n = &fe.node_integrator[1];
+        assert_eq!((n.animation_force_attraction, n.animation_vertex_attraction, n.gravity), (0.125, 0.125, -360.0));
+        assert_eq!((fe.collision_radius(1), fe.friction(1), fe.node_inv_masses[1]), (Some(2.5), Some(0.25), 0.5));
+        assert_eq!(fe.anim_stray_radii[0].max_dist, 9.0);
+        assert_eq!((fe.default_gravity_scale, fe.extra_iterations), (0.5, 3), "whole numbers stay whole, and what the file lacks is left out");
+        // Off: it follows the animation, whatever else was set.
+        let (out, _) = tune(bytes.clone(), &joint(serde_json::json!({ "simulate": false, "goal_strength": 0.1 })), &[]).unwrap().unwrap();
+        let fe = fe_of(&out).unwrap();
+        assert_eq!((fe.node_integrator[1].animation_force_attraction, fe.node_integrator[1].animation_vertex_attraction), (1.0, 1.0));
+        // Bones the model does not have change nothing.
+        let other: PhysSettings = serde_json::from_value(serde_json::json!({ "joints": { "tail_1": { "gravity": 0.0 } } })).unwrap();
+        assert!(tune(bytes, &other, &[]).unwrap().is_none());
     }
     #[test]
     fn a_file_that_is_no_model_is_refused_with_why() {
@@ -803,7 +855,10 @@ mod tests {
                 plan.sort_by(|a, b| a.0.cmp(&b.0));
                 sum(1, p, &serde_json::json!(plan));
             }
-            sum(0, p, &serde_json::to_value(&read).unwrap());
+            let mut shown = serde_json::to_value(&read).unwrap();
+            // Newer than the recording.
+            shown.as_object_mut().unwrap().remove("params");
+            sum(0, p, &shown);
             // Physics the app builds on a hero's main model, read back by the page.
             let parts: Vec<&str> = p.split('/').collect();
             if parts.len() == 4 && parts[0] == "models" && parts[1].starts_with("heroes") && parts[3].strip_suffix(".vmdl_c") == Some(parts[2]) {

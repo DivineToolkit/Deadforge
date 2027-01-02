@@ -30,6 +30,59 @@ pub fn move_new(from: &Path, to: &Path) -> Result<()> {
     std::fs::remove_file(from)
 }
 
+/// Moves `files` to the Recycle Bin. Windows asks before it deletes one that is too big for it.
+#[cfg(windows)]
+pub fn recycle(files: &[PathBuf]) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[repr(C)]
+    struct Operation {
+        window: isize,
+        what: u32,
+        from: *const u16,
+        to: *const u16,
+        flags: u16,
+        stopped: i32,
+        names: *mut std::ffi::c_void,
+        title: *const u16,
+    }
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHFileOperationW(op: *mut Operation) -> i32;
+    }
+    const DELETE: u32 = 3;
+    // Quiet, without a question, to the bin, no error windows, but a question before anything is gone for good.
+    const FLAGS: u16 = 0x4 | 0x10 | 0x40 | 0x400 | 0x4000;
+    // Each path ends with a zero, and the list with one more.
+    let mut from: Vec<u16> = Vec::new();
+    for f in files {
+        from.extend(std::path::absolute(f)?.as_os_str().encode_wide().chain([0]));
+    }
+    from.push(0);
+    let mut op = Operation {
+        window: 0,
+        what: DELETE,
+        from: from.as_ptr(),
+        to: std::ptr::null(),
+        flags: FLAGS,
+        stopped: 0,
+        names: std::ptr::null_mut(),
+        title: std::ptr::null(),
+    };
+    let code = unsafe { SHFileOperationW(&mut op) };
+    if op.stopped != 0 {
+        return Err(Error::other("it was stopped"));
+    }
+    if code != 0 || files.iter().any(|f| f.exists()) {
+        return Err(Error::other(format!("Windows could not move it to the Recycle Bin (code {code}). Close the program that has it open")));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn recycle(files: &[PathBuf]) -> Result<()> {
+    files.iter().try_for_each(std::fs::remove_file)
+}
+
 /// Moves `from` to the first of `names` that is free.
 pub fn move_to_free(from: &Path, names: impl Iterator<Item = PathBuf>) -> Result<PathBuf> {
     for to in names {

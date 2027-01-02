@@ -12,6 +12,7 @@ globalThis.page = { note: (_type, props) => (typeof props.children === "string" 
 const JSX = `const { note } = globalThis.page; export { note as jsx, note as jsxs }; export const Fragment = "all";`;
 /** Empty stand-ins for what `text` takes from a module. */
 const standIn = (text, name) => {
+  if (name.endsWith("/PaneGrip")) return "export const usePane = () => ({ pane: { className: '', style: {} }, grip: null });";
   const taken = text.split("\n").find((l) => l.startsWith("import ") && l.includes(`"${name}"`)) ?? "";
   const names = (taken.match(/\{(.*)\}/)?.[1] ?? "").split(",").map((n) => n.trim()).filter((n) => n && !n.startsWith("type "));
   return [...names.map((n) => `export const ${n} = () => {};`), /^import \w/.test(taken) ? "export default () => null;" : ""].join("\n");
@@ -20,6 +21,7 @@ const data = (text) => ({ url: `data:text/javascript,${encodeURIComponent(text)}
 const hooks = registerHooks({
   resolve: (name, context, next) => {
     if (context.parentURL === BROWSER.href) {
+      if (name.endsWith(".css")) return data("");
       if (name === "react/jsx-runtime") return data(JSX);
       if (/^lucide/.test(name) || existsSync(new URL(`${name}.tsx`, BROWSER))) return data(standIn(source("pages/Browser.tsx"), name));
     }
@@ -84,7 +86,7 @@ test("a Files page that is opened again shows the mod that is still open", async
   words = [];
   const root = mount();
   await act(() => root.render(React.createElement(Browser, { mod: LAYERS.mod_path, request: { n: 0 }, onChanged() {}, onMoved() {} })));
-  assert.ok(!words.includes("Open a VPK to start"), words.join(" | "));
+  assert.ok(!words.includes("Open a mod to look at its files"), words.join(" | "));
   assert.ok(asked.includes("search_vpk") && asked.includes("list_dir"), asked.join(" "));
   assert.ok(!asked.includes("open_vpk"));
   await act(() => root.unmount());
@@ -140,10 +142,17 @@ test("a failing strip or dialog is one line with a way back", () => {
 
 test("every strip and dialog around the pages has a boundary of its own", () => {
   const app = source("App.tsx");
-  for (const part of ["SideTools", "CacheStatus", "EditBar", "JobBar", "CacheAsk", "Tour", "Welcome", "ContextMenu", "AskBox"])
+  for (const part of ["SideTools", "CacheStatus", "TopBar", "JobBar", "CacheAsk", "Tour", "Welcome", "ContextMenu", "AskBox"])
     assert.match(app, new RegExp(`<Safe [^>]*line=(?:(?!</Safe>)[\\s\\S])*<${part}\\b`), part);
   // What the lines claim: closing asks, and only saved changes come back.
   assert.match(app, /close Deadforge and choose Save when it asks: only saved changes come back/);
   // A question that cannot be shown is answered with nothing done.
   assert.match(app, /instead=\{<Unasked \/>\}/);
+});
+
+test("the greeting is a screen of its own in every theme", () => {
+  const css = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
+  assert.match(css("themes.css"), /\.shell:has\(> \.welcome\) > :is\(\.backdrop, \.sidebar, \.content, \.bar\) \{ display: none; \}/);
+  // No theme lets the app shine through it.
+  assert.doesNotMatch(css("gmod.css") + css("skins.css"), /\.welcome \{/);
 });

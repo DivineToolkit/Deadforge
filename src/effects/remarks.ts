@@ -19,7 +19,7 @@ const ORDER: Look[] = ["differs", "maybe", "light", "same"];
 export const LOOK: Record<Look, string> = { differs: "You will see a difference", maybe: "Can look different in the game", light: "Only the light or shading", same: "Should look the same" };
 
 const IN_GAME = "Try it in the game before you rely on this part.";
-const PLACE = "Set them under Control points on the right.";
+const PLACE = "Set them under Setup, on the right.";
 
 const OUTLINE = /its outline is read|its solid outline is read|outline is left out while/;
 
@@ -71,10 +71,9 @@ export const RULES: Rule[] = [
   [/the game shakes the camera/, "differs", "It shakes the screen in the game. Here the picture stands still.", IN_GAME],
   [/liquid its particles melt/, "differs", "Its liquid is left out here, so the game shows more than you see.", IN_GAME],
   [/animation does not play|as it was built, not as it moves|moves only its bones|surface does not shake/, "differs", "Its model does not move or change as it does in the game.", IN_GAME],
-  [/stays behind: it is the hero|drawn as the hero, and none/, "differs", "Part of it needs a hero, and nobody stands here.", "Pick a hero on the right."],
+  [/stays behind: it is the hero|drawn as the hero, and none/, "differs", "Part of it needs a hero, and nobody stands here.", "Pick a hero under Setup, on the right."],
   [/ is not drawn: |names no material|cannot be read|that model/, "differs", "A texture, material or model it needs could not be read, so part of it is invisible.", "Check that the file is in the game or in your mod."],
   [/can cloak it|give it another color/, "maybe", "The game can cloak or recolor its model while something works on the hero. Here it keeps its own look."],
-  [/keeps its own material always wears/, "maybe", "Part of its model may change its look in the game. Here it keeps the first one.", IN_GAME],
   [/outline is not drawn|texture of details is not drawn|does not bend what|first skin|all of it is drawn at once|only the first \d+ of its/, "differs", "Part of its surface is drawn more simply than in the game.", IN_GAME],
   [/how long the pictures of a texture play/, "differs", "Its particles may live longer or shorter than in the game.", IN_GAME],
 ];
@@ -174,19 +173,19 @@ const ofSystem = (all: string[]) => all.filter((s) => !HERO.test(s)).map((s) => 
 function ofHero(all: string[]): Remark[] {
   const [stood, idle] = [STOOD, IDLE].map((r) => all.find((s) => r.test(s)));
   const posed = all.find((s) => POSED.test(s));
-  if (stood && posed) return [{ look: "maybe", text: "Nobody chose a hero, so this one was picked for you, in the pose that the author of the effect used. The game was not seen to use that pose, and there the effect moves with the hero.", todo: "Pick another hero on the right.", detail: [stood, posed] }, ...all.filter((s) => HERO.test(s) && s !== stood && s !== posed).map(oneOfHero)];
+  if (stood && posed) return [{ look: "maybe", text: "Nobody chose a hero, so this one was picked for you, in the pose that the author of the effect used. The game was not seen to use that pose, and there the effect moves with the hero.", todo: "Pick another hero under Setup, on the right.", detail: [stood, posed] }, ...all.filter((s) => HERO.test(s) && s !== stood && s !== posed).map(oneOfHero)];
   if (!stood || !idle) return all.filter((s) => HERO.test(s)).map(oneOfHero);
   const text = "Nobody chose a hero, so this one was picked for you and stands idle. In the game the effect moves with the hero, and on another it can sit or look otherwise.";
   const rest = all.filter((s) => HERO.test(s) && s !== stood && s !== idle);
-  return [{ look: "maybe", text, todo: "Pick another hero on the right.", detail: [stood, idle] }, ...rest.map(oneOfHero)];
+  return [{ look: "maybe", text, todo: "Pick another hero under Setup, on the right.", detail: [stood, idle] }, ...rest.map(oneOfHero)];
 }
 
 const HERO = /none is chosen|a hero stands in for that|leaves particles behind|this one stands in|hero stands idle|hero stands still|in the pose the author/;
 function oneOfHero(s: string): Remark {
-  if (/none is chosen/.test(s)) return { look: "differs", text: "It plays on a hero, and nobody stands here.", todo: "Pick a hero on the right.", detail: [s] };
+  if (/none is chosen/.test(s)) return { look: "differs", text: "It plays on a hero, and nobody stands here.", todo: "Pick a hero under Setup, on the right.", detail: [s] };
   if (/a hero stands in for that/.test(s)) return { look: "differs", text: "In the game this plays on a creature, a thing or a part of the map, not on a hero.", todo: IN_GAME, detail: [s] };
   if (/leaves particles behind/.test(s)) return { look: "differs", text: "The hero stays in one place here. In the game its particles are drawn out behind the hero.", todo: IN_GAME, detail: [s] };
-  if (STOOD.test(s)) return { look: "maybe", text: "It plays on a hero, and this one was picked for you. On another it can sit or look otherwise.", todo: "Pick another hero on the right.", detail: [s] };
+  if (STOOD.test(s)) return { look: "maybe", text: "It plays on a hero, and this one was picked for you. On another it can sit or look otherwise.", todo: "Pick another hero under Setup, on the right.", detail: [s] };
   if (POSED.test(s)) return { look: "maybe", text: "The hero is in the pose that the author of the effect used, over and over. The game was not seen to use that pose, and there the effect also moves with the hero's steps and casts.", detail: [s] };
   if (IDLE.test(s)) return { look: "maybe", text: "The hero stands idle here. In the game the effect also moves with the hero's steps and casts.", detail: [s] };
   return { look: "differs", text: "The hero stands still here. In the game the effect moves with the hero.", todo: IN_GAME, detail: [s] };
@@ -200,7 +199,7 @@ export function remarks(info: EffectInfo | JointInfo): Remark[] {
     return oneOrder(joined([...lost, ...ofTable(info), ...ofHero(info.system), ...shared(info), ...ofParts(info.lowered), ...info.unproven.map((u) => said(u, "unsure")).map((r) => (r.text === ORDER_TEXT && info.table.state === "verified" ? { ...r, text: ORDER_NOW } : r)), ...ofSystem(info.system)]));
   }
   const kids = info.children.filter((c) => !c.disabled).length;
-  const alone: Remark[] = kids ? [{ look: "differs", text: `You see one layer. The game plays ${kids === 1 ? "another" : `${kids} others`} with it.`, todo: "Pick “Together” above the picture.", detail: [`${kids} child effect${kids > 1 ? "s are" : " is"} not played with it.`] }] : [];
+  const alone: Remark[] = kids ? [{ look: "differs", text: `You see one layer. The game plays ${kids === 1 ? "another" : `${kids} others`} with it.`, todo: `Pick “With ${kids} more” above the picture.`, detail: [`${kids} child effect${kids > 1 ? "s are" : " is"} not played with it.`] }] : [];
   return oneOrder(joined([...ofTable(info), ...alone, ...ofHero(info.system), ...shared(info), ...ofParts(lowered(info)), ...ofSystem(info.system)]));
 }
 
@@ -211,16 +210,14 @@ function lowered(info: EffectInfo | JointInfo): Lowered[] {
 }
 
 const FEW = 3;
-/** How the tags of the systems or parts go with the verdict on the whole effect. */
-export function tagNote(info: EffectInfo | JointInfo, of: Verdict, each: "system" | "part"): string | null {
-  if (of === "exact" || of === "seeded") return null;
-  if (of === "edited") return `Each tag is for one ${each} alone, before your changes.`;
-  const lead = `Each tag is for one ${each} alone. The words at the top are for the whole effect.`;
-  if (of === "close" || of === "unused" || of === "sound" || (each === "part") === "members" in info) return lead;
+/** Which parts make the whole effect look otherwise than in the game, for the list of parts; the words at the top are for all of
+ *  it, so a list where nothing is marked says that it is something else. */
+export function tagNote(info: EffectInfo | JointInfo, of: Verdict): string | null {
+  if (of !== "not") return null;
   const names = [...new Set(lowered(info).filter((l) => said(l.reason, l.state).look === "differs").map((l) => plainName(l.class)))];
-  if (!names.length) return `${lead} No ${each} is what differs here: the list at the top says what does.`;
+  if (!names.length) return "Every part runs as in the game. “About” says what else differs.";
   const shown = names.length > FEW ? [...names.slice(0, FEW), `${names.length - FEW} more`] : names;
-  return `${lead} The parts that differ: ${words(shown)}. The list at the top says how, and what else does.`;
+  return `Different here: ${words(shown)}.`;
 }
 
 /** One word for what is seen: one system, or all together. Nothing changed by hand is ever called exact. `ended`: it is told to

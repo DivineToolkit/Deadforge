@@ -19,27 +19,21 @@ test("a search says how many models its filter hides", () => {
   assert.equal(outsideText("Heroes", 2, 1), "Only Heroes is shown. 1 more model matches elsewhere.");
 });
 
-test("the extractor clears the filter in one click, and shows the chosen hero's chip", () => {
+test("the extractor clears the filter in one click", () => {
   const page = source("pages/Extractor.tsx");
   assert.match(page, /outside > 0 && \([\s\S]{0,260}onClick=\{\(\) => \(setGroup\("all"\), setHero\(null\)\)\}>\s+Search everything/);
   assert.match(page, /!shown\.length && !outside && <p[^>]*>Nothing matches\./);
-  assert.match(page, /querySelector\("\.ex2-hero\.on"\)[\s\S]{0,300}scrollIntoView\([^)]*\);\s+\}, \[active, group, hero, heroes\]\);/);
-  assert.match(page, /className="ex2-heroes" ref=\{stripRef\}/);
 });
 
 test("two models of one name are told apart in the extract list", () => {
   const paths = ["models/heroes_staging/wraith/wraith.vmdl_c", "models/heroes_wip/wraith/wraith.vmdl_c"];
   assert.deepEqual([...tellApart(paths, () => "wraith").values()], ["wraith · heroes_staging/wraith", "wraith · heroes_wip/wraith"]);
-  assert.match(source("pages/Extractor.tsx"), /queued = tellApart\(\[\.\.\.picked\], stem\)[\s\S]+\{queued\.get\(p\)\}/);
+  assert.match(source("pages/Extractor.tsx"), /queued = tellApart\(picked, stem\)[\s\S]+\{queued\.get\(p\)\}/);
 });
 
-test("the extractor's last lines wrap, and a cancel is said in a small window too", () => {
-  const css = source("styles.css");
-  assert.match(css, /\n\.ex2-side \{[^}]*overflow-wrap: anywhere;/);
-  assert.match(css, /\.ex2-queue \{ flex: none;/);
-  // The small layout hides the column's muted lines.
-  assert.match(css, /\.ex2-side > p\.muted[^{]*\{ display: none; \}/);
-  assert.match(source("pages/Extractor.tsx"), /\{stopped && <p className="ex2-stopped small">/);
+test("the extractor's results wrap, and a cancel is said", () => {
+  assert.match(source("pages/extractor.css"), /\n\.xt-results \{[^}]*overflow-wrap: anywhere;/);
+  assert.match(source("pages/Extractor.tsx"), /\{stopped && <p className="lib-note" role="status">/);
 });
 
 test("a refused extract is said once: by its row, or by a toast when there is none", () => {

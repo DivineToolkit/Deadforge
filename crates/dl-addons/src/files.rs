@@ -1,5 +1,6 @@
 //! Names and files in addons.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use s2_vpk::VpkArchive;
@@ -78,6 +79,25 @@ pub fn content_of(v: &VpkArchive) -> String {
         sum = sum.wrapping_add(h);
     }
     format!("{}-{sum:016x}", v.entries().len())
+}
+
+/// Whether the file at `pak` ends before the data that its list `v` names in it, as a download that broke off does.
+pub fn cut_off(v: &VpkArchive, pak: &Path) -> bool {
+    let own = v.entries().iter().filter(|e| e.archive_index() == s2_vpk::EMBEDDED_ARCHIVE && e.length() > 0);
+    let Some(end) = own.map(|e| u64::from(e.offset()) + u64::from(e.length())).max() else { return false };
+    let mut head = [0; 12];
+    let Ok(Ok(len)) = std::fs::File::open(pak).map(|mut f| f.read_exact(&mut head).and_then(|()| f.metadata()).map(|m| m.len())) else { return false };
+    let [_, version, list] = [0, 4, 8].map(|at| u32::from_le_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]));
+    // Before its list, the second version has four more numbers.
+    let start = if version == 1 { 12 } else { 28 };
+    len < start + u64::from(list) + end
+}
+
+/// How many files in the archive itself are not what their checksum says. All of them are read.
+pub(crate) fn changed(v: &VpkArchive) -> usize {
+    // Some programs write no checksums.
+    let own = v.entries().iter().filter(|e| e.archive_index() == s2_vpk::EMBEDDED_ARCHIVE && e.crc() != 0);
+    own.map(|e| v.read_verified(e)).filter(Result::is_err).count()
 }
 
 /// The numbered parts of an archive go by its name, which a backup has not.

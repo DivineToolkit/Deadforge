@@ -1,6 +1,7 @@
 // The viewport of the Effects page with the controls below it.
 import { useEffect, useRef, useState } from "react";
-import { Crosshair, Dices, Grid3x3, MapPin, Moon, Pause, Play, Repeat, RotateCcw, Square, StepBack, StepForward, User, X } from "lucide-react";
+import { Crosshair, Dices, Grid3x3, MapPin, Moon, Pause, Play, Repeat, RotateCcw, SkipBack, SlidersHorizontal, Square, StepBack, StepForward, Sun, User } from "lucide-react";
+import Popover from "../components/Popover";
 import CastField, { LAST_CAST } from "./CastField";
 import { changeEffect, fetchFrames, fetchModel, fetchMotion, fetchParts, fetchTexture, stopEffect, type Change, type Ending, type Off } from "./api";
 import { enter, follow, momentOf, type Moment } from "./change";
@@ -48,7 +49,7 @@ type Props = {
   none: string | null;
   /** Some of what the game draws in it is not drawn here. */
   lacks: boolean;
-  /** Its end here says nothing of the game: it was changed by hand, or some of it does not run here. */
+  /** Its end here says nothing of the game: it was changed by hand, some of it does not run here, or the game may never play it. */
   unsure: boolean;
   /** Whether a renderer is drawn. */
   seen: (renderer: number) => boolean;
@@ -61,13 +62,15 @@ type Props = {
   /** The random values come from a seed, not as the game deals them. */
   seeded: boolean;
   setSeeded: (on: boolean) => void;
+  /** Plays one that cannot be as in the game, with other numbers. */
+  playAnyway: () => void;
   /** Takes the particles alive in each system. */
   live: Live<number[]>;
   /** A value that is no number came up while it played. */
   onBroken: () => void;
 };
 
-export default function EffectStage({ info, alone, active, busy, again: kept, fit, gone, none, lacks, unsure, seen, off: without, hand, place, ends, setEnds, seeded, setSeeded, live: alive, onBroken }: Props) {
+export default function EffectStage({ info, alone, active, busy, again: kept, fit, gone, none, lacks, unsure, seen, off: without, hand, place, ends, setEnds, seeded, setSeeded, playAnyway, live: alive, onBroken }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<EffectScene | null>(null);
   const player = useRef<Player | null>(null);
@@ -456,6 +459,11 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
           {(gone || fault || hud.fault || (none && !hud.drawn)) && (
             <div className="efx-over" role="status">
               <p>{gone ? `With this change the effect cannot be opened, so the picture is the one before it: ${gone}` : (fault ?? hud.fault ?? none)}</p>
+              {session === null && !gone && (
+                <button className="primary" disabled={busy} onClick={playAnyway}>
+                  Play it anyway, with other numbers
+                </button>
+              )}
             </div>
           )}
           <div className="efx-notes" role="status">
@@ -484,73 +492,61 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
             {backdrop === "dark" && !none && needsBackdrop(info) && <div className="efx-note">This effect darkens or brightens what is behind it. Pick the grey background to see it.</div>}
           </div>
         </div>
-        <div className="efx-tools">
-          <span className="seg" role="group" aria-label="Background">
-            <button className={chosen ? "" : "on"} aria-pressed={!chosen} title={`Grey for effects that get lost before the dark, dark for all others. Now: ${best}`} onClick={() => setChosen(null)}>
-              Auto
-            </button>
-            {(Object.keys(BACKDROPS) as Backdrop[]).map((b) => (
-              <button key={b} className={chosen === b ? "on" : ""} aria-pressed={chosen === b} onClick={() => setChosen(b)}>
-                {b[0].toUpperCase() + b.slice(1)}
-              </button>
-            ))}
-          </span>
-          <button className={"efx-icon" + (grid ? " on" : "")} aria-pressed={grid} aria-label="Floor grid" title="Floor grid" onClick={() => setGrid(!grid)}>
-            <Grid3x3 size={15} />
+        <div className="mv-tools">
+          <button className="icon-btn" aria-pressed={grid} aria-label="Floor grid" title="Floor grid" onClick={() => setGrid(!grid)}>
+            <Grid3x3 size={16} />
           </button>
           {rows.length > 0 && (
-            <button className={"efx-icon" + (marks ? " on" : "")} aria-pressed={marks} aria-label="Control points" title="Show the control points" onClick={() => setMarks(!marks)}>
-              <MapPin size={15} />
+            <button className="icon-btn" aria-pressed={marks} aria-label="Control points" title="Show the control points" onClick={() => setMarks(!marks)}>
+              <MapPin size={16} />
             </button>
           )}
           {model && (
-            <button className={"efx-icon" + (person ? " on" : "")} aria-pressed={person} aria-label="The hero" title="Show the hero it plays on" onClick={() => setPerson(!person)}>
-              <User size={15} />
+            <button className="icon-btn" aria-pressed={person} aria-label="The hero" title="Show the hero it plays on" onClick={() => setPerson(!person)}>
+              <User size={16} />
             </button>
           )}
           {info.probe?.lit && (
-            <button className={"efx-icon" + (light === "map" ? " on" : "")} aria-pressed={light === "map"} aria-label="Light of the map" title={light === "map" ? "Lit dimly, as on a map at night. Click for white light" : "Lit white. Click for the light of a map at night"} onClick={() => setLight(light === "map" ? "white" : "map")}>
-              <Moon size={15} />
+            <button className="icon-btn" aria-pressed={light === "map"} aria-label="Light of the map" title={light === "map" ? "Lit dimly, as on a map at night. Click for white light" : "Lit white. Click for the light of a map at night"} onClick={() => setLight(light === "map" ? "white" : "map")}>
+              <Moon size={16} />
             </button>
           )}
-          <button className="efx-icon" aria-label="Reset the view" title="Reset the view" onClick={() => scene.current?.aim(info.probe)}>
-            <Crosshair size={15} />
+          <Popover bare className="icon-btn" panel="efx-picture" title="Background and brightness" label={<Sun size={16} aria-label="Background and brightness" />}>
+            <h4 className="pop-h">Background</h4>
+            <span className="seg" role="group" aria-label="Background">
+              <button className={chosen ? "" : "on"} aria-pressed={!chosen} title={`Grey for effects that get lost before the dark, dark for all others. Now: ${best}`} onClick={() => setChosen(null)}>
+                Auto
+              </button>
+              {(Object.keys(BACKDROPS) as Backdrop[]).map((b) => (
+                <button key={b} className={chosen === b ? "on" : ""} aria-pressed={chosen === b} onClick={() => setChosen(b)}>
+                  {b[0].toUpperCase() + b.slice(1)}
+                </button>
+              ))}
+            </span>
+            <h4 className="pop-h">Brightness of this picture</h4>
+            <input type="range" aria-label="Brightness of this picture" title="The file stays as it is. Double-click puts it back." min={-3} max={3} step={0.25} value={Math.log2(exposure)} onChange={(e) => setExposure(2 ** Number(e.target.value))} onDoubleClick={() => setExposure(1)} />
+          </Popover>
+          <button className="icon-btn" aria-label="Reset the view" title="Reset the view" onClick={() => scene.current?.aim(info.probe)}>
+            <Crosshair size={16} />
           </button>
-          <label className="efx-field" title="Only how bright this picture is. The file stays as it is.">
-            Brightness
-            <input type="range" min={-3} max={3} step={0.25} value={Math.log2(exposure)} onChange={(e) => setExposure(2 ** Number(e.target.value))} />
-          </label>
         </div>
       </div>
       <div className="efx-bar">
-        <div className="efx-play">
-          <button className="efx-icon" disabled={off} aria-label="Start over" title="Start over (R)" onClick={restart}>
-            <RotateCcw size={15} />
-          </button>
-          <button className="efx-icon" disabled={off} aria-label="One frame back" title="One frame back (,)" onClick={() => step(-1)}>
-            <StepBack size={15} />
-          </button>
-          <button className="efx-icon main" disabled={off} aria-label={hud.playing ? "Pause" : "Play"} title={hud.playing ? "Pause (Space)" : "Play (Space)"} onClick={toggle}>
-            {hud.playing ? <Pause size={17} /> : <Play size={17} />}
-          </button>
-          <button className="efx-icon" disabled={off} aria-label="One frame on" title="One frame on (.)" onClick={() => step(1)}>
-            <StepForward size={15} />
-          </button>
-          <button className={"efx-icon" + (loop ? " on" : "")} disabled={off} aria-pressed={loop} aria-label="Repeat" title="Repeat: an effect that has ended starts over by itself. In the game it plays once" onClick={repeat}>
-            <Repeat size={15} />
-          </button>
-          <button className="small-btn efx-stop" disabled={off} title="Ends the effect now and plays its ending, if it has one. The ending was compared with the game. Abilities end what lasts this way, by the game's code." onClick={() => void stop(player.current?.tick ?? 0)}>
-            <Square size={12} /> End it now
-          </button>
-          <button className="small-btn efx-stop" disabled={off} title="Takes everything away now, without an ending. Beams and previews of targets end this way in the game." onClick={() => void stop(player.current?.tick ?? 0, "gone")}>
-            Destroy at once
-          </button>
-          {ends != null && (
-            <button className="small-btn efx-stop" disabled={off} title="Let it play without being told to end" onClick={() => void stop(null)}>
-              <X size={12} /> {how === "full" ? "Ends" : "Destroyed"} at {(ends / rate).toFixed(2)} s
-            </button>
-          )}
-        </div>
+        <button className="icon-btn" disabled={off} aria-label="Start over" title="Start over (R)" onClick={restart}>
+          <SkipBack size={16} />
+        </button>
+        <button className="icon-btn efx-step" disabled={off} aria-label="One frame back" title="One frame back (,)" onClick={() => step(-1)}>
+          <StepBack size={16} />
+        </button>
+        <button className="icon-btn go" disabled={off} aria-label={hud.playing ? "Pause" : "Play"} title={hud.playing ? "Pause (Space)" : "Play (Space)"} onClick={toggle}>
+          {hud.playing ? <Pause size={17} /> : <Play size={17} />}
+        </button>
+        <button className="icon-btn efx-step" disabled={off} aria-label="One frame on" title="One frame on (.)" onClick={() => step(1)}>
+          <StepForward size={16} />
+        </button>
+        <button className="icon-btn" disabled={off} aria-pressed={loop} aria-label="Repeat" title="Repeat: an effect that has ended starts over by itself. In the game it plays once" onClick={repeat}>
+          <Repeat size={16} />
+        </button>
         <input
           className="efx-time"
           type="range"
@@ -569,17 +565,34 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
             setHud((h) => ({ ...h, tick: Number(e.target.value), playing: false }));
           }}
         />
-        <span className="efx-num" title={`Frame ${hud.tick}`}>
+        <span className="efx-num" title={`Frame ${hud.tick}. ${grouped(hud.alive)} ${hud.alive === 1 ? "particle" : "particles"} alive; ${hud.drawn} sprites, strips and models drawn`}>
           {hud.seconds.toFixed(2)} s
         </span>
-        {runsOn && session != null && <span className="efx-num muted">of {Math.round(end / rate)} s and on</span>}
-        <span className="efx-num muted" title={`${hud.drawn} sprites, strips and models drawn`}>
-          {grouped(hud.alive)} {hud.alive === 1 ? "particle" : "particles"}
-        </span>
-      </div>
-      <div className="efx-bar efx-more">
-        <span className="efx-field">
-          Speed
+        <Popover bare className={"efx-end" + (ends != null ? " some" : "")} panel="efx-ends" disabled={off} title="End the effect, as an ability does in the game" label={<><Square size={14} /> <span>{ends == null ? "End it" : `${how === "full" ? "Ends" : "Gone"} at ${(ends / rate).toFixed(2)} s`}</span></>}>
+          {(close) => (
+            <>
+              <button className="pick-row two" onClick={() => (close(), void stop(player.current?.tick ?? 0))}>
+                <span>
+                  End it now<small>With its ending, if it has one. Abilities end what lasts this way.</small>
+                </span>
+              </button>
+              <button className="pick-row two" onClick={() => (close(), void stop(player.current?.tick ?? 0, "gone"))}>
+                <span>
+                  Take it away at once<small>Without an ending, as beams and previews of targets end.</small>
+                </span>
+              </button>
+              {ends != null && (
+                <button className="pick-row two" onClick={() => (close(), void stop(null))}>
+                  <span>
+                    Let it play on<small>Nothing tells it to end any more.</small>
+                  </span>
+                </button>
+              )}
+            </>
+          )}
+        </Popover>
+        <Popover bare className="efx-speed" panel="efx-how" title="Speed, frame rate and random values" label={<><SlidersHorizontal size={15} /> <span>{speed}×</span></>}>
+          <h4 className="pop-h">Speed</h4>
           <span className="seg" role="group" aria-label="Playback speed">
             {SPEEDS.map((v) => (
               <button key={v} disabled={off} className={speed === v ? "on" : ""} aria-pressed={speed === v} onClick={() => setSpeed(v)}>
@@ -587,31 +600,34 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
               </button>
             ))}
           </span>
-        </span>
-        <label className="efx-field" title="The game simulates one step for every frame it shows, so an effect differs a little between frame rates.">
-          Game frame rate
-          <select disabled={off} value={rate} onChange={(e) => change({ rate: Number(e.target.value) })}>
-            {RATES.map((r) => (
-              <option key={r} value={r}>
-                {r} fps
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="efx-field" title="How the random values are dealt. The game plays its effects without a seed; an effect created with a seed gets its values one particle at a time.">
-          Random
-          <select disabled={off} value={seeded ? "seeded" : "game"} onChange={(e) => change({ seeded: e.target.value === "seeded" })}>
-            <option value="game">as the game plays it</option>
-            <option value="seeded">with a fixed seed</option>
-          </select>
-        </label>
-        <label className="efx-field" title="The game picks other random values for every cast. The same number, from 1 to 4,294,967,295, always gives the same one here.">
-          {seeded ? "Seed" : "Cast"}
-          <CastField disabled={off} value={cast} set={(cast) => change({ cast })} />
-        </label>
-        <button className="small-btn efx-dice" disabled={off} onClick={() => change({ cast: (cast % LAST_CAST) + 1 })}>
-          <Dices size={14} /> {seeded ? "Next seed" : "New cast"}
-        </button>
+          <h4 className="pop-h">As the game plays it</h4>
+          <label className="efx-field" title="The game simulates one step for every frame it shows, so an effect differs a little between frame rates.">
+            Frame rate
+            <select disabled={off} value={rate} onChange={(e) => change({ rate: Number(e.target.value) })}>
+              {RATES.map((r) => (
+                <option key={r} value={r}>
+                  {r} fps
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="efx-field" title="How the random values are dealt. The game plays its effects without a seed; an effect created with a seed gets its values one particle at a time.">
+            Random values
+            <select disabled={off} value={seeded ? "seeded" : "game"} onChange={(e) => change({ seeded: e.target.value === "seeded" })}>
+              <option value="game">as in the game</option>
+              <option value="seeded">fixed seed</option>
+            </select>
+          </label>
+          <div className="efx-field" title="The game picks other random values for every cast. The same number, from 1 to 4,294,967,295, always gives the same one here.">
+            {seeded ? "Seed" : "Cast"}
+            <span>
+              <CastField disabled={off} value={cast} set={(cast) => change({ cast })} />
+              <button className="icon-btn" disabled={off} title={seeded ? "Next seed" : "Another cast"} aria-label={seeded ? "Next seed" : "Another cast"} onClick={() => change({ cast: (cast % LAST_CAST) + 1 })}>
+                <Dices size={16} />
+              </button>
+            </span>
+          </div>
+        </Popover>
       </div>
     </div>
   );

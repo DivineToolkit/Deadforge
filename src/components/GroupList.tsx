@@ -51,6 +51,8 @@ export default function GroupList({ label, items, picked, onPick, openAll = fals
   const restsOn = useRef<string | null>(null);
   /** The row ticked last: Shift ticks from there. */
   const lastTick = useRef<string | null>(null);
+  /** What was picked when it was last brought into view. */
+  const seen = useRef<string | null>(null);
   const groups = useMemo(() => grouped(items, (i) => i.group, first, last), [items, first?.join(), last?.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const few = openAll || groups.length <= 2;
   const rows = useMemo(() => rowsOfGroups(groups, (g) => hand[g] ?? few), [groups, hand, few]);
@@ -71,7 +73,11 @@ export default function GroupList({ label, items, picked, onPick, openAll = fals
     [],
   );
   // Another search starts with every group open again.
-  useEffect(() => void setHand({}), [openAll]);
+  useEffect(() => {
+    setHand({});
+    // After it the list shows where what is picked lies, not only closed groups.
+    if (!openAll) seen.current = null;
+  }, [openAll]);
   useEffect(() => {
     if (openAll) box.current?.scrollTo({ top: 0 });
   }, [items, openAll]);
@@ -82,7 +88,6 @@ export default function GroupList({ label, items, picked, onPick, openAll = fals
     el.scrollTop = middle ? Math.max(0, i * ROW - height / 2) : i * ROW < el.scrollTop ? i * ROW : (i + 1) * ROW - height;
   };
   // What was opened elsewhere is brought into view, with its group open.
-  const seen = useRef<string | null>(null);
   useEffect(() => {
     if (!picked || !height || seen.current === picked) return;
     const group = items.find((i) => i.id === picked)?.group;

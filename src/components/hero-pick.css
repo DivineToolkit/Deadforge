@@ -1,0 +1,36 @@
+.pop { position: relative; flex: none; }
+.pop-btn { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.pop-chev { color: var(--muted); transition: transform .15s; }
+.pop.open .pop-chev { transform: rotate(180deg); }
+.pop.open > .pop-btn { background: rgba(255,255,255,.11); }
+.pop-btn.some { color: var(--lilac); background: var(--sel); }
+.pop-btn .count-pill { margin: 0; }
+.pop-panel {
+  position: absolute; z-index: 70; top: calc(100% + 6px); left: 0; min-width: 240px; box-sizing: border-box; overflow: auto; padding: 14px;
+  display: flex; flex-direction: column; gap: 8px; border-radius: 14px; background: var(--raised); border: 1px solid var(--line-strong); box-shadow: 0 20px 60px -10px rgba(0,0,0,.75);
+  animation: df-pop .16s var(--ease-out) both;
+}
+.pop-panel.right { left: auto; right: 0; }
+.pop-panel.up { top: auto; bottom: calc(100% + 6px); }
+.pop-h { margin: 8px 0 0; font-size: 12px; font-weight: 600; color: var(--muted); }
+.pop-h:first-child { margin-top: 0; }
+.pop-row { display: flex; align-items: center; gap: 8px; }
+.pop-row > :is(input, select) { flex: 1; min-width: 0; }
+.pop-panel > button:not([class*=hp-]) { justify-content: center; }
+.pop-check { display: flex; align-items: center; gap: 8px; min-height: 24px; cursor: pointer; }
+
+.hp-btn { padding: 0 9px 0 6px; }
+.hp-btn > svg:first-child { margin: 0 2px 0 4px; color: var(--icon); }
+.hp-btn b { font-weight: 600; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.hp-panel { width: 452px; max-width: calc(100vw - 40px); }
+.hp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 4px; }
+.hp-hero { min-height: 0; padding: 7px 4px 6px; display: flex; flex-direction: column; align-items: center; gap: 5px; background: none; border-radius: 10px; font-size: 12px; font-weight: 500; line-height: 15px; color: var(--text-2); }
+.hp-hero span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hp-hero.on { background: var(--sel); color: var(--lilac); }
+.hp-hero.on .hero-face { box-shadow: 0 0 0 2px var(--accent-2); }
+.hp-all, .hp-other { display: flex; align-items: center; gap: 9px; justify-content: flex-start; background: none; font-weight: 500; }
+.hp-all.on, .hp-other.on { background: var(--sel); color: var(--lilac); }
+.hp-all svg:last-child:not(:first-child) { margin-left: auto; }
+.hp-rest { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
+.hp-other { min-height: 28px; padding: 0 8px; }
+.hp-other span:first-child { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

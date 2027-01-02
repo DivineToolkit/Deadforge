@@ -25,6 +25,7 @@ export type AddChain = {
   radius: number;
   radius_tip: number | null;
   bend: number;
+  torsion?: number;
   friction: number;
   spring: number;
   damping: number;
@@ -45,6 +46,7 @@ export type AddChainArg = {
   radius?: number;
   radius_tip?: number | null;
   bend?: number;
+  torsion?: number;
   friction?: number;
   spring?: number;
   damping?: number;
@@ -57,6 +59,8 @@ export type AddChainArg = {
   bounce_max?: number;
 };
 export type AddInfo = { bones: AddBone[]; body: AddBody[] };
+export type AddReport = { added: Added[]; refused: string[] };
+export type Added = { id: string; from: string; note: string | null };
 export type AddonPak = { name: string; bytes: number; mine?: boolean; held?: boolean };
 export type AddonsInfo = {
   dir: string | null;
@@ -137,7 +141,13 @@ export type Camera = {
   up: [number, number, number];
   wide: [number, number];
 };
-export type CameraReport = { changed: string[]; skipped: string[]; unread?: string[]; error: string | null };
+export type CameraReport = {
+  changed: string[];
+  skipped: string[];
+  unread?: string[];
+  error: string | null;
+  waiting?: boolean;
+};
 export type Change = { was?: Original; part_class?: string } & Op;
 export type ChangeArg = {
   rate?: number | null;
@@ -151,6 +161,7 @@ export type Changed = { generation: number; tick: number; caught_up: boolean };
 export type Child = { path: string; found: boolean; disabled: boolean; end_cap: boolean; delay: number };
 export type ChildView = { index: number; name: string; enabled: boolean; delay: number; end_cap: boolean };
 export type Choice = string | number;
+export type Clash = { id: string; files: number };
 export type ClipInfo = {
   index: number;
   name: string;
@@ -401,6 +412,14 @@ export type FloatInArg = { source: Source; map?: Map };
 export type FolderRow = { name: string; file_count: number };
 export type Font = { name: string; path: string; index: number };
 export type ForSaves = { packs: number; bytes: number };
+export type Frame = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  fill?: [number, number, number] | null;
+  sharpen?: boolean;
+};
 export type Freed = { deleted: string[]; left?: string[] };
 export type GivenAs = "fits" | "other" | "nothing";
 export type GraphInfo = { variation: string; skeleton: string; slots: GraphSlot[] };
@@ -423,7 +442,7 @@ export type GroupSettingArg = {
 };
 export type Has = "set" | "given";
 export type HeatStop = { pos: number; rgb: [number, number, number] };
-export type Hero = { code: string; in_mod: boolean; titles: string[]; pictures: Picture[] };
+export type Hero = { code: string; in_mod: boolean; titles: string[]; pictures: Picture[]; model: string | null };
 export type HeroNames = { game: Record<string, string>; shown: Record<string, string> };
 export type HeroText = { title: string | null; name: string | null; title_edited: boolean; name_edited: boolean };
 export type ImageEntry = { path: string; size: number; origin: string; edited: boolean };
@@ -472,6 +491,32 @@ export type JointInfo = {
   decals: Decal[];
   renderers: Renderer[];
   probe: Probe | null;
+};
+export type JointSetting = {
+  simulate?: boolean;
+  goal_strength?: number;
+  goal_damping?: number;
+  gravity?: number;
+  mass?: number;
+  radius?: number;
+  friction?: number;
+  stretch?: number;
+  bend?: number;
+  torsion?: number;
+  stray?: number;
+};
+export type JointSettingArg = {
+  simulate?: boolean | null;
+  goal_strength?: number | null;
+  goal_damping?: number | null;
+  gravity?: number | null;
+  mass?: number | null;
+  radius?: number | null;
+  friction?: number | null;
+  stretch?: number | null;
+  bend?: number | null;
+  torsion?: number | null;
+  stray?: number | null;
 };
 export type Key = { x: number; y: number; slope_in: number; slope_out: number };
 export type Kind =
@@ -544,6 +589,15 @@ export type MaterialInfo = {
   textures: TextureRef[];
 };
 export type Member = { path: string; place: number[]; delay: number; at_end: boolean; lists: PartList[] };
+export type ModLooks = {
+  id: string;
+  heroes: string[];
+  files: number;
+  kinds: Record<string, number>;
+  clashes: Clash[];
+  cut: boolean;
+  gone: string[];
+};
 export type ModelEditInfo = { target: string; source: string; model: string; files: number; bytes: number; missing: string[] };
 export type ModelEntry = { path: string; size: number };
 export type ModelOutline = { solid: boolean; width: number; tint: [number, number, number]; painted: number };
@@ -682,6 +736,7 @@ export type PhysInfo = {
   jiggles: Jiggle[];
   colliders: PhysCollider[];
   gravity_scale: number;
+  params: Record<string, number>;
   settings: PhysSettings;
   edited: boolean;
   skipped: number;
@@ -709,6 +764,8 @@ export type PhysSettings = {
   added: AddChain[];
   added_body: string[];
   loose: number;
+  joints?: Record<string, JointSetting>;
+  model?: Record<string, number>;
 };
 export type PhysSettingsArg = {
   groups?: Record<string, GroupSettingArg>;
@@ -716,8 +773,10 @@ export type PhysSettingsArg = {
   added?: AddChainArg[];
   added_body?: string[];
   loose?: number;
+  joints?: Record<string, JointSettingArg>;
+  model?: Record<string, number>;
 };
-export type Picture = { role: string; path: string };
+export type Picture = { role: string; path: string; ability: string | null };
 export type Piece = {
   id: string;
   name: string;
@@ -1146,6 +1205,7 @@ export type VoiceFilter = {
   edited?: string | null;
   origin?: string | null;
   text?: string;
+  spellings?: Record<string, string[]>;
   min_duration?: number | null;
   max_duration?: number | null;
   only_with_clips?: boolean;
@@ -1194,7 +1254,7 @@ export interface Commands {
   anim_clips: { args: { skeleton: string; model?: string | null }; reply: AnimClip[] };
   anim_graph: { args: { path: string }; reply: AnimGraphView };
   anim_graphs: { args: { variation: string }; reply: AnimGraphRow[] };
-  anim_heroes: { args: Record<string, never>; reply: AnimHero[] };
+  anim_heroes: { args: { repair?: string[] | null }; reply: AnimHero[] };
   anim_loop: { args: { graph: string; slot: number; on?: boolean | null }; reply: null };
   anim_revert: { args: { graph?: string | null }; reply: string[] };
   anim_soften: { args: { skeleton: string; clip: string; on: boolean; embedded?: string | null }; reply: number | null };
@@ -1275,9 +1335,12 @@ export interface Commands {
   image_png: { args: { path: string; original: boolean; max?: number | null }; reply: string };
   image_save: { args: { path: string; out: string }; reply: null };
   images_save: { args: { paths: string[]; dir: string }; reply: number };
+  library_add: { args: { dir: string; files: string[] }; reply: AddReport };
   library_export: { args: { dir: string; id: string; output: string }; reply: number };
   library_extract: { args: { dir: string; id: string; outDir: string; name: string }; reply: FilesOut };
+  library_looks: { args: { dir: string; ids: string[]; known: string[] }; reply: ModLooks[] };
   library_put_together: { args: { dir: string; id: string }; reply: string };
+  library_remove: { args: { dir: string; id: string }; reply: null };
   library_reveal: { args: { dir: string; id: string }; reply: null };
   library_scan: { args: { gameVpk?: string | null }; reply: LibraryInfo };
   library_toggle: { args: { dir: string; id: string; enable: boolean }; reply: Toggled };
@@ -1320,7 +1383,7 @@ export interface Commands {
   preview_texture: { args: { path: string; maxDim?: number | null; opaque?: boolean | null }; reply: TexturePreview };
   quit: { args: Record<string, never>; reply: null };
   redo: { args: Record<string, never>; reply: string | null };
-  search_vpk: { args: { query: string; also?: string | null; exts?: string[] | null; game?: boolean | null }; reply: SearchResult };
+  search_vpk: { args: { query: string; also?: string[] | null; exts?: string[] | null; game?: boolean | null }; reply: SearchResult };
   select_heroes: { args: Record<string, never>; reply: Hero[] };
   select_text: { args: { code: string }; reply: HeroText };
   set_game_vpk: { args: { path?: string | null }; reply: SearchResult };
@@ -1338,7 +1401,7 @@ export interface Commands {
   texture_alpha: { args: { path: string; pngPath: string; outline?: boolean | null }; reply: TexAlpha };
   texture_cards: { args: { path: string }; reply: TexCards };
   texture_edits: { args: Record<string, never>; reply: TexEditInfo[] };
-  texture_image: { args: { path: string; pngPath: string; keepShape?: boolean | null }; reply: TexImage };
+  texture_image: { args: { path: string; pngPath: string; keepShape?: boolean | null; frame?: Frame | null }; reply: TexImage };
   texture_revert: { args: { paths?: string[] | null; material?: string | null }; reply: null };
   title_draw: { args: { text: string; font: string; index: number; color: string; spacing: number }; reply: string };
   title_fonts: { args: Record<string, never>; reply: Font[] };

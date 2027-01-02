@@ -1,8 +1,10 @@
 //! The mods in the addons folder.
 
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use dl_addons::{same_place, told_back, Addons, LibraryPak, Notes};
+use dl_addons::{cut_off, missing_parts, same_place, told_back, Addons, LibraryPak, Notes, Put};
+use s2_vpk::VpkArchive;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
@@ -179,6 +181,164 @@ pub(crate) async fn library_put_together<R: Runtime>(app: AppHandle<R>, dir: Str
     .await
 }
 
+/// A mod put into addons: its library id, and the name of the file it came from.
+#[derive(Serialize)]
+pub(crate) struct Added {
+    id: String,
+    from: String,
+    /// What else the creator should know of it.
+    note: Option<String>,
+}
+
+/// What to know of a mod that was added. `out` takes a mod out of addons, and says whether it did.
+fn note_of(put: &Put, out: impl Fn(&str) -> bool) -> Option<String> {
+    let mut all = Vec::new();
+    if put.changed > 0 {
+        let files = if put.changed == 1 { "One file in it is".to_string() } else { format!("{} files in it are", put.changed) };
+        all.push(format!("{files} not as its maker packed it. If it looks wrong in the game, download it again."));
+    }
+    for id in &put.broken {
+        let name = id.rsplit('/').next().unwrap_or(id);
+        all.push(if out(id) {
+            format!("The copy you had, {name}, was not whole, so it went to the Recycle Bin.")
+        } else {
+            format!("The copy you had, {name}, is not whole. Remove it.")
+        });
+    }
+    (!all.is_empty()).then(|| all.join(" "))
+}
+
+/// What is wrong with a zip, as the library says it.
+fn not_added(name: &str, why: &str) -> String {
+    let mut rest = why.chars();
+    let first: String = rest.next().into_iter().flat_map(char::to_uppercase).collect();
+    format!("{name} was not added. {first}{}.", rest.as_str().trim_end_matches('.'))
+}
+
+/// What came of adding files: the mods that are in now, and why the others are not.
+#[derive(Serialize)]
+pub(crate) struct AddReport {
+    added: Vec<Added>,
+    refused: Vec<String>,
+}
+
+/// Puts mods into addons: each a `.vpk` of any name, or a `.zip` with one in it. The picked files stay where they are.
+#[tauri::command]
+pub(crate) async fn library_add<R: Runtime>(app: AppHandle<R>, dir: String, files: Vec<String>) -> Result<AddReport, AppError> {
+    jobs::run(app, "library", move |state, job| {
+        not_the_games(&dir);
+        let addons = addons(&dir);
+        let _one = held(&state.files);
+        let mut out = AddReport { added: vec![], refused: vec![] };
+        for (i, f) in files.iter().enumerate() {
+            let from = Path::new(f).file_name().unwrap_or_default().to_string_lossy().into_owned();
+            // What is in already stays in.
+            if job.step(i, files.len(), &from).is_break() {
+                break;
+            }
+            let vpk = modzip::vpk_of(f).map_err(|e| not_added(&from, &e));
+            let put = vpk.and_then(|vpk| addons.add(Path::new(&vpk)).map_err(|e| e.to_string()));
+            super::voice::unstage(Path::new(f));
+            match put {
+                Ok(put) => {
+                    arrived(&Path::new(&dir).join(&put.id));
+                    let note = note_of(&put, |id| take_out(state, &addons, id).is_ok());
+                    out.added.push(Added { id: put.id, from, note });
+                }
+                Err(e) => out.refused.push(e),
+            }
+        }
+        Ok(out)
+    })
+    .await
+}
+
+/// Takes a mod out of addons: its files go to the Recycle Bin.
+#[tauri::command]
+pub(crate) async fn library_remove<R: Runtime>(app: AppHandle<R>, dir: String, id: String) -> Result<(), AppError> {
+    run_blocking(move || {
+        not_the_games(&dir);
+        let state = app.state::<AppState>();
+        let _one = held(&state.files);
+        take_out(&state, &addons(dir), &id)
+    })
+    .await
+}
+
+/// Moves the mod with this library id to the Recycle Bin, unless it is open here or in the game.
+fn take_out(state: &State<AppState>, addons: &Addons, id: &str) -> Result<(), AppError> {
+    let pak = addons.mod_at(id)?;
+    let name = pak.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    if open_archive(state).is_ok_and(|l| same_place(&backups::opened_path(state, &l), &pak)) {
+        return Err(AppError::refused(format!("{name} is the mod you have open, so it was not removed. Open another one first.")));
+    }
+    not_in_game(&pak, "removed", "")?;
+    Ok(addons.remove(id)?)
+}
+
+/// What a mod in the library is about.
+#[derive(Serialize)]
+pub(crate) struct ModLooks {
+    id: String,
+    /// The heroes it changes, by their code names.
+    heroes: Vec<String>,
+    files: usize,
+    /// How many files of each kind it has, by their ending.
+    kinds: BTreeMap<String, usize>,
+    /// The other mods that are on and have some of its files too, but not the same: the game takes each from one mod only.
+    clashes: Vec<Clash>,
+    /// The end of its file is missing.
+    cut: bool,
+    /// Its numbered parts that are not there, or not its own.
+    gone: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Clash {
+    id: String,
+    files: usize,
+}
+
+/// Looks into the mods with these library ids. `known`: the code names of the heroes there are.
+#[tauri::command]
+pub(crate) async fn library_looks(dir: String, ids: Vec<String>, known: Vec<String>) -> Result<Vec<ModLooks>, AppError> {
+    run_blocking(move || Ok::<_, AppError>(looks(&addons(dir), &ids, &known))).await
+}
+
+fn looks(addons: &Addons, ids: &[String], known: &[String]) -> Vec<ModLooks> {
+    // Nothing is said of one that cannot be read.
+    let mods: Vec<(&String, VpkArchive)> = ids.iter().filter_map(|id| Some((id, VpkArchive::open(addons.mod_at(id).ok()?).ok()?))).collect();
+    let on = |id: &str| !id.contains('/');
+    let mut holders: HashMap<&str, Vec<(usize, u32)>> = HashMap::new();
+    for (n, (_, v)) in mods.iter().enumerate().filter(|(_, (id, _))| on(id)) {
+        for e in v.entries().iter() {
+            holders.entry(e.path()).or_default().push((n, e.crc()));
+        }
+    }
+    let look = |(n, (id, v)): (usize, &(&String, VpkArchive))| {
+        let pak = addons.mod_at(id).ok();
+        let mut kinds = BTreeMap::new();
+        let mut with = BTreeMap::new();
+        for e in v.entries().iter() {
+            let leaf = e.path().rsplit('/').next().unwrap_or_default();
+            *kinds.entry(leaf.rsplit_once('.').map_or("", |(_, x)| x).to_string()).or_default() += 1;
+            for &(m, _) in holders.get(e.path()).into_iter().flatten().filter(|(m, crc)| *m != n && on(id) && *crc != e.crc()) {
+                *with.entry(m).or_default() += 1;
+            }
+        }
+        ModLooks {
+            id: (*id).clone(),
+            heroes: dl_voice::detect_heroes(v.entries().iter().map(|e| e.path()), known),
+            files: v.entries().len(),
+            kinds,
+            clashes: with.into_iter().map(|(m, files)| Clash { id: mods[m].0.clone(), files }).collect(),
+            cut: pak.as_ref().is_some_and(|p| cut_off(v, p)),
+            gone: pak.map(|p| missing_parts(v, &p, false)).unwrap_or_default(),
+        }
+    };
+    mods.iter().enumerate().map(look).collect()
+}
+
 /// The file at `was` is at `now`: when it is the open mod, the edits go on there. False when it is not.
 pub(crate) fn follow(state: &AppState, was: &Path, now: &Path) -> Result<bool, String> {
     let open = follow_open(state, was, now)?;
@@ -286,6 +446,57 @@ mod tests {
         // Once it is there, a stop comes too late.
         assert!(zip_mod(&StopAt(2), on.to_str().unwrap(), "pak07_dir.vpk", &zip).is_ok());
         assert_eq!(names(&out), ["mod.zip"]);
+    }
+
+    #[test]
+    fn mods_are_added_and_taken_out() {
+        let f = Files::new();
+        let (on, dl) = (f.addons(), f.0.join("dl"));
+        std::fs::create_dir_all(&dl).unwrap();
+        s2_vpk::write_vpk(dl.join("Hat.vpk"), &[("a.txt".into(), vec![1; 1000])]).unwrap();
+        std::fs::write(dl.join("notes.vpk"), "no mod").unwrap();
+        let h = Harness::new();
+        let r = h.call("library_add", json!({ "dir": on, "files": [dl.join("notes.vpk"), dl.join("Hat.vpk")] }));
+        let got = r.ok().clone();
+        assert_eq!(got["added"], json!([{ "id": "pak01_dir.vpk", "from": "Hat.vpk", "note": null }]));
+        assert!(got["refused"][0].as_str().unwrap().starts_with("notes.vpk was not added."), "{got}");
+        assert!(on.join("pak01_dir.vpk").is_file() && dl.join("Hat.vpk").is_file());
+        std::fs::write(dl.join("old.zip"), "no zip").unwrap();
+        let bad = h.call("library_add", json!({ "dir": on, "files": [dl.join("old.zip")] })).ok().clone();
+        assert!(bad["refused"][0].as_str().unwrap().starts_with("old.zip was not added. "), "{bad}");
+        // Its copy in the library is cut off: the whole one takes its place.
+        let whole = std::fs::read(dl.join("Hat.vpk")).unwrap();
+        std::fs::write(on.join("pak01_dir.vpk"), &whole[..whole.len() - 500]).unwrap();
+        let looks = h.call("library_looks", json!({ "dir": on, "ids": ["pak01_dir.vpk"], "known": [] })).ok().clone();
+        assert_eq!(looks[0]["cut"], json!(true));
+        let again = h.call("library_add", json!({ "dir": on, "files": [dl.join("Hat.vpk")] })).ok().clone();
+        let note = "The copy you had, pak01_dir.vpk, was not whole, so it went to the Recycle Bin.";
+        assert_eq!(again["added"], json!([{ "id": "pak02_dir.vpk", "from": "Hat.vpk", "note": note }]));
+        assert!(!on.join("pak01_dir.vpk").exists());
+        std::fs::rename(on.join("pak02_dir.vpk"), on.join("pak01_dir.vpk")).unwrap();
+        h.call("library_remove", json!({ "dir": on, "id": "pak01_dir.vpk" })).ok();
+        assert!(!on.join("pak01_dir.vpk").exists());
+        assert_eq!(error(h.call("library_remove", json!({ "dir": on, "id": "pak01_dir.vpk" }))), "pak01_dir.vpk: not found in the addons folder");
+    }
+
+    #[test]
+    fn a_mod_is_looked_into_for_its_heroes_and_what_others_have_too() {
+        let f = Files::new();
+        let on = f.addons();
+        let put = |name: &str, files: &[(&str, u8)]| {
+            let files: Vec<_> = files.iter().map(|(p, b)| (p.to_string(), vec![*b; 9])).collect();
+            std::fs::create_dir_all(on.join(name).parent().unwrap()).unwrap();
+            s2_vpk::write_vpk(on.join(name), &files).unwrap();
+        };
+        put("pak01_dir.vpk", &[("models/heroes_staging/astro/astro.vmdl_c", 1), ("a/b.vtex_c", 1), ("a/c.vtex_c", 1)]);
+        put("pak02_dir.vpk", &[("a/b.vtex_c", 2), ("a/c.vtex_c", 1)]);
+        put("_disabled/pak03_dir.vpk", &[("a/b.vtex_c", 3)]);
+        let ids = ["pak01_dir.vpk", "pak02_dir.vpk", "_disabled/pak03_dir.vpk", "pak09_dir.vpk"];
+        let got = Harness::new().call("library_looks", json!({ "dir": on, "ids": ids, "known": ["astro", "haze"] })).ok().clone();
+        let one = json!({ "id": ids[0], "heroes": ["astro"], "files": 3, "kinds": { "vmdl_c": 1, "vtex_c": 2 }, "clashes": [{ "id": ids[1], "files": 1 }], "cut": false, "gone": [] });
+        assert_eq!(got[0], one, "the picture that is the same in both is no clash");
+        assert_eq!(got[1]["clashes"], json!([{ "id": ids[0], "files": 1 }]));
+        assert_eq!((&got[2]["clashes"], got.as_array().unwrap().len()), (&json!([]), 3), "one that is off clashes with none, one that is gone is left out");
     }
 
     #[test]

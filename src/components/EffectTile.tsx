@@ -1,5 +1,6 @@
 // One effect in the Recolor page's gallery: a still picture in the new colours that moves while the pointer is on it.
 import { useLayoutEffect, useRef, useState } from "react";
+import { Loader2 } from "lucide-react";
 import "../effects/effects.css";
 import { stillOf, useClip, useStill } from "../effects/stills";
 import type { Recolor } from "../vfx/color";
@@ -38,17 +39,21 @@ export default function EffectTile({ path, name, recolor, edits, version, onOpen
   const last = useRef<string | null>(null);
   if (still !== undefined) last.current = still;
   return (
-    <button className="vfx-tile" onClick={onOpen} title={why ? `${path}\n${why}` : path} onMouseEnter={() => setOver(true)} onMouseLeave={() => setOver(false)}>
-      <span className={"vfx-still" + (still === undefined ? " wait" : "")}>
+    <button className="fx-tile" onClick={onOpen} title={why ? `${path}\n${why}` : path} onMouseEnter={() => setOver(true)} onMouseLeave={() => setOver(false)}>
+      <span className={"fx-still" + (still === undefined ? " wait" : "")}>
         {clip ? (
           <i className="efx-clip" style={{ backgroundImage: `url("${clip.url}")`, backgroundSize: `${clip.count * 100}% 100%`, animationDuration: `${clip.seconds}s`, animationTimingFunction: `steps(${clip.count}, jump-none)` }} />
         ) : (
           last.current && <img src={last.current} alt="" />
         )}
-        {still === undefined && !last.current && <span className="efx-nothing">Drawing its picture…</span>}
+        {still === undefined && !last.current && (
+          <span className="efx-nothing" role="status" aria-label="Drawing its picture">
+            <Loader2 size={18} className="spin" />
+          </span>
+        )}
         {still === null && <span className="efx-nothing">{why ?? "Its picture could not be drawn."}</span>}
       </span>
-      <span>
+      <span className="fx-name">
         <span>{name}</span> {edits.has(path) && <span className="tag ok">{edits.get(path)!.hidden ? "hidden" : "changed"}</span>}
       </span>
     </button>

@@ -353,12 +353,12 @@ mod tests {
         assert_eq!(found()["detected"], json!(["atlas"]));
     }
 
-    /// Every hero has the same effects here as on the Effects page, also in a mod that renames two. `DF_GAME`: another archive than the installed one.
+    /// Every hero has the same effects here as on the Effects page, also in a mod that renames two. `DF_GAME_PAK`: another archive than the installed one.
     #[test]
     #[ignore = "reads the installed game; needs node"]
     fn every_hero_has_the_effects_the_effects_page_lists() {
-        let pak =
-            std::env::var_os("DF_GAME").map_or_else(|| s2_testkit::Corpus::open().expect("the game install was not found").install().game_vpk(), Into::into);
+        let pak = std::env::var_os("DF_GAME_PAK")
+            .map_or_else(|| s2_testkit::Corpus::open().expect("the game install was not found").install().game_vpk(), Into::into);
         let f = Files::new();
         let h = Harness::new();
         h.call("open_vpk", json!({ "path": f.a_mod("one_dir.vpk"), "gamePath": pak })).ok();

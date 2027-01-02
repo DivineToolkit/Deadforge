@@ -42,6 +42,8 @@ export type Job = {
   endedAt: number | null;
 };
 
+/** What these do is seen on their page: only that they run or fail is said. */
+const READS = new Set(["voice_open", "animations"]);
 /** A shorter job never shows a bar. */
 export const SHOW_AFTER = 400;
 export const LINGER: Record<Outcome, number> = { done: 1500, ended: 1500, failed: 10000, cancelled: 5000 };
@@ -50,8 +52,8 @@ export const LINGER: Record<Outcome, number> = { done: 1500, ended: 1500, failed
 export const wasCancelled = (e: unknown) => String(e) === "Cancelled.";
 
 const NAMES: Record<string, string> = { extract: "Extract", pack: "Pack", export: "Export", test: "Test in game",
-  voice_open: "Read voicelines", voice_mute: "Mute voicelines", voice_replace: "Replace voicelines",
-  animations: "Read animations", recolor: "Recolor" };
+  voice_open: "Read voicelines", voice_mute: "Delete voicelines", voice_replace: "Replace voicelines",
+  animations: "Read animations", recolor: "Recolor", library: "Add mods" };
 export const jobName = (kind: string) => NAMES[kind] ?? (kind.charAt(0).toUpperCase() + kind.slice(1)).replace(/[_-]+/g, " ");
 
 export const countText = (done: number, total: number) =>
@@ -100,6 +102,7 @@ export function isShown(j: Job, now: number): boolean {
   // `said`: its page is on screen and says it.
   if (over(j, now) || j.said === j.state) return false;
   if (j.state === "running") return now - j.since >= SHOW_AFTER;
+  if (READS.has(j.kind) && (j.state === "done" || j.state === "ended")) return false;
   // A quick success was never on screen; a failure is said all the same.
   return j.state === "failed" || j.state === "cancelled" || j.endedAt! - j.since >= SHOW_AFTER;
 }

@@ -23,13 +23,29 @@ function about(key: string) {
   return all;
 }
 
+/** What the game's files say about each effect. The first call for a `key` reads them all. */
+export function knownFor(key: string): Promise<Map<string, Known>> {
+  const mine = about(key);
+  return (mine.ready ??= indexEffects().then((i) => ((mine.done = true), readIndex(i))));
+}
+
+/** The trees of these effects, a few at a time. One that cannot be read is left out. */
+export async function treesOf(paths: string[], atOnce = 6): Promise<Root[]> {
+  const left = [...new Set(paths)];
+  const out: Root[] = [];
+  const read = async () => {
+    for (let p = left.pop(); p; p = left.pop()) await readTree(p).then((t) => out.push(t), () => {});
+  };
+  await Promise.all(Array.from({ length: atOnce }, read));
+  return out;
+}
+
 /** What only others start plays inside the first of them that does, which gives it its place and size. Null: it plays
  *  alone. `key` changes with the files. The first call reads the whole game: some seconds. */
 export async function planInside(path: string, key: string): Promise<Plan | null> {
   const mine = about(key);
   if ((await mine.named).has(path)) return null;
-  mine.ready ??= indexEffects().then((i) => ((mine.done = true), readIndex(i)));
-  for (const home of homesFor(path, await mine.ready)) {
+  for (const home of homesFor(path, await knownFor(key))) {
     const root = await readTree(home).catch(() => null);
     const plan = root && planOf(root, path);
     if (plan) return plan;

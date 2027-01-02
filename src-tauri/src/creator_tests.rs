@@ -802,6 +802,10 @@ fn moved_cameras_go_back_again_after_every_undo_and_name_the_physics_they_cost()
     let settings = serde_json::from_value(json!({ "loose": 1.0 })).unwrap();
     held(&h.state().store).phys_edits.insert(b.clone(), PhysEdit { bytes: Blob::from_static(b"x"), settings, skipped: 0 });
     let list = || h.call("anim_heroes", json!({})).ok().as_array().unwrap().clone();
+    // Only looked at: told, but nothing is changed.
+    let looked = h.call("anim_heroes", json!({ "repair": [] })).ok().clone();
+    assert_eq!((&looked[0]["cameras"]["changed"][0], &looked[0]["cameras"]["waiting"]), (&json!("standing_pivot"), &json!(true)));
+    assert!(h.state().edits().clip_edits.is_empty());
     let first = list();
     let both = json!(["standing_pivot", "portrait_camera"]);
     for x in &first {
@@ -836,7 +840,7 @@ fn cameras_without_a_game_to_compare_with_say_so() {
     let h = Harness::new();
     let layers = std::sync::Arc::new(super::Layers::new(super::VpkArchive::open(&vpk).unwrap(), None));
     let state = h.state();
-    let (report, _) = super::repair_menu_cameras(&layers, &state, state.mod_no(), "models/heroes/a/a.vmdl_c");
+    let (report, _) = super::repair_menu_cameras(&layers, &state, state.mod_no(), "models/heroes/a/a.vmdl_c", true);
     assert!(report.unwrap().error.unwrap().contains("no game files are linked"));
 }
 

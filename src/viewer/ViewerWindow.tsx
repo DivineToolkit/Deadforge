@@ -1,32 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Pause, Play, SkipBack, SkipForward } from "lucide-react";
+import { Box, ChevronRight, Info, Loader2, Pause, Play, Repeat, SkipBack, SkipForward, SquareStack, TriangleAlert, X } from "lucide-react";
 import { call } from "../lib/call";
+import { useFocusBack } from "../lib/dialog";
 import { listen } from "../lib/listen";
 import ModelViewer, { type PlayState, type ViewerHandle } from "../components/ModelViewer";
+import FindBox from "../components/FindBox";
+import Popover from "../components/Popover";
 import { clearTextureCache, fetchClip, loadTexture } from "../lib/backend";
 import { useDeadlockShader } from "../components/ShaderToggle";
 import { byGame, overTime, setting, slotName, switchedOff, type Line } from "./features";
 import type { ClipInfo, MaterialInfo, SessionSummary, TexturePreview } from "../types";
 import { grouped } from "../lib/numbers";
+import "./viewer.css";
 
 const SPEEDS = [0.1, 0.25, 0.5, 1, 1.5, 2];
 
-function fmt(t: number) {
-  return t.toFixed(2) + "s";
-}
-
-const s = (n: number) => (n === 1 ? "" : "s");
-
-function fileName(p: string) {
-  return p.split("/").pop() ?? p;
-}
+const fmt = (t: number) => t.toFixed(2) + " s";
+const fileName = (p: string) => p.split("/").pop() ?? p;
+const folderOf = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf("/")));
 
 export default function ViewerWindow() {
   const [path, setPath] = useState<string | null>(null);
   const [summary, setSummary] = useState<SessionSummary | null>(null);
   const [glb, setGlb] = useState<ArrayBuffer | null>(null);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
   // Bumped to load the same model again (asked again, or its textures were edited).
   const [reload, setReload] = useState(0);
 
@@ -49,7 +46,6 @@ export default function ViewerWindow() {
   useEffect(() => {
     if (!path) return;
     let live = true;
-    setLoading(true);
     setError("");
     setSummary(null);
     setGlb(null);
@@ -63,8 +59,6 @@ export default function ViewerWindow() {
         if (live) setGlb(buf);
       } catch (e) {
         if (live) setError(String(e));
-      } finally {
-        if (live) setLoading(false);
       }
     })();
     return () => {
@@ -72,27 +66,20 @@ export default function ViewerWindow() {
     };
   }, [path, reload]);
 
+  if (path && summary && glb) return <Loaded key={path} path={path} summary={summary} glb={glb} />;
   return (
-    <div className="vw">
-      <header className="vw-head">
-        <strong>{path ? fileName(path) : "No model"}</strong>
-        <span className="muted small vw-path">{path}</span>
-        {summary && (
-          <span className="muted small vw-stats">
-            {grouped(summary.stats.triangles)} triangle{s(summary.stats.triangles)} · {summary.stats.bones} bone{s(summary.stats.bones)} ·{" "}
-            {summary.stats.materials} material{s(summary.stats.materials)} · {summary.stats.clips} clip{s(summary.stats.clips)}
-          </span>
-        )}
-      </header>
-      {!path && <p className="muted vw-msg">Pick a .vmdl_c in the VPK Browser and press “Open in viewer window”.</p>}
-      {loading && <p className="muted vw-msg">Building model (first one can take a few seconds)…</p>}
-      {error && <p className="vfx-err vw-msg">Could not open model: {error}</p>}
-      {summary && glb && <Loaded key={path} summary={summary} glb={glb} />}
+    <div className="vw empty-page">
+      <div className="empty-card" role={error ? "alert" : "status"}>
+        {error ? <TriangleAlert size={34} strokeWidth={1.4} /> : path ? <Loader2 size={30} className="spin" /> : <Box size={34} strokeWidth={1.4} />}
+        <h2>{error ? "This model does not open" : path ? "Building " + fileName(path) : "No model open"}</h2>
+        <p>{error || (path ? "The first time takes a few seconds." : "Pick a model in the VPK Browser and press Open viewer.")}</p>
+        {error && <button onClick={() => setReload((n) => n + 1)}>Try again</button>}
+      </div>
     </div>
   );
 }
 
-function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer }) {
+function Loaded({ path, summary, glb }: { path: string; summary: SessionSummary; glb: ArrayBuffer }) {
   const viewer = useRef<ViewerHandle>(null);
   const [tab, setTab] = useState<"anims" | "mats">("anims");
   const [filter, setFilter] = useState("");
@@ -107,10 +94,9 @@ function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer })
   // What the creator chose; the opening clip may hold its last frame instead.
   const wanted = useRef(true);
 
-  const visible = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    return q ? clips.filter((c) => c.name.toLowerCase().includes(q)) : clips;
-  }, [clips, filter]);
+  const q = filter.trim().toLowerCase();
+  const visible = useMemo(() => (q ? clips.filter((c) => c.name.toLowerCase().includes(q)) : clips), [clips, q]);
+  const mats = useMemo(() => (q ? summary.materials.filter((m) => m.path.toLowerCase().includes(q)) : summary.materials), [summary, q]);
 
   const play = useCallback(async (index: number, opening?: { looping: boolean }) => {
     const id = ++reqId.current;
@@ -124,7 +110,7 @@ function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer })
       setLoop(loop);
       await viewer.current?.playClip(glb, { loop, frame: !!opening });
     } catch (e) {
-      if (id === reqId.current) setClipError(`${clips[index]?.name ?? index}: ${String(e)}`);
+      if (id === reqId.current) setClipError(`${clips[index]?.name ?? index} does not play: ${String(e)}`);
     }
   }, [clips]);
 
@@ -132,7 +118,8 @@ function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer })
     (dir: 1 | -1) => {
       if (!visible.length) return;
       const pos = visible.findIndex((c) => c.index === current);
-      const next = visible[(pos + dir + visible.length) % visible.length];
+      // Not in the list that is shown: from its start, or its end.
+      const next = visible[pos < 0 ? (dir > 0 ? 0 : visible.length - 1) : (pos + dir + visible.length) % visible.length];
       play(next.index);
     },
     [visible, current, play],
@@ -156,7 +143,7 @@ function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer })
         setTab("anims");
         setFilter("");
         playRef.current(c.index);
-      } else setClipError(`${name}: this model has no clip with that name`);
+      } else setClipError(`This model has no animation named ${name}`);
     };
     take();
     const un = listen("viewer-play", take);
@@ -176,145 +163,170 @@ function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer })
   // It gives a promise back, which is no clean-up.
   useEffect(() => void row.current?.scrollIntoView({ block: "nearest" }), [current, tab]);
 
+  const toggle = () => (ps.duration ? viewer.current?.setPlaying(!ps.playing) : cur ? play(cur.index) : step(1));
+  const rest = () => {
+    reqId.current++;
+    setCurrent(null);
+    setClipError("");
+    viewer.current?.bindPose();
+  };
+  const again = (on: boolean) => {
+    wanted.current = on;
+    setLoop(on);
+    viewer.current?.setLoop(on);
+  };
+
+  // Space plays and pauses, the arrows go through the list, unless something being typed in or pressed needs them.
+  const keys = useRef({ toggle, step });
+  keys.current = { toggle, step };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (e.ctrlKey || e.metaKey || e.altKey || t.closest("input, select, textarea, [role=dialog]")) return;
+      if (e.key === " " && !t.closest("button:not(.vw-clip)")) keys.current.toggle();
+      else if (e.key === "ArrowDown") keys.current.step(1);
+      else if (e.key === "ArrowUp") keys.current.step(-1);
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+
+  const st = summary.stats;
   return (
-    <div className="vw-body">
+    <div className="vw">
       <aside className="vw-side">
-        <div className="vw-tabs">
-          <button className={tab === "anims" ? "on" : ""} onClick={() => setTab("anims")}>
-            Animations ({clips.length})
+        <header className="vw-head">
+          <h1 title={path}>{fileName(path)}</h1>
+          <p title={path}>{folderOf(path)}</p>
+        </header>
+        <div className="seg vw-tabs" role="tablist">
+          <button role="tab" aria-selected={tab === "anims"} className={tab === "anims" ? "on" : ""} onClick={() => setTab("anims")}>
+            Animations <small>{grouped(clips.length)}</small>
           </button>
-          <button className={tab === "mats" ? "on" : ""} onClick={() => setTab("mats")}>
-            Materials ({summary.materials.length})
+          <button role="tab" aria-selected={tab === "mats"} className={tab === "mats" ? "on" : ""} onClick={() => setTab("mats")}>
+            Materials <small>{grouped(summary.materials.length)}</small>
           </button>
         </div>
-
+        <FindBox value={filter} onChange={setFilter} label={tab === "anims" ? "Search animations" : "Search materials"} placeholder="Search" shortcut />
         {tab === "anims" ? (
-          <>
-            <input
-              className="vw-filter"
-              placeholder="Filter animations…"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            />
-            <div className="vw-list">
-              {visible.map((c) => (
-                <button
-                  key={c.index}
-                  ref={c.index === current ? row : undefined}
-                  className={"vw-clip" + (c.index === current ? " sel" : "")}
-                  onClick={() => play(c.index)}
-                  title={c.name}
-                >
-                  <span className="vw-clipname">{c.name}</span>
-                  {c.kind === "loose" && <span className="tag">file</span>}
-                  {c.additive && <span className="tag warn">additive</span>}
-                  {c.duration != null && <span className="muted small">{fmt(c.duration)}</span>}
-                </button>
-              ))}
-              {!visible.length && (
-                <p className="muted small vw-pad">
-                  {clips.length ? "No animation matches." : "This model has no animations we can find."}
-                </p>
-              )}
-            </div>
-            <p className="muted small vw-pad">
-              Shows the clips inside the model, in its own <code>clips/</code> folder, and made for its skeleton elsewhere.
-            </p>
-          </>
+          <div className="vw-list">
+            {visible.map((c) => (
+              <button
+                key={c.index}
+                ref={c.index === current ? row : undefined}
+                className={"vw-clip" + (c.index === current ? " sel" : "")}
+                aria-current={c.index === current || undefined}
+                onClick={() => play(c.index)}
+                title={c.name + (c.kind === "loose" ? "\nFrom a file of its own, not from inside the model" : "") + (c.additive ? "\nPlays over another animation in the game" : "")}
+              >
+                <span className="vw-name">{c.name}</span>
+                {c.additive && <SquareStack size={13} aria-label="Plays over another animation" />}
+                {c.duration != null && <span className="vw-num">{fmt(c.duration)}</span>}
+              </button>
+            ))}
+            {!visible.length && <p className="vw-none">{clips.length ? "Nothing has that name." : "No animations were found for this model."}</p>}
+          </div>
         ) : (
           <div className="vw-list">
-            {summary.materials.map((m) => (
+            {mats.map((m) => (
               <Material key={m.path} m={m} />
             ))}
-            {!summary.materials.length && <p className="muted small vw-pad">No materials.</p>}
+            {!mats.length && <p className="vw-none">{q ? "Nothing has that name." : "This model has no materials."}</p>}
           </div>
         )}
       </aside>
 
       <section className="vw-main">
-        <ModelViewer ref={viewer} glb={glb} constraints={summary.constraints} onPlayState={setPs} onFinished={onFinished} />
-        {clipError && <p className="vfx-err small vw-pad">Cannot play {clipError}</p>}
-        {cur?.additive && (
-          <p className="muted small vw-pad">
-            This additive clip plays over the rest pose. In game, the base animation can vary.
-          </p>
-        )}
-        <div className="vw-transport">
-          <button onClick={() => step(-1)} disabled={!visible.length} title="Previous"><SkipBack size={15} /></button>
-          <button
-            onClick={() => (ps.duration ? viewer.current?.setPlaying(!ps.playing) : cur && play(cur.index))}
-            disabled={current == null}
-            title="Play / pause"
-            className="primary"
-          >
-            {ps.playing ? <Pause size={15} /> : <Play size={15} />}
-          </button>
-          <button onClick={() => step(1)} disabled={!visible.length} title="Next"><SkipForward size={15} /></button>
-          <input
-            className="vw-scrub"
-            type="range"
-            min={0}
-            max={ps.duration || 1}
-            step={0.001}
-            value={Math.min(ps.time, ps.duration || 1)}
-            disabled={!ps.duration}
-            onChange={(e) => viewer.current?.seek(parseFloat(e.target.value))}
-          />
-          <span className="small vw-time">
-            {fmt(ps.time)} / {fmt(ps.duration)}
-          </span>
-          <select
-            value={speed}
-            onChange={(e) => {
-              const x = parseFloat(e.target.value);
-              setSpeed(x);
-              viewer.current?.setSpeed(x);
-            }}
-          >
-            {SPEEDS.map((s) => (
-              <option key={s} value={s}>
-                {s}×
-              </option>
-            ))}
-          </select>
-          <label className="small">
-            <input
-              type="checkbox"
-              checked={loop}
-              onChange={(e) => {
-                wanted.current = e.target.checked;
-                setLoop(e.target.checked);
-                viewer.current?.setLoop(e.target.checked);
-              }}
-            />{" "}
-            loop
-          </label>
-          <label className="small" title="When a clip ends, play the next one (turn loop off)">
-            <input type="checkbox" checked={autoNext} onChange={(e) => setAutoNext(e.target.checked)} /> auto-next
-          </label>
-          <button
-            className="bind"
-            onClick={() => {
-              reqId.current++;
-              setCurrent(null);
-              viewer.current?.bindPose();
-            }}
-          >
-            Rest pose
-          </button>
+        <ModelViewer
+          ref={viewer}
+          glb={glb}
+          constraints={summary.constraints}
+          onPlayState={setPs}
+          onFinished={onFinished}
+          bar={
+            <Popover bare className="icon-btn" title="About this model" label={<Info size={16} aria-label="About this model" />} panel="vw-about">
+              <dl>
+                <dt>Triangles</dt>
+                <dd>{grouped(st.triangles)}</dd>
+                <dt>Bones</dt>
+                <dd>{grouped(st.bones)}</dd>
+                <dt>Materials</dt>
+                <dd>{grouped(st.materials)}</dd>
+                <dt>Animations</dt>
+                <dd>{grouped(st.clips)}</dd>
+              </dl>
+              <p>Drag to turn, scroll to zoom, drag with the right button to move. Space plays and pauses; Up and Down go through the animations.</p>
+            </Popover>
+          }
+        />
+        <div className="vw-dock">
+          {clipError ? (
+            <p className="vw-say bad" role="alert">
+              {clipError}
+            </p>
+          ) : (
+            cur?.additive && <p className="vw-say">In the game this plays over another animation. Here it plays over the rest pose.</p>
+          )}
+          {clips.length > 0 && (
+            <div className="vw-play">
+              <button className="icon-btn" onClick={() => step(-1)} disabled={!visible.length} title="Previous animation (Up)" aria-label="Previous animation">
+                <SkipBack size={16} />
+              </button>
+              <button className="icon-btn go" onClick={toggle} title={ps.playing ? "Pause (Space)" : "Play (Space)"} aria-label={ps.playing ? "Pause" : "Play"}>
+                {ps.playing ? <Pause size={17} /> : <Play size={17} />}
+              </button>
+              <button className="icon-btn" onClick={() => step(1)} disabled={!visible.length} title="Next animation (Down)" aria-label="Next animation">
+                <SkipForward size={16} />
+              </button>
+              <input
+                type="range"
+                aria-label="Place in the animation"
+                min={0}
+                max={ps.duration || 1}
+                step={0.001}
+                value={Math.min(ps.time, ps.duration || 1)}
+                disabled={!ps.duration}
+                onChange={(e) => viewer.current?.seek(parseFloat(e.target.value))}
+              />
+              <span className="vw-time">
+                {ps.time.toFixed(2)} / {fmt(ps.duration)}
+              </span>
+              <button className="icon-btn" aria-pressed={loop} aria-label="Repeat" title="Repeat this animation" onClick={() => again(!loop)}>
+                <Repeat size={16} />
+              </button>
+              <Popover bare className="vw-speed" title="Speed and more" label={`${speed}×`} panel="vw-more">
+                {(close) => (
+                  <>
+                    <div className="pop-h">Speed</div>
+                    <div className="seg">
+                      {SPEEDS.map((x) => (
+                        <button key={x} className={x === speed ? "on" : ""} aria-pressed={x === speed} onClick={() => (setSpeed(x), viewer.current?.setSpeed(x))}>
+                          {x}×
+                        </button>
+                      ))}
+                    </div>
+                    <label>
+                      <input type="checkbox" checked={autoNext} onChange={(e) => (setAutoNext(e.target.checked), e.target.checked && again(false))} /> Go on to the next one when it ends
+                    </label>
+                    <button onClick={() => (rest(), close())}>Show the rest pose</button>
+                  </>
+                )}
+              </Popover>
+            </div>
+          )}
         </div>
       </section>
     </div>
   );
 }
 
-function Said({ line, bad }: { line: Line; bad?: boolean }) {
-  return (
-    <div className={"vw-line small" + (bad ? " bad" : "")}>
-      {line.text} <code title="The name in the game's files">{line.raw}</code>
-    </div>
-  );
-}
+const Said = ({ line, bad }: { line: Line; bad?: boolean }) => (
+  <li className={bad ? "bad" : undefined} title={"In the game's files: " + line.raw}>
+    {line.text}
+  </li>
+);
 
 function Material({ m }: { m: MaterialInfo }) {
   const lit = useDeadlockShader();
@@ -323,42 +335,43 @@ function Material({ m }: { m: MaterialInfo }) {
   const on = m.features.filter((f) => !m.off?.[f]);
   const left = [...byGame(m.by_game), ...overTime(m.over_time)];
   return (
-    <div className={"vw-mat" + (m.found ? "" : " missing")}>
-      <button className="vw-mathead" onClick={() => setOpen(!open)}>
-        <ChevronRight size={13} className={"chev" + (open ? " open" : "")} />
-        <span className="vw-clipname" title={m.path}>{fileName(m.path)}</span>
+    <div className="vw-mat">
+      <button className="vw-clip" aria-expanded={open} onClick={() => setOpen(!open)} title={m.path}>
+        <ChevronRight size={14} className={"chev" + (open ? " open" : "")} />
+        <span className="vw-name">{fileName(m.path)}</span>
         {!m.found && <span className="tag warn">missing</span>}
-        {left.length > 0 && <span className="tag" title={left.map((l) => l.text).join("\n")}>{left.length} vary in game</span>}
-        <span className="muted small">{m.textures.length} tex</span>
+        <span className="vw-num">{m.textures.length}</span>
       </button>
       {open && (
         <div className="vw-matbody">
-          <div className="small">
-            shader: <code>{m.shader || "unknown"}</code>
+          <div className="vw-tex">
+            {m.textures.map((t) => (
+              <div key={t.slot + t.path}>
+                {t.found ? <Thumb file={t.file} onClick={() => setBig({ title: `${slotName(t.slot)}, ${fileName(t.path)}`, file: t.file })} /> : <div className="vw-thumb none">missing</div>}
+                <span title={`${slotName(t.slot)} (${t.slot})\n${t.path}`}>{slotName(t.slot)}</span>
+              </div>
+            ))}
           </div>
           {m.features.length > 0 && (
-            <div className="vw-lines">
+            <ul>
               {m.features.map((f) => {
                 const off = m.off?.[f];
                 const line = off ? switchedOff(f, off) : setting(m.shader, f, { on, slots: m.textures.map((t) => t.slot), values: m.by_game, lit });
                 return <Said key={f} line={line} bad={!!off} />;
               })}
-            </div>
+            </ul>
           )}
-          {left.length > 0 && <div className="vw-lines">{left.map((line) => <Said key={line.raw} line={line} />)}</div>}
-          <div className="vw-texgrid">
-            {m.textures.map((t) => (
-              <div key={t.slot + t.path} className="vw-tex">
-                {t.found ? (
-                  <Thumb file={t.file} onClick={() => setBig({ title: `${slotName(t.slot)} (${t.slot}) - ${fileName(t.path)}`, file: t.file })} />
-                ) : (
-                  <div className="vw-thumb none small muted">missing</div>
-                )}
-                <div className="small vw-slot" title={`${slotName(t.slot)}\n${t.path}`}>{slotName(t.slot)}</div>
-                <code className="vw-raw" title={t.slot}>{t.slot}</code>
-              </div>
-            ))}
-          </div>
+          {left.length > 0 && (
+            <>
+              <h3>Changes in the game</h3>
+              <ul>
+                {left.map((line) => (
+                  <Said key={line.raw} line={line} />
+                ))}
+              </ul>
+            </>
+          )}
+          <p>Shader: {m.shader || "unknown"}</p>
         </div>
       )}
       {big && <Lightbox title={big.title} file={big.file} onClose={() => setBig(null)} />}
@@ -387,19 +400,20 @@ function Thumb({ file, onClick }: { file: string; onClick: () => void }) {
   const { data, err } = useTexture(file, 256);
   if (err)
     return (
-      <div className="vw-thumb none vw-err" title={err} onClick={() => navigator.clipboard?.writeText(err).catch(() => {})}>
-        failed: {err}
+      <div className="vw-thumb none" title={err}>
+        does not open
       </div>
     );
-  if (!data) return <div className="vw-thumb none small muted">…</div>;
+  if (!data) return <div className="vw-thumb none" />;
   return (
     <button className="vw-thumb checker" onClick={onClick} title={`${data.source_width}×${data.source_height}`}>
-      <img src={data.data_url} alt={file} />
+      <img src={data.data_url} alt={fileName(file)} />
     </button>
   );
 }
 
 function Lightbox({ title, file, onClose }: { title: string; file: string; onClose: () => void }) {
+  useFocusBack();
   const { data, err } = useTexture(file, 2048);
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -407,17 +421,21 @@ function Lightbox({ title, file, onClose }: { title: string; file: string; onClo
     return () => window.removeEventListener("keydown", k);
   }, [onClose]);
   return (
-    <div className="vw-lightbox" onClick={onClose}>
-      <div className="vw-lbbox" onClick={(e) => e.stopPropagation()}>
-        <div className="small">
-          {title}
-          {data && ` · ${data.source_width}×${data.source_height}`}
-          <button className="vw-close" onClick={onClose}>Close</button>
-        </div>
+    <div className="vw-big" role="dialog" aria-modal aria-label={title} onClick={onClose}>
+      <div onClick={(e) => e.stopPropagation()}>
+        <header>
+          <span>
+            {title}
+            {data && ` · ${data.source_width}×${data.source_height}`}
+          </span>
+          <button autoFocus className="icon-btn" title="Close (Esc)" aria-label="Close" onClick={onClose}>
+            <X size={16} />
+          </button>
+        </header>
         {err && <p className="vfx-err small">{err}</p>}
-        {!data && !err && <p className="muted small">Decoding…</p>}
+        {!data && !err && <Loader2 size={22} className="spin" />}
         {data && (
-          <div className="checker vw-lbimg">
+          <div className="checker">
             <img src={data.data_url} alt={title} />
           </div>
         )}

@@ -1,0 +1,50 @@
+/* The table of a chain's joints, and the slider for the picked cells. */
+.jt { container: joints / inline-size; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.jt-bar { flex: none; display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 14px; white-space: nowrap; }
+.jt-bar > b { font-size: 13.5px; font-weight: 600; }
+.jt-bar > b.stretch, .jt-head .stretch { color: #ff9c9c; }
+.jt-bar > b.bend, .jt-head .bend { color: #f6d264; }
+.jt-bar > b.torsion, .jt-head .torsion { color: #8fbcff; }
+.jt-tip { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; color: var(--muted); font-size: 12px; line-height: 15px; }
+.jt-knob { display: inline-flex; align-items: center; gap: 8px; }
+.jt-knob small { color: var(--muted); }
+.jt-knob input[type=range] { width: clamp(90px, 14vw, 200px); }
+.jt-knob input[type=text] { width: 66px; min-height: 28px; padding: 0 8px; text-align: right; font-variant-numeric: tabular-nums; }
+
+.jt-grid { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--line); outline: none; font-size: 13px; font-variant-numeric: tabular-nums; user-select: none; -webkit-user-select: none; }
+.jt-grid:focus-visible { outline: none; }
+/* Every row measures alike, so that the cells stand under their headings. */
+.jt-row { --name: 166px; --cell: 60px; display: grid; grid-template-columns: var(--name) repeat(var(--cols), minmax(var(--cell), 1fr)); min-width: calc(var(--name) + var(--cols) * var(--cell)); height: 28px; content-visibility: auto; contain-intrinsic-size: auto 28px; }
+.jt-row > * { box-sizing: border-box; }
+.jt-row:hover > * { background-color: rgba(255,255,255,.035); }
+.jt-head { position: sticky; top: 0; z-index: 3; height: 30px; background: var(--panel); content-visibility: visible; }
+.jt-head button { min-height: 0; padding: 0 2px; border-radius: 0; background: none; color: var(--muted); font-size: 12.5px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jt-head button:hover { background: rgba(255,255,255,.06); }
+.jt-head button.on { background: var(--sel); color: var(--lilac); }
+.jt .jt-name { position: sticky; left: 0; z-index: 1; min-height: 0; padding: 0 8px 0 14px; border-radius: 0; background: var(--panel); color: var(--text-2); text-align: left; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; justify-content: flex-start; }
+.jt .jt-row:not(.jt-root) .jt-name:hover { color: var(--text); background: var(--raised); }
+.jt-cell { position: relative; display: grid; place-items: center; color: var(--text); cursor: cell; }
+/* How big the value is, as a line under it. */
+.jt-cell::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 3px; height: 2px; border-radius: 2px; background: linear-gradient(90deg, var(--tint, var(--accent-2)) calc(var(--v) * 100%), transparent 0); opacity: .4; pointer-events: none; }
+.jt-cell:is(.none, .plain, :has(input))::after { display: none; }
+.jt-cell.stretch { --tint: #ff7a7a; }
+.jt-cell.bend { --tint: #f2c94c; }
+.jt-cell.torsion { --tint: #6ea8ff; }
+.jt-cell.none { color: var(--text-3); cursor: default; }
+.jt-cell.own { color: var(--lilac); font-weight: 650; }
+.jt-row > .jt-cell.on, .jt-row:hover > .jt-cell.on { background-color: var(--sel); }
+.jt-cell.on.own { color: #fff; }
+.jt-grid:focus .jt-cell.at, .jt-grid:focus-within .jt-cell.at { box-shadow: inset 0 0 0 1.5px var(--lilac); }
+.jt-cell input[type=checkbox] { width: 15px; height: 15px; }
+.jt-cell input.jt-type { width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: var(--bg); text-align: center; font: inherit; color: var(--text); box-shadow: inset 0 0 0 2px var(--accent-2); outline: none; }
+.jt-root { color: var(--text-3); }
+.jt .jt-root .jt-name { display: block; line-height: 28px; color: var(--text-3); }
+.jt-fixed { grid-column: 2 / -1; padding-left: 14px; line-height: 28px; font-size: 12.5px; }
+.jt-part { position: sticky; left: 0; display: flex; align-items: center; gap: 10px; width: max-content; height: 32px; padding: 0 14px; font-size: 12.5px; color: var(--muted); }
+.jt-part b { font-weight: 600; color: var(--text-2); }
+.jt-part button { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; }
+.jt-part svg { transition: transform .15s; }
+.jt-part svg.open { transform: rotate(90deg); }
+/* It is also the tooltip of the name. */
+@container joints (max-width: 1060px) { .jt-bar .jt-tip.short { visibility: hidden; } }
+@container joints (max-width: 640px) { .jt-knob input[type=range] { width: 84px; } .jt-bar { gap: 8px; } }

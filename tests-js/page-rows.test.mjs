@@ -90,7 +90,7 @@ test("a message taken off the page unread leaves the row in the strip", async ()
   await act(() => said.ended("voice_mute", "no"));
   await act(() => said.forget("voice_mute"));
   await p.show(true);
-  assert.deepEqual(strip, ["Mute voicelines failed: no"]);
+  assert.deepEqual(strip, ["Delete voicelines failed: no"]);
   await p.end();
 });
 
@@ -100,7 +100,7 @@ test("the voice and recolor pages note each job's end where it shows", () => {
   assert.match(voice, /useSaidHere\(active\)/);
   for (const kind of ["voice_open", "voice_mute", "voice_replace"]) assert.ok(voice.includes(`said.ended("${kind}", e);`), kind);
   const recolor = source("VfxRecolor.tsx");
-  assert.match(recolor, /useSaidHere\(active && view === "edit" && !!file\)/);
+  assert.match(recolor, /useSaidHere\(active && !!file\)/);
   assert.equal(recolor.split('said.ended("recolor", e);').length - 1, 2);
 });
 

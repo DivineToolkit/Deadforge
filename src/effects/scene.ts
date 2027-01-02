@@ -639,10 +639,16 @@ export class EffectScene {
     this.stand([0, 0, 0], probe?.distance ?? 200);
   }
 
-  /** Stands before what a frame shows. */
-  aimAt(frame: Frame) {
+  /** Stands before what a frame shows. `room`: so many times as far away as it takes. */
+  aimAt(frame: Frame, room = 1) {
     const f = framing(frame, (n) => this.layers.some((l) => l.info.index === n && l.info.strip?.limited), (n) => this.layers.find((l) => l.info.index === n)?.info.pull ?? 0);
-    if (f) this.stand(f.center, f.distance);
+    if (f) this.stand(f.center, f.distance * room);
+    return !!f;
+  }
+
+  /** Width by height of the picture. */
+  get aspect(): number {
+    return this.camera.aspect;
   }
 
   /** Steps back until all within `distance` round the origin is seen, from the side it stands on; never nearer. */
@@ -663,6 +669,13 @@ export class EffectScene {
     this.controls.target.copy(other.controls.target);
     this.camera.position.copy(other.camera.position);
     this.controls.update();
+    // The floor and how far is seen go by the distance it stood at.
+    if (this.square === other.square && this.camera.near === other.camera.near) return;
+    this.grid.scale.copy(other.grid.scale);
+    this.camera.near = other.camera.near;
+    this.camera.far = other.camera.far;
+    this.camera.updateProjectionMatrix();
+    this.stale = true;
   }
 
   /** Goes so many times as near to what it looks at. */

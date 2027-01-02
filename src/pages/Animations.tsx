@@ -1,18 +1,24 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { notifyEdits, useExternalEdits } from "../lib/edits";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { invokeAsEdit, notifyEdits, useExternalEdits } from "../lib/edits";
 import { editCall } from "../lib/editCall";
 import type { AnimClip as Clip, AnimGraphRow as GraphRow, AnimGraphView as GraphView, AnimHero, GraphSlot as Slot } from "../lib/commands.gen";
 import { heroLabel, heroNames as readHeroNames, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import { clipFolder, clipName, graphGroups, homeFolder, screenOf, words, softenLabel, SOFTEN_HELP } from "../lib/animNames";
-import { Eye, Repeat, RotateCcw, Shuffle, Undo2 } from "lucide-react";
-import GameTest from "../components/GameTest";
+import { ArrowLeft, Check, ExternalLink, FileClock, ListVideo, Loader2, Shuffle, SquareStack, TriangleAlert, Undo2 } from "lucide-react";
+import ClipStage from "../components/ClipStage";
+import FindBox from "../components/FindBox";
+import HeroPick from "../components/HeroPick";
+import { toast } from "../lib/toast";
 import { blame, wasCancelled } from "../lib/jobs";
 import { useSaidHere } from "../lib/saidHere";
 import { latest } from "../lib/latest";
-
+import "./animations.css";
 
 /** Head turns past this twist a bare neck visibly (most gameplay clips stay under 25°). */
 const BIG_TURN = 45;
+
+/** The row of the list that shows every animation instead of a moment of the game. */
+const ALL = "*";
 
 /** Said instead of an error. */
 const READ_CANCELLED = "Reading the animations was cancelled.";
@@ -25,10 +31,16 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   const [view, setView] = useState<GraphView | null>(null);
   const [clips, setClips] = useState<Clip[]>([]);
   const [noClips, setNoClips] = useState(false);
-  const [pickFor, setPickFor] = useState<Slot | null>(null);
+  /** The picked place in the graph, by its number. */
+  const [at, setAt] = useState<number | null>(null);
+  /** Another animation is being chosen for it. */
+  const [choosing, setChoosing] = useState(false);
+  /** The animation looked at in the list of all of them. */
+  const [look, setLook] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [err, setErr] = useState("");
   const [edits, setEdits] = useState(0);
+  /** Counts what changed the mod, so the picture plays what is there now. */
   const [bump, setBump] = useState(0);
   // Physics changes a camera repair took along, shown until the creator has read them.
   const [lost, setLost] = useState<string[]>([]);
@@ -36,12 +48,12 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
 
   const h = heroes?.find((x) => x.variation === hero) ?? null;
 
-  // Build the hero's model in the background, so Preview opens the viewer at once.
+  // Build the hero's model in the background, so it shows at once.
   useEffect(() => {
     if (h?.model) editCall("model_prepare", { path: h.model }).catch(() => {});
   }, [h?.model]);
 
-  // Reading the heroes also puts moved menu cameras back, so it is done again after every undo.
+  // Moved menu cameras are only looked at here: putting them back is the creator's choice.
   const asked = useRef(latest()).current;
   const said = useSaidHere(active);
   const mod = useRef(epoch);
@@ -50,7 +62,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     const newest = asked();
     said.forget("animations");
     // A read that was overtaken has nothing to say, not even that it failed.
-    const hs = await editCall("anim_heroes").catch((e) => {
+    const hs = await editCall("anim_heroes", { repair: [] }).catch((e) => {
       if (!newest()) {
         // Its row stays, with why.
         if (!wasCancelled(e)) blame("animations", e);
@@ -61,11 +73,6 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
       throw e;
     });
     if (!hs) return;
-    // A repair is a change of the mod: the bar shows it as not saved.
-    if (hs.some((x) => x.cameras?.changed.length || x.physics_dropped?.length)) notifyEdits();
-    // A drop is told only once, so keep it even from a reply that came too late.
-    const gone = mod.current === epoch ? hs.flatMap((x) => x.physics_dropped ?? []) : [];
-    if (gone.length) setLost((cur) => [...new Set([...cur, ...gone])]);
     const names = await readHeroNames();
     if (!newest()) return;
     setHeroes(hs);
@@ -79,8 +86,9 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     loadHeroes().then(refreshEdits).catch(fail);
   };
   useEffect(() => {
-    // Another mod: what is listed belongs to the last one.
+    // Another mod: what is listed belongs to the last one, and it may be for another hero.
     setHeroes(null);
+    setHero("");
     setGraphs(null);
     setGraph("");
     setView(null);
@@ -89,22 +97,29 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   }, [epoch]);
 
   const heroNames = useHeroNames();
+  // A slow answer for the hero or the moment before this one is not shown.
+  const heroNow = useRef(hero);
+  heroNow.current = hero;
+  const graphNow = useRef(graph);
+  graphNow.current = graph;
   const loadGraphs = () =>
     hero
       ? editCall("anim_graphs", { variation: hero }).then((gs) => {
+          if (heroNow.current !== hero) return;
           setGraphs(gs);
-          setGraph((cur) => (gs.some((g) => g.path === cur) ? cur : (gs.find((g) => g.name === "hero_ui") ?? gs[0])?.path ?? ""));
+          setGraph((cur) => (cur === ALL || gs.some((g) => g.path === cur) ? cur : (gs.find((g) => g.name === "hero_ui") ?? gs[0])?.path ?? ""));
         })
       : Promise.resolve();
 
   useEffect(() => {
-    setPickFor(null);
+    setChoosing(false);
     if (!h) return;
     loadGraphs().catch((e) => setErr(String(e)));
   }, [hero, heroes]);
 
   // A hero's helper (a bird, a turret) moves with its own skeleton, and only its own clips play on it.
-  const skeleton = view?.info.skeleton ?? "";
+  const all = graph === ALL;
+  const skeleton = (all ? h?.skeleton : view?.info.skeleton) ?? "";
   // Heroes may share a graph and a skeleton: show this one.
   const viewed = (skeleton && h?.skeleton === skeleton && h.model) || (view?.model ?? null);
   const listed = useRef("");
@@ -121,11 +136,12 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     };
   }, [skeleton, viewed, heroes]);
 
-  const loadView = () => (graph ? editCall("anim_graph", { path: graph }).then(setView) : Promise.resolve(setView(null)));
+  const loadView = () => (graph && !all ? editCall("anim_graph", { path: graph }).then((v) => (graphNow.current === graph ? setView(v) : undefined)) : Promise.resolve(setView(null)));
   useEffect(() => {
-    setPickFor(null);
+    setChoosing(false);
     loadView().catch((e) => setErr(String(e)));
   }, [graph, heroes]);
+  useEffect(() => void (setAt(null), setLook(null), setQuery("")), [graph, hero]);
 
   const refreshEdits = () =>
     editCall("game_addons")
@@ -153,8 +169,8 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   }, [active]);
 
   const clipAt = (path: string) => clips.find((c) => c.clip.toLowerCase() === path.toLowerCase());
-  const NO_VIEW = "The 3D viewer can't play this one: this hero's model does not have it";
-  const preview = (name: string) => {
+  /** In a window of its own, with every animation of the model. */
+  const enlarge = (name: string | null) => {
     if (!viewed) return;
     editCall("open_viewer_window", { path: viewed, clip: name }).catch((e) => setErr(String(e)));
   };
@@ -164,7 +180,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     try {
       await editCall("anim_swap", { graph, original: slot.clip, new: to, embedded: from?.embedded ?? null, skeleton: skeleton || null });
       await Promise.all([loadView(), loadGraphs(), refreshEdits()]);
-      setPickFor(null);
+      setChoosing(false);
     } catch (e) {
       setErr(String(e));
     }
@@ -194,9 +210,27 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     }
   }
 
-  async function revertAll() {
-    const dropped = await editCall("anim_revert", { graph: null });
+  /** The menu camera of this hero as the game has it. */
+  async function straighten() {
+    if (!h?.model) return;
     setErr("");
+    try {
+      const path = h.model;
+      const hs = await invokeAsEdit("put the menu camera back", (call) => call<AnimHero[]>("anim_heroes", { repair: [path] }));
+      const gone = hs.flatMap((x) => x.physics_dropped ?? []);
+      if (gone.length) setLost((cur) => [...new Set([...cur, ...gone])]);
+      toast("The menu camera is back as the game has it.");
+      notifyEdits();
+      await reload();
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  async function revertAll() {
+    setErr("");
+    const dropped = await editCall("anim_revert", { graph: null }).catch(fail);
+    if (!dropped) return;
     if (dropped.length) setLost((cur) => [...new Set([...cur, ...dropped])]);
     await reload().catch(fail);
   }
@@ -213,273 +247,285 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     const shared = shown.filter((c) => clipFolder(c.clip) !== home);
     return clips.every((c) => clipFolder(c.clip) === home) ? [{ title: "", list: shown }] : [{ title: "Own", list: own }, { title: "Shared", list: shared }].filter((g) => g.list.length);
   }, [clips, shown, home]);
+  const row = useRef<HTMLButtonElement>(null);
+  useEffect(() => void row.current?.scrollIntoView({ block: "nearest" }), [look, choosing]);
 
   const stopped = err === READ_CANCELLED;
   // Nothing reads again by itself after a cancel.
   const tryAgain = <button className="small-btn" onClick={readAll}>Try again</button>;
-  const errLine = err && (stopped ? <p className="muted">{err} {tryAgain}</p> : <p className="vfx-err">{err}</p>);
-  if (stopped && !heroes) return <div style={{ padding: 20 }}>{errLine}</div>;
-  if (err && !heroes) return <p className="vfx-err" style={{ padding: 20 }}>Could not read animations: {err}</p>;
-  if (!heroes) return <p className="muted" style={{ padding: 20 }}>Reading every hero's animations from the game. This can take a while the first time…</p>;
-  if (!heroes.length) return <p className="muted" style={{ padding: 20 }}>No hero animation graphs found. Link the game VPK in the VPK Browser.</p>;
+  const errLine = err && (stopped ? <p className="muted">{err} {tryAgain}</p> : <p className="an-bad">{err}</p>);
+  if (stopped && !heroes) return <div className="lib-none">{errLine}</div>;
+  if (err && !heroes) return <p className="an-bad lib-none">Could not read animations: {err}</p>;
+  if (!heroes)
+    return (
+      <div className="lib-none">
+        <Loader2 size={24} className="spin" />
+        <p>Reading every hero's animations from the game. The first time takes a while.</p>
+      </div>
+    );
+  if (!heroes.length)
+    return (
+      <div className="lib-none">
+        <b>No animations found</b>
+        <p>Deadforge reads them from the game. Check in Settings that it knows where Deadlock is.</p>
+      </div>
+    );
 
+  const hName = heroLabel(hero, heroNames);
   const g = menu.flatMap((x) => x.list).find((x) => x.path === graph);
   const others = (x: GraphRow) => x.shared.map((v) => heroLabel(v, heroNames)).join(", ");
   const noGraphs = graphs?.length === 0;
-  // A menu slot shows the hero by itself, so a clip that only adds motion cannot play there.
-  const refused = (c: Clip) => !!pickFor && c.additive && !!view?.own_pose.includes(pickFor.index);
   const slots = view?.info.slots ?? [];
   // Some slots hand over to another graph, which has a row of its own.
   const playing = slots.filter((s) => s.clip.endsWith(".vnmclip"));
+  const place = playing.find((s) => s.index === at) ?? playing[0] ?? null;
+  const nowOf = (s: Slot) => view?.swaps[s.clip] ?? s.clip;
+  const screensOf = (s: Slot) => [...new Set(s.used_by.map(screenOf))];
+  const loopsOf = (s: Slot) => view?.loops?.[String(s.index)] ?? s.looping;
+  // A menu slot shows the hero by itself, so a clip that only adds motion cannot play there.
+  const refused = (c: Clip) => choosing && !!place && c.additive && !!view?.own_pose.includes(place.index);
+
+  const listing = all || choosing;
+  const isNow = (c: Clip) => !!place && !all && nowOf(place).toLowerCase() === c.clip.toLowerCase();
+  const lookAt = listing ? (look ?? (choosing && place ? nowOf(place) : (clips.find((c) => /idle/.test(c.name) && !c.additive) ?? null)?.clip ?? null)) : place && nowOf(place);
+  const seen = lookAt ? clipAt(lookAt) : undefined;
+  const stageClip = lookAt ? (seen?.embedded ?? clipName(lookAt)) : null;
+  const cam = h?.cameras;
+
+  const neck = (c: Clip) =>
+    c.softened ? (
+      <button disabled={!!softening} title="The head turn of this animation is spread over the neck. Press to put the original back." onClick={() => void soften(c, false)}>
+        <Undo2 size={15} /> {softening === c.clip ? "Putting back…" : "Put the neck back"}
+      </button>
+    ) : c.additive ? null : (
+      <button disabled={!!softening} title={SOFTEN_HELP} onClick={() => void soften(c, true)}>
+        {softening === c.clip ? "Softening…" : softenLabel(c.head_turn)}
+      </button>
+    );
+  const twist = (c?: Clip) => !!c && !c.softened && c.head_turn != null && c.head_turn >= BIG_TURN;
+  const step = (e: React.KeyboardEvent) => {
+    const by = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+    const order = groups.flatMap((x) => x.list);
+    if (!by || !order.length) return;
+    e.preventDefault();
+    const i = order.findIndex((c) => c.clip === lookAt);
+    setLook(order[Math.max(0, Math.min(order.length - 1, i + by))].clip);
+  };
 
   return (
-    <div className="vfx anim">
-      <aside className="vfx-list">
-        <div className="step-head"><span className="step-n">1</span> Pick a hero</div>
-        <select value={hero} onChange={(e) => (setHero(e.target.value), rememberHero(e.target.value, heroNames))}>
-          {heroes.map((x) => (
-            <option key={x.variation} value={x.variation}>
-              {heroLabel(x.variation, heroNames)}
-              {x.in_mod ? "  (your mod)" : ""}
-              {x.unread?.length ? "  (could not be read in full)" : ""}
-            </option>
-          ))}
-        </select>
-        {h && !h.model && <p className="muted small">No model found for this hero, so preview is off.</p>}
-        {h?.cameras?.changed.length ? (
-          <p className="muted small" title={h.cameras.changed.join(", ")}>
-            {h.cameras.skipped.length ? "Your mod moved this hero's menu camera. Some of its points are back as the game has them." : "This hero's menu camera was moved by your mod. It is back as the game has it."}
-          </p>
-        ) : null}
-        {h?.cameras?.skipped.length ? (
-          <p className="vfx-err small" title={h.cameras.skipped.join("\n")}>
-            {h.cameras.skipped.length} camera point{h.cameras.skipped.length === 1 ? "" : "s"} could not be put back fully, so the hero may stand differently in the menus.
-          </p>
-        ) : null}
-        {h?.cameras?.skipped.length ? (
-          <details className="muted small">
-            <summary>Which points</summary>
-            {h.cameras.skipped.map((x) => <div key={x}>{x}</div>)}
-          </details>
-        ) : null}
-        {h?.cameras?.unread?.length ? <p className="vfx-err small" title={h.cameras.unread.join("\n")}>Some camera points of this model could not be checked.</p> : null}
-        {h?.cameras?.error && <p className="vfx-err small">Could not check the menu camera: {h.cameras.error}.</p>}
-        <div className="step-head" style={{ marginTop: 8 }}><span className="step-n">2</span> Pick when it plays</div>
-        <ul>
+    <div className="an">
+      <aside className="an-list">
+        <HeroPick
+          heroes={heroes.map((x) => ({ id: x.variation, note: x.unread?.length ? "could not be read in full" : x.in_mod ? "changed by your mod" : undefined }))}
+          value={hero}
+          onPick={(id) => id && (setHero(id), rememberHero(id, heroNames))}
+        />
+        <nav aria-label="When it plays">
+          <button className={"an-moment" + (all ? " on" : "")} aria-current={all || undefined} onClick={() => setGraph(ALL)}>
+            <ListVideo size={16} />
+            <span>All animations</span>
+          </button>
           {menu.map((group) => (
-            <Fragment key={group.title}>
-              <li className="anim-group muted small">{group.title}</li>
+            <section key={group.title}>
+              <h3>{group.title}</h3>
               {group.list.map((x) => (
-                <li key={x.path}>
-                  <button className={"vfx-file" + (x.path === graph ? " active" : "")} onClick={() => setGraph(x.path)} title={x.path}>
-                    <span className="vfx-file-name">{x.label}</span>
-                    {x.shared.length > 0 && <span className="tag" title={`Also changes ${others(x)}`}>shared</span>}
-                    {x.edited > 0 && <span className="tag warn">{x.edited} changed</span>}
-                  </button>
-                </li>
+                <button key={x.path} className={"an-moment" + (x.path === graph ? " on" : "")} aria-current={x.path === graph || undefined} onClick={() => setGraph(x.path)} title={x.shared.length ? `${x.path}\nAlso changes ${others(x)}` : x.path}>
+                  <span>{x.label}</span>
+                  {x.edited > 0 && <em title={`${x.edited} changed`}>{x.edited}</em>}
+                </button>
               ))}
-            </Fragment>
+            </section>
           ))}
-        </ul>
+        </nav>
+        {edits > 0 && (
+          <footer>
+            <span>{edits === 1 ? "1 change" : `${edits} changes`}</span>
+            <button className="small-btn" title="Take back every animation change in your mod" onClick={() => void revertAll()}>
+              Undo all
+            </button>
+          </footer>
+        )}
       </aside>
 
-      <main className="vfx-main">
-        <div className="vfx-head">
-          <h2>{g ? g.label : noGraphs ? "No animations to change" : "Reading this hero's animations…"}</h2>
-          <span className="muted small">{graph}</span>
+      <section className="an-stage" aria-label="Preview">
+        {viewed ? (
+          <ClipStage
+            model={viewed}
+            clip={seen?.viewable === false ? null : stageClip}
+            loop={!listing && place ? loopsOf(place) : undefined}
+            version={`${epoch}/${bump}`}
+            active={active}
+            note={seen?.viewable === false ? "This hero's model does not have this animation, so it cannot be shown here." : seen?.additive ? "In the game this plays over another animation. Here it plays by itself." : null}
+            after={
+              <button className="icon-btn" title="Open in a window of its own" aria-label="Open in a window of its own" onClick={() => enlarge(stageClip)}>
+                <ExternalLink size={16} />
+              </button>
+            }
+          />
+        ) : (
+          h && !h.model && <div className="mp-busy">No model was found for this hero, so its animations cannot be shown.</div>
+        )}
+        <div className="an-notes">
+          {cam?.waiting && (
+            <div className="lib-note">
+              <TriangleAlert size={16} />
+              <span title={cam.changed.join("\n")}>Your mod moved this hero's menu camera, so the hero may stand in the wrong place in the menus.</span>
+              <button className="small-btn" onClick={() => void straighten()}>
+                Put it back
+              </button>
+            </div>
+          )}
+          {!cam?.waiting && !!cam?.skipped.length && (
+            <div className="lib-note bad">
+              <TriangleAlert size={16} />
+              <span title={cam.skipped.join("\n")}>
+                {cam.skipped.length} camera point{cam.skipped.length === 1 ? "" : "s"} could not be put back fully, so the hero may stand differently in the menus.
+              </span>
+            </div>
+          )}
+          {!!cam?.unread?.length && (
+            <div className="lib-note bad" title={cam.unread.join("\n")}>
+              Some camera points of this model could not be checked.
+            </div>
+          )}
+          {cam?.error && <div className="lib-note bad">Could not check the menu camera: {cam.error}.</div>}
+          {lost.length > 0 && (
+            <div className="lib-note bad">
+              <TriangleAlert size={16} />
+              <span>{["Putting the camera back dropped physics you had tuned:", ...lost].join("\n")}</span>
+              <button className="small-btn" onClick={() => setLost([])}>
+                OK
+              </button>
+            </div>
+          )}
         </div>
-        {g && g.shared.length > 0 && <p className="small anim-note">The game plays the same animations for {others(g)}, so a change here changes {g.shared.length === 1 ? "that hero" : "those heroes"} too.</p>}
-        {!pickFor && errLine}
+      </section>
+
+      <aside className="an-side">
+        <header>
+          {choosing && (
+            <button className="icon-btn" title="Back" aria-label="Back" onClick={() => (setChoosing(false), setLook(null))}>
+              <ArrowLeft size={17} />
+            </button>
+          )}
+          <div>
+            <h2>{choosing ? "Choose another animation" : all ? "All animations" : g ? g.label : noGraphs ? "No animations to change" : "Reading this hero's animations…"}</h2>
+            {choosing && place && <p>for {screensOf(place).join(", ") || "this place"}</p>}
+            {!choosing && !!g?.shared.length && <p>Shared with {others(g)}: a change here changes {g.shared.length === 1 ? "that hero" : "them"} too.</p>}
+            {all && h && <p>{clips.length ? `${clips.length} fit ${hName}. Click one to see it.` : ""}</p>}
+          </div>
+        </header>
+        {errLine}
         {h?.unread?.length ? (
-          <div className="vfx-err small">
-            Could not read {noGraphs ? "this hero's animations" : "all of this hero's animations"}:
+          <div className="an-unread">
+            <p>Could not read {noGraphs ? "this hero's animations" : "all of this hero's animations"}:</p>
             <ul>{h.unread.map((x) => <li key={x.path}>{`${x.path}: ${x.why}`}</li>)}</ul>
           </div>
         ) : null}
-        {lost.length > 0 && (
-          <div className="vfx-err small">
-            A change to the menu cameras dropped physics you had tuned:
-            <ul>{lost.map((x) => <li key={x}>{x}</li>)}</ul>
-            <button className="small-btn" onClick={() => setLost([])}>OK</button>
+
+        {listing ? (
+          <>
+            <FindBox value={query} onChange={setQuery} label="Search animations" placeholder="Search animations" shortcut />
+            <div className="an-clips" onKeyDown={step}>
+              {groups.map((x) => (
+                <section key={x.title}>
+                  {x.title && (
+                    <h3 title={x.title === "Shared" ? `Made for the same skeleton, kept with ${[...new Set(x.list.map((c) => words(clipFolder(c.clip))))].join(", ")}` : undefined}>
+                      {x.title === "Own" ? `${hName}'s own` : "Shared with other heroes"}
+                    </h3>
+                  )}
+                  {x.list.map((c) => (
+                    <button
+                      key={c.clip}
+                      data-clip
+                      ref={c.clip === lookAt ? row : undefined}
+                      className={"an-clip" + (c.clip === lookAt ? " on" : "") + (refused(c) ? " no" : "")}
+                      aria-current={c.clip === lookAt || undefined}
+                      title={c.clip}
+                      onClick={() => setLook(c.clip)}
+                      onDoubleClick={() => choosing && place && !isNow(c) && !refused(c) && void swap(place, c.clip, c)}
+                    >
+                      <span className="an-name">{words(c.name)}</span>
+                      {choosing && isNow(c) && <Check size={15} aria-label="Plays now" />}
+                      {twist(c) && <TriangleAlert size={14} className="warn" aria-label={`Turns the head ${Math.round(c.head_turn!)}°, so a bare neck will twist`} />}
+                      {c.additive && <SquareStack size={14} aria-label="Only adds motion on top of another animation" />}
+                      {c.embedded && <FileClock size={14} aria-label="An older animation from inside the hero's model. Using it makes a clip file of it in your mod" />}
+                      <small>{c.duration.toFixed(1)} s</small>
+                    </button>
+                  ))}
+                </section>
+              ))}
+              {!shown.length && (
+                <p className="an-none">
+                  {noClips ? "The game has no animation files made for this one, so there is nothing to pick here." : clips.length ? "No animation matches." : noGraphs && h?.unread?.length ? "Nothing to list: the hero's animation files could not be read." : "Reading the list of animations…"}
+                </p>
+              )}
+            </div>
+            {seen && (
+              <footer>
+                {twist(seen) && <p>It turns the head {Math.round(seen.head_turn!)}°, so a bare neck will twist.</p>}
+                {refused(seen) && <p>It only adds motion on top of another animation, so it can't play here by itself.</p>}
+                <div>
+                  {choosing && place && (
+                    <button className="primary" disabled={isNow(seen) || refused(seen)} onClick={() => void swap(place, seen.clip, seen)}>
+                      {isNow(seen) ? "Plays now" : "Use this one"}
+                    </button>
+                  )}
+                  {neck(seen)}
+                </div>
+              </footer>
+            )}
+          </>
+        ) : (
+          <div className="an-slots">
+            {playing.length === 0 ? (
+              <p className="an-none">{view ? "This part of the game plays no animations of its own." : noGraphs ? (h?.unread?.length ? "Nothing to show: the files that say it could not be read." : "The game has no animation graph for this hero.") : "Reading what plays where…"}</p>
+            ) : (
+              playing.map((s) => {
+                const now = nowOf(s);
+                const swapped = now !== s.clip;
+                const screens = screensOf(s);
+                const on = s === place;
+                const c = clipAt(now);
+                const loops = loopsOf(s);
+                // Slots mixed by one blend loop together, so the choice reaches them too.
+                const along = s.linked.map((i) => words(clipName(nowOf(slots[i]))));
+                return (
+                  <div key={s.index} className={"an-slot" + (on ? " on" : "")}>
+                    <button className="an-slot-head" data-clip aria-expanded={on} onClick={() => setAt(s.index)}>
+                      <span className="an-name">{screens.length ? screens.slice(0, 3).join(", ") + (screens.length > 3 ? ` and ${screens.length - 3} more` : "") : "Not named in the game"}</span>
+                      <small>{words(clipName(now))}</small>
+                      {swapped && <i title="Changed" />}
+                      {twist(c) && <TriangleAlert size={14} className="warn" aria-label="A bare neck will twist" />}
+                    </button>
+                    {on && (
+                      <div className="an-slot-body">
+                        {swapped && <p>Was {words(clipName(s.clip))}.</p>}
+                        {screens.length > 1 && <p>One animation for {screens.length} places: {screens.join(", ")}.</p>}
+                        {twist(c) && <p className="warn">It turns the head {Math.round(c!.head_turn!)}°, so a bare neck will twist.</p>}
+                        <div>
+                          <button className="primary" onClick={() => (setChoosing(true), setLook(null), setQuery(""))}>
+                            <Shuffle size={15} /> Change
+                          </button>
+                          {swapped && (
+                            <button title="Play the original animation again" onClick={() => void swap(s, null)}>
+                              <Undo2 size={15} /> Put back
+                            </button>
+                          )}
+                          {c && (twist(c) || c.softened) && neck(c)}
+                        </div>
+                        <label className="pop-check" title={along.length ? `The game blends it with ${along.join(", ")}, so ${along.length === 1 ? "that one changes" : "those change"} too` : "Off: it plays once and holds its last frame"}>
+                          <input type="checkbox" checked={loops} onChange={() => void setLoop(s, !loops)} /> Repeats in the game
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
           </div>
         )}
-
-        <div className="vfx-card">
-          <div className="step-head"><span className="step-n">3</span> What plays where</div>
-          {playing.length === 0 ? (
-            <p className="muted small">{view ? "This graph plays no clips of its own." : noGraphs ? (h?.unread?.length ? "Nothing to show: the files that say it could not be read." : "The game has no animation graph for this hero.") : "Reading what plays where…"}</p>
-          ) : (
-            <table className="vfx-table anim-table">
-              <thead>
-                <tr><th>Screen / state</th><th>Plays</th><th /></tr>
-              </thead>
-              <tbody>
-                {playing.map((s) => {
-                  const now = view?.swaps[s.clip] ?? s.clip;
-                  const swapped = now !== s.clip;
-                  const screens = [...new Set(s.used_by.map(screenOf))];
-                  return (
-                    <tr key={s.index} className={pickFor?.index === s.index ? "anim-picking" : ""}>
-                      <td>
-                        <div className="anim-screens">
-                          {screens.length ? screens.map((x) => <span key={x} className="tag">{x}</span>) : <span className="muted small">not named</span>}
-                        </div>
-                      </td>
-                      <td>
-                        <b>{words(clipName(now))}</b>
-                        {swapped && <div className="muted small">was {words(clipName(s.clip))}</div>}
-                        {(() => {
-                          const c = clipAt(now);
-                          if (!c || c.head_turn == null) return null;
-                          if (c.softened) return <div className="small ok-text">Neck twist softened (head turn now {Math.round(c.head_turn)}°)</div>;
-                          if (c.head_turn < BIG_TURN) return null;
-                          return (
-                            <div className="small anim-warn">
-                              Turns the head {Math.round(c.head_turn)}°, a bare neck will twist.{" "}
-                              <button className="link-btn" disabled={!!softening} onClick={() => soften(c, true)}>{softening === c.clip ? "Softening…" : "Soften neck twist"}</button>
-                            </div>
-                          );
-                        })()}
-                      </td>
-                      <td className="anim-actions">
-                        {(() => {
-                          const loops = view?.loops?.[String(s.index)] ?? s.looping;
-                          // Slots mixed by one blend loop together, so the choice reaches them too.
-                          const along = s.linked.map((i) => words(clipName(view?.swaps[slots[i].clip] ?? slots[i].clip)));
-                          const also = along.length ? ` The game blends it with ${along.join(", ")}, so ${along.length === 1 ? "that one changes" : "those change"} too.` : "";
-                          return (
-                            <><button
-                              className={"anim-loop" + (loops ? " on" : "")}
-                              title={(loops ? "Starts over when it ends. Click to play it once and hold the last frame." : "Plays once and holds the last frame. Click to make it loop.") + also}
-                              onClick={() => setLoop(s, !loops)}
-                            >
-                              <Repeat size={14} /> {loops ? "Loops" : "Plays once"}
-                            </button>
-                            {along.length > 0 && (
-                              <span className="muted small" title={also.trim()}>
-                                with {along.length === 1 ? along[0] : `${along.length} others`}
-                              </span>
-                            )}</>
-                          );
-                        })()}
-                        <button
-                          title={clipAt(now)?.viewable === false ? NO_VIEW : "Play this in the 3D viewer"}
-                          disabled={!viewed || clipAt(now)?.viewable === false}
-                          onClick={() => preview(clipAt(now)?.embedded ?? clipName(now))}
-                        >
-                          <Eye size={14} /> Preview
-                        </button>
-                        <button className={pickFor?.index === s.index ? "primary" : ""} onClick={() => setPickFor(pickFor?.index === s.index ? null : s)}>
-                          <Shuffle size={14} /> Change
-                        </button>
-                        {swapped && (
-                          <button title="Play the original clip again" onClick={() => swap(s, null)}>
-                            <Undo2 size={14} /> Put back
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
-          {pickFor && pickFor.used_by.length > 1 && (
-            <p className="small anim-note">
-              This clip is shared: changing it changes {[...new Set(pickFor.used_by.map(screenOf))].join(", ")} together.
-            </p>
-          )}
-        </div>
-
-
-        <div className="vfx-card">
-          <div className="step-head">
-            <span className="step-n">4</span>
-            {pickFor
-              ? `Choose a new clip for ${[...new Set(pickFor.used_by.map(screenOf))].join(", ") || "this slot"}`
-              : h && skeleton && h.skeleton !== skeleton
-                ? `Animations of ${heroLabel(hero, heroNames)}'s helper (${clips.length})`
-                : `All of ${heroLabel(hero, heroNames)}'s animations (${clips.length})`}
-          </div>
-          {pickFor && errLine}
-          <input className="anim-search" placeholder="Search animations (idle, select, taunt…)" value={query} onChange={(e) => setQuery(e.target.value)} />
-          <p className="muted small anim-note">{SOFTEN_HELP}</p>
-          <p className="muted small anim-note">
-            Only clips made for this hero's skeleton fit it. "Old format" ones are older animations kept inside the hero's model; picking
-            one turns it into a clip file in your mod. Clips marked additive only add motion on top of another pose.
-          </p>
-          <div className="anim-clips">
-            {groups.map((g) => (
-              <Fragment key={g.title}>
-                {g.title && (
-                  <div className="anim-group muted small">
-                    {g.title === "Own"
-                      ? `${heroLabel(hero, heroNames)}'s own (${g.list.length})`
-                      : `Shared: made for the same skeleton, kept with ${[...new Set(g.list.map((c) => words(clipFolder(c.clip))))].join(", ")} (${g.list.length})`}
-                  </div>
-                )}
-                {g.list.map((c) => {
-                  const current = pickFor && (view?.swaps[pickFor.clip] ?? pickFor.clip).toLowerCase() === c.clip.toLowerCase();
-                  return (
-                    <div key={c.clip} className={"anim-clip" + (current ? " on" : "")}>
-                      <span className="anim-clip-name" title={c.clip}>{words(c.name)}</span>
-                      {c.additive && <span className="tag warn" title="Adds on top of another pose; looks odd on its own">additive</span>}
-                      {c.embedded && (
-                        <span className="tag" title="An older animation stored inside the hero's model. Using it turns it into a clip file that goes into your mod.">
-                          old format
-                        </span>
-                      )}
-                      {c.softened ? (
-                        <button className="tag ok anim-tagbtn" title="Neck twist softened. Click to put the original back." disabled={!!softening} onClick={() => soften(c, false)}>
-                          {softening === c.clip ? "Putting back…" : "softened ×"}
-                        </button>
-                      ) : c.additive ? null : (
-                        <button
-                          className={"anim-soften" + (c.head_turn != null && c.head_turn >= BIG_TURN ? " warn" : "")}
-                          title={SOFTEN_HELP}
-                          disabled={!!softening}
-                          onClick={() => soften(c, true)}
-                        >
-                          {softening === c.clip ? "Softening…" : softenLabel(c.head_turn)}
-                        </button>
-                      )}
-                      <span className="muted small">{c.duration.toFixed(1)}s</span>
-                      <button disabled={!viewed || !c.viewable} onClick={() => preview(c.embedded ?? c.name)} title={c.viewable ? "Play in the 3D viewer" : NO_VIEW}>
-                        <Eye size={14} />
-                      </button>
-                      {pickFor && (
-                        <button
-                          className="primary"
-                          disabled={!!current || refused(c)}
-                          title={refused(c) ? "Only adds motion on top of another animation, so it can't play here by itself." : undefined}
-                          onClick={() => swap(pickFor, c.clip, c)}
-                        >
-                          {current ? "Playing" : "Use this"}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </Fragment>
-            ))}
-            {!shown.length && <p className="muted small">{noClips ? "The game has no animation files made for this one, so there is nothing to pick here." : clips.length ? "No animation matches." : noGraphs && h?.unread?.length ? "Nothing to list: the hero's animation files could not be read." : "Reading the list of animations…"}</p>}
-          </div>
-        </div>
-
-        <div className="vfx-card">
-          <div className="step-head"><span className="step-n">5</span> Try it in the game</div>
-          <p className="small" style={{ marginTop: 0 }}>
-            {edits ? `${edits} animation change${edits === 1 ? "" : "s"} waiting to be packed. ` : "No animation changes yet. "}
-            {edits > 0 && (
-              <button className="link-btn" onClick={revertAll}>
-                <RotateCcw size={12} /> Undo all animation changes
-              </button>
-            )}
-          </p>
-          <GameTest refresh={bump} bare />
-        </div>
-      </main>
+      </aside>
     </div>
   );
 }
-
