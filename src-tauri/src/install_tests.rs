@@ -13,7 +13,7 @@ const MODEL: &str = "models/heroes_staging/hat/hat.vmdl_c";
 const OWN: [i64; 3] = [200, 40, 0];
 
 /// `pakNN_dir.vpk` in addons with a coloured effect and a model with cloth, and its bytes.
-fn downloaded(f: &Files, name: &str) -> (PathBuf, Vec<u8>) {
+pub(super) fn downloaded(f: &Files, name: &str) -> (PathBuf, Vec<u8>) {
     let p = f.addons().join(name);
     s2_vpk::write_vpk(&p, &[(EFFECT.into(), effect(OWN)), (MODEL.into(), dl_model::phys_add::testdata::small_model(1))]).unwrap();
     let bytes = std::fs::read(&p).unwrap();
@@ -305,7 +305,7 @@ fn pack_again(f: &Files, path: &Path, n: usize) -> Value {
     })
 }
 
-fn with_effect(f: &Files, name: &str) -> PathBuf {
+pub(super) fn with_effect(f: &Files, name: &str) -> PathBuf {
     let p = f.0.join("mods").join(name);
     s2_vpk::write_vpk(&p, &[(EFFECT.into(), effect(OWN))]).unwrap();
     p
@@ -391,7 +391,7 @@ fn a_mod_installed_without_changes_stays_somebody_elses() {
 }
 
 /// The downloaded mod with its hue moved, saved and installed.
-fn installed(f: &Files, pak: &Path) -> Vec<f64> {
+pub(super) fn installed(f: &Files, pak: &Path) -> Vec<f64> {
     session(f, pak, |h| {
         shift(h);
         install(h, "pak05_dir.vpk");
@@ -489,7 +489,7 @@ fn our_pack_of_another_mod_says_where_it_came_from() {
 }
 
 /// A mod in two files: `name` holds only the list, `pak05_000.vpk` the bytes.
-fn in_parts(f: &Files, name: &str) -> PathBuf {
+pub(super) fn in_parts(f: &Files, name: &str) -> PathBuf {
     let data = effect(OWN);
     let mut tree = b"vpcf_c\0particles\0hat\0".to_vec();
     tree.extend(crc32fast::hash(&data).to_le_bytes());
@@ -722,7 +722,7 @@ fn a_save_made_while_the_mod_is_turned_off_is_found_again() {
     assert_eq!(session(&f, &pak, state)["saved"], true);
 }
 
-fn toggle(h: &Harness, f: &Files, id: &str, enable: bool) -> String {
+pub(super) fn toggle(h: &Harness, f: &Files, id: &str, enable: bool) -> String {
     h.call("library_toggle", json!({ "dir": f.addons(), "id": id, "enable": enable })).ok()["id"].as_str().unwrap().to_string()
 }
 
@@ -1548,7 +1548,7 @@ fn a_first_file_that_is_back_in_its_place_is_not_called_lost() {
     });
 }
 
-fn files_in(d: &Path) -> Vec<String> {
+pub(super) fn files_in(d: &Path) -> Vec<String> {
     let files = std::fs::read_dir(d).into_iter().flatten().flatten().filter(|e| e.path().is_file());
     let mut v: Vec<String> = files.map(|e| e.file_name().into_string().unwrap()).collect();
     v.sort();
@@ -1556,7 +1556,7 @@ fn files_in(d: &Path) -> Vec<String> {
 }
 
 /// The mods the Library tells as torn: which, what it says, and whether they can be put together.
-fn torn_mods(f: &Files) -> Vec<(String, String, bool)> {
+pub(super) fn torn_mods(f: &Files) -> Vec<(String, String, bool)> {
     let paks = library(f)["paks"].as_array().unwrap().clone();
     let torn = paks.iter().filter_map(|p| Some((p["id"].as_str()?.to_string(), p.get("torn")?.clone())));
     torn.map(|(id, t)| (id, t["text"].as_str().unwrap().to_string(), t["ready"].as_bool().unwrap())).collect()
@@ -1567,13 +1567,13 @@ fn put_together(f: &Files, id: &str) -> super::command_golden::harness::Reply {
 }
 
 /// Another program that has the file open.
-fn hold(p: &Path) -> std::fs::File {
+pub(super) fn hold(p: &Path) -> std::fs::File {
     use std::os::windows::fs::OpenOptionsExt;
     std::fs::OpenOptions::new().read(true).share_mode(1).open(p).unwrap()
 }
 
 /// `seams::STEP` is empty again when this is dropped.
-struct Steps;
+pub(super) struct Steps;
 
 impl Drop for Steps {
     fn drop(&mut self) {
@@ -1581,7 +1581,7 @@ impl Drop for Steps {
     }
 }
 
-fn at_each_step(f: impl FnMut() + Send + 'static) -> Steps {
+pub(super) fn at_each_step(f: impl FnMut() + Send + 'static) -> Steps {
     *held(&seams::STEP) = Some(Box::new(f));
     Steps
 }
@@ -2171,7 +2171,7 @@ fn a_file_of_the_same_size_and_time_as_our_pack_is_kept() {
 }
 
 /// Writes `bytes` to `p` at step `at` of what comes next.
-fn lands_at(at: usize, p: &Path, bytes: &'static [u8]) -> Steps {
+pub(super) fn lands_at(at: usize, p: &Path, bytes: &'static [u8]) -> Steps {
     let (p, mut n) = (p.to_path_buf(), 0);
     at_each_step(move || {
         if n == at {
@@ -2250,7 +2250,7 @@ fn putting_a_mod_together_writes_over_no_file() {
 }
 
 /// A mod in several files: each of `files` is its name, what is in it and the number of its part. Without `sums` it lists no checksums.
-fn a_mod_of(dir: &Path, name: &str, files: &[(&str, Vec<u8>, u16)], sums: bool) -> PathBuf {
+pub(super) fn a_mod_of(dir: &Path, name: &str, files: &[(&str, Vec<u8>, u16)], sums: bool) -> PathBuf {
     std::fs::create_dir_all(dir).unwrap();
     let mut tree = b"vpcf_c\0particles\0".to_vec();
     let mut parts: std::collections::BTreeMap<u16, Vec<u8>> = Default::default();
@@ -2278,7 +2278,7 @@ fn a_mod_of(dir: &Path, name: &str, files: &[(&str, Vec<u8>, u16)], sums: bool) 
 }
 
 /// What is in `particles/<stem>.vpcf_c` of the mod at `p`, when it can be read.
-fn read_in(p: &Path, stem: &str) -> Option<Vec<u8>> {
+pub(super) fn read_in(p: &Path, stem: &str) -> Option<Vec<u8>> {
     let v = s2_vpk::VpkArchive::open(p).ok()?;
     v.read(v.get(&format!("particles/{stem}.vpcf_c"))?).ok()
 }
@@ -2288,7 +2288,7 @@ fn library(f: &Files) -> Value {
 }
 
 /// Every file in addons and among the mods that are off.
-fn all_files(f: &Files) -> [Vec<String>; 2] {
+pub(super) fn all_files(f: &Files) -> [Vec<String>; 2] {
     [f.addons(), f.addons().join("_disabled")].map(|d| files_in(&d))
 }
 
@@ -2969,9 +2969,9 @@ fn a_part_that_a_renamed_list_uses_too_is_not_moved() {
 }
 
 /// A mod of the random test: its list, and what each of its parts holds.
-struct Made {
-    list: Vec<u8>,
-    parts: Vec<(u16, Vec<u8>)>,
+pub(super) struct Made {
+    pub(super) list: Vec<u8>,
+    pub(super) parts: Vec<(u16, Vec<u8>)>,
 }
 
 impl Made {
@@ -2987,7 +2987,7 @@ impl Made {
     }
 
     /// The part at `p` is its own by number, and its list in either folder has no other one beside it.
-    fn waits_for(&self, all: &[(PathBuf, Vec<u8>)], p: &Path, data: &[u8]) -> bool {
+    pub(super) fn waits_for(&self, all: &[(PathBuf, Vec<u8>)], p: &Path, data: &[u8]) -> bool {
         let part = p.file_name().unwrap().to_str().unwrap();
         let own = self.parts.iter().any(|(n, d)| part[6..9].parse() == Ok(*n) && d == data);
         let mut lists = all.iter().filter(|(q, b)| *b == self.list && q.file_name().unwrap().to_str().unwrap()[..5] == part[..5]);
@@ -2995,74 +2995,88 @@ impl Made {
     }
 }
 
-/// Mods at two numbers in both folders, some torn, renamed, without checksums or beginning alike.
+/// Numbers that are the same in each run.
+pub(super) struct Dice(pub(super) u64);
+
+impl Dice {
+    pub(super) fn roll(&mut self, n: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 16) % n
+    }
+}
+
+/// Every file in these folders with its bytes.
+pub(super) fn read_all(dirs: &[PathBuf]) -> Vec<(PathBuf, Vec<u8>)> {
+    let names = dirs.iter().flat_map(|d| files_in(d).into_iter().map(move |n| d.join(n)));
+    names.map(|p| (p.clone(), std::fs::read(&p).unwrap())).collect()
+}
+
+/// Puts mods at two numbers in both folders, some torn, renamed, without checksums or beginning alike.
+pub(super) fn random_mods(f: &Files, dirs: &[PathBuf; 2], dice: &mut Dice) -> Vec<Made> {
+    let mut mods = Vec::new();
+    for m in 0..2 + dice.roll(4) {
+        let (from, name) = (f.0.join(format!("made{m}")), format!("pak0{}_dir.vpk", 5 + dice.roll(2)));
+        let stems = [format!("a{m}"), format!("b{m}"), format!("c{m}")];
+        let first = if dice.roll(3) == 0 { 0 } else { 10 + m as u8 };
+        let mut files = vec![(stems[0].as_str(), vec![first; 60], 0u16), (stems[1].as_str(), vec![20 + m as u8; 40 + 10 * dice.roll(3) as usize], 0)];
+        match dice.roll(4) {
+            0 => files.push((&stems[2], vec![30 + m as u8; 50], 1)),
+            1 => files.clear(),
+            // An older version of those that begin alike.
+            2 if first == 0 => files.truncate(1),
+            _ => {}
+        }
+        let pak = a_mod_of(&from, &name, &files, dice.roll(2) == 0);
+        let mut made = Made { list: std::fs::read(&pak).unwrap(), parts: Vec::new() };
+        let home = dice.roll(2) as usize;
+        let as_name = match dice.roll(8) {
+            0 | 1 => format!("{name}.off"),
+            2 => format!("{name}.bak"),
+            _ => name.clone(),
+        };
+        for n in files_in(&from) {
+            // Every fifth part lies in the other folder.
+            let part = n != name;
+            let to = dirs[if part && dice.roll(5) == 0 { 1 - home } else { home }].join(if part { &n } else { &as_name });
+            if part {
+                made.parts.push((n[6..9].parse().unwrap(), std::fs::read(from.join(&n)).unwrap()));
+            }
+            if !to.exists() {
+                std::fs::rename(from.join(&n), to).unwrap();
+            }
+        }
+        // An empty one looks like any other.
+        if !made.parts.is_empty() {
+            mods.push(made);
+        }
+    }
+    mods
+}
+
 #[test]
 fn random_switches_tear_no_mod_and_lose_no_byte() {
     let _alone = held(&seams::ALONE);
-    let mut seed = 0xefa6_f4a6_5354_892bu64;
-    let mut roll = |n: u64| {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        (seed >> 16) % n
-    };
+    let mut dice = Dice(0xefa6_f4a6_5354_892b);
     let (mut moved, mut refused, mut joined) = (0, 0, 0);
     let h = Harness::new();
     for world in 0..100 {
         let f = Files::new();
         let dirs = [f.addons(), f.addons().join("_disabled")];
         std::fs::create_dir_all(&dirs[1]).unwrap();
-        let read = || -> Vec<(PathBuf, Vec<u8>)> {
-            let names = dirs.iter().flat_map(|d| files_in(d).into_iter().map(move |n| d.join(n)));
-            names.map(|p| (p.clone(), std::fs::read(&p).unwrap())).collect()
-        };
-        let mut mods = Vec::new();
-        for m in 0..2 + roll(4) {
-            let (from, name) = (f.0.join(format!("made{m}")), format!("pak0{}_dir.vpk", 5 + roll(2)));
-            let stems = [format!("a{m}"), format!("b{m}"), format!("c{m}")];
-            let first = if roll(3) == 0 { 0 } else { 10 + m as u8 };
-            let mut files = vec![(stems[0].as_str(), vec![first; 60], 0u16), (stems[1].as_str(), vec![20 + m as u8; 40 + 10 * roll(3) as usize], 0)];
-            match roll(4) {
-                0 => files.push((&stems[2], vec![30 + m as u8; 50], 1)),
-                1 => files.clear(),
-                // An older version of those that begin alike.
-                2 if first == 0 => files.truncate(1),
-                _ => {}
-            }
-            let pak = a_mod_of(&from, &name, &files, roll(2) == 0);
-            let mut made = Made { list: std::fs::read(&pak).unwrap(), parts: Vec::new() };
-            let home = roll(2) as usize;
-            let as_name = match roll(8) {
-                0 | 1 => format!("{name}.off"),
-                2 => format!("{name}.bak"),
-                _ => name.clone(),
-            };
-            for n in files_in(&from) {
-                // Every fifth part lies in the other folder.
-                let part = n != name;
-                let to = dirs[if part && roll(5) == 0 { 1 - home } else { home }].join(if part { &n } else { &as_name });
-                if part {
-                    made.parts.push((n[6..9].parse().unwrap(), std::fs::read(from.join(&n)).unwrap()));
-                }
-                if !to.exists() {
-                    std::fs::rename(from.join(&n), to).unwrap();
-                }
-            }
-            // An empty one looks like any other.
-            if !made.parts.is_empty() {
-                mods.push(made);
-            }
-        }
+        let read = || read_all(&dirs);
+        let mods = random_mods(&f, &dirs, &mut dice);
         for step in 0..4 {
             let before = read();
             let paks: Vec<_> = before.iter().filter(|(p, _)| p.to_str().unwrap().ends_with("_dir.vpk")).collect();
             if paks.is_empty() {
                 break;
             }
-            let pak = &paks[roll(paks.len() as u64) as usize].0;
+            let pak = &paks[dice.roll(paks.len() as u64) as usize].0;
             let (off, name) = (pak.parent() == Some(&dirs[1]), pak.file_name().unwrap().to_str().unwrap());
             let id = if off { format!("_disabled/{name}") } else { name.to_string() };
-            let switch = roll(4) > 0;
+            let switch = dice.roll(4) > 0;
             let r = match switch {
                 true => h.call("library_toggle", json!({ "dir": dirs[0], "id": id, "enable": off })),
                 false => h.call("library_put_together", json!({ "dir": dirs[0], "id": id })),
@@ -3431,10 +3445,10 @@ fn a_replaced_file_that_can_not_be_deleted_is_told() {
 }
 
 /// A Deadlock that was started this many minutes ago; none runs any more when it is dropped.
-struct Game;
+pub(super) struct Game;
 
 impl Game {
-    fn started(minutes_ago: u64) -> Game {
+    pub(super) fn started(minutes_ago: u64) -> Game {
         Game.again(minutes_ago)
     }
 

@@ -398,6 +398,11 @@ pub(crate) fn arrived(p: &Path) {
     }
 }
 
+/// Forgets what [`arrived`] noted of `p`: it is gone.
+pub(crate) fn left(p: &Path) {
+    held(&ARRIVED).remove(&dl_addons::place(p));
+}
+
 /// Whether the game may load a file of this name and place: a pak in addons or a numbered part of one.
 fn is_in_addons(p: &Path) -> bool {
     let name = p.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();

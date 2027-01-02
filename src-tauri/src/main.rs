@@ -28,6 +28,8 @@ mod install;
 mod install_tests;
 mod jobs;
 mod library;
+#[cfg(test)]
+mod library_tests;
 mod logging;
 mod models;
 mod modzip;

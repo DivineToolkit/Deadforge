@@ -106,6 +106,14 @@ fn misses(pak: &Path, part: &Part) -> bool {
     lists(pak, part, false).is_some() && VpkArchive::open(pak).is_ok_and(|v| missing_parts(&v, pak, false).contains(&part_name(pak, part.n)))
 }
 
+/// Whether the list `p` may need the file at `part`. One that can't be read may.
+fn may_need(p: &Path, part: &Part) -> bool {
+    match VpkArchive::open(p) {
+        Ok(_) => lists(p, part, true).is_some(),
+        Err(_) => std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() > 0),
+    }
+}
+
 /// A mod whose files do not lie together.
 #[derive(Serialize)]
 pub struct Torn {
@@ -115,6 +123,9 @@ pub struct Torn {
     pub ready: bool,
     #[serde(skip)]
     pub(crate) moves: Vec<(PathBuf, PathBuf)>,
+    /// Files that may belong to it, and why they are not moved.
+    #[serde(skip)]
+    pub(crate) doubts: Vec<String>,
 }
 
 impl Torn {
@@ -184,7 +195,7 @@ impl Addons<'_> {
             return None;
         }
         let v = VpkArchive::open(pak).ok()?;
-        let (mut moves, mut found, mut open, mut to_be) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut moves, mut found, mut open, mut to_be, mut doubts) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut any = false;
         for (n, files) in parts_of(&v) {
             let to = pak.with_file_name(part_name(pak, n));
@@ -205,15 +216,17 @@ impl Addons<'_> {
             may.sort_by_key(|m| (m.0, name_of(&m.1.at) != name_of(&to)));
             any |= !may.is_empty();
             to_be.push(to.clone());
+            let told = doubts.len();
             match may.into_iter().next() {
                 None => open.push(format!("{} was not found", name_of(&to))),
-                Some((0, p, _)) if to.exists() => open.push(format!("{} belongs to it, but another file has its place, {}", shown(&p.at), shown(&to))),
+                Some((0, p, _)) if to.exists() => doubts.push(format!("{} belongs to it, but another file has its place, {}", shown(&p.at), shown(&to))),
                 Some((0, p, _)) => {
                     found.push(shown(&p.at));
                     moves.push((p.at.clone(), to));
                 }
-                Some((_, _, why)) => open.push(why),
+                Some((_, _, why)) => doubts.push(why),
             }
+            open.extend(doubts.iter().skip(told).cloned());
         }
         if !any {
             return None;
@@ -230,7 +243,7 @@ impl Addons<'_> {
                 open.join(". ")
             )
         };
-        Some(Torn { text, ready, moves })
+        Some(Torn { text, ready, moves, doubts })
     }
 
     /// The numbered parts beside the mod at `pak` that go by its number but are another mod's. Fails when that can't be told.
@@ -293,6 +306,61 @@ impl Addons<'_> {
             }
         }
         Ok(theirs)
+    }
+
+    /// Another list than the one at `pak` that may need `part`: a mod, one that is renamed, or a backup.
+    fn needed_by(&self, part: &Part, pak: &Path) -> Option<PathBuf> {
+        let dir = part.at.parent().unwrap_or(&self.dir);
+        let beside = files_in(dir).into_iter().filter(|p| name_of(p).to_ascii_lowercase().contains(&part.list) && may_need(p, part));
+        let away = || [false, true].into_iter().flat_map(|b| self.lists_away(part, b));
+        let under = || self.notes.under(pak).into_iter().filter(|p| may_need(p, part));
+        let mods = || self.folders().into_iter().flat_map(|d| files_in(&d)).filter(|p| is_pak_name(&name_of(p)) && misses(p, part));
+        let all = beside.chain(std::iter::once_with(away).flatten()).chain(std::iter::once_with(under).flatten());
+        all.chain(std::iter::once_with(mods).flatten()).find(|p| !same_place(p, pak))
+    }
+
+    /// The numbered parts that go with the mod at `pak` when it is removed: those that are its own for certain and that nothing
+    /// else may need. And what may be its own but stays, with the reason. Fails when whose a part is can't be told.
+    pub(crate) fn parts_to_take(&self, pak: &Path) -> Result<(Vec<PathBuf>, Vec<String>), String> {
+        let (list, dir) = (name_of(pak).to_ascii_lowercase(), pak.parent().unwrap_or(&self.dir));
+        let all = self.parts_in();
+        let beside = || all.iter().filter(|p| p.list == list && p.at.parent() == Some(dir));
+        let Ok(v) = VpkArchive::open(pak) else {
+            return Ok((Vec::new(), beside().map(|p| format!("{} (the mod is damaged, so whose it is can't be told)", shown(&p.at))).collect()));
+        };
+        let theirs = self.parts_of_others(pak, true)?;
+        let named = parts_of(&v);
+        let (mut take, mut stay) = (Vec::new(), Vec::new());
+        let mut sort = |part: &Part, its_name: bool| {
+            let files = named.get(&part.n).filter(|_| its_name);
+            let end = files.iter().flat_map(|f| f.iter()).map(|e| u64::from(e.offset()) + u64::from(e.length())).max();
+            let not_its_own = match files.map(|files| fit(&part.at, files, true)) {
+                Some(Fit::Unread(e)) => return Err(format!("{} could not be read ({e})", shown(&part.at))),
+                Some(Fit::Proven) if std::fs::metadata(&part.at).is_ok_and(|m| Some(m.len()) == end) => None,
+                Some(Fit::Proven) => Some("there is more in it than the mod lists"),
+                Some(Fit::Maybe) => Some("the mod lists no checksums to prove that it is its own"),
+                Some(Fit::No) => Some("it is damaged, or not what the mod lists"),
+                None => Some("the mod does not list it"),
+            };
+            match (not_its_own, self.needed_by(part, pak)) {
+                (None, None) => take.push(part.at.clone()),
+                (None, Some(other)) => stay.push(format!("{} ({} may need it too)", shown(&part.at), shown(&other))),
+                (Some(why), None) => stay.push(format!("{} ({why})", shown(&part.at))),
+                // It is that one's.
+                (Some(_), Some(_)) => {}
+            }
+            Ok(())
+        };
+        for part in beside().filter(|p| !theirs.contains(&p.at)) {
+            sort(part, name_of(&part.at).eq_ignore_ascii_case(&part_name(pak, part.n)))?;
+        }
+        if let Some(t) = self.look(pak) {
+            for part in t.moves.iter().filter_map(|(from, _)| all.iter().find(|p| p.at == *from)) {
+                sort(part, true)?;
+            }
+            stay.extend(t.doubts);
+        }
+        Ok((take, stay))
     }
 }
 

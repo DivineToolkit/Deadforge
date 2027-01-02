@@ -580,6 +580,16 @@ pub fn near(save_dir: &Path, opened: &Path) -> Vec<PathBuf> {
     of(opened).into_iter().chain(others).collect()
 }
 
+/// What the file at `pak` lies over when it is a pack of ours: the backups near it that are not.
+pub fn under_pack(save_dir: &Path, pak: &Path) -> Vec<PathBuf> {
+    let packs = Packs::read(pak);
+    if !packs.made(pak) {
+        return Vec::new();
+    }
+    let theirs = |p: &PathBuf| std::fs::metadata(p).is_ok_and(|m| m.len() > 0) && !packs.made(p);
+    near(save_dir, pak).into_iter().filter(theirs).collect()
+}
+
 pub fn fits(save_dir: &Path, saved: &str, top: &VpkArchive, opened: &Path) -> Fits {
     let now = content_of(top);
     if now == saved {

@@ -4,6 +4,7 @@
 mod error;
 mod files;
 pub mod moves;
+mod remove;
 mod slots;
 mod switch;
 mod torn;
@@ -14,6 +15,7 @@ use serde::Serialize;
 
 pub use error::AddonsError;
 pub use files::{backups_of, content_of, in_one_file, is_pak_name, list_backups, listing, place, same_place};
+pub use remove::Removal;
 pub use slots::{every_pak_name, first_free, mounted, reads_addons};
 pub use switch::{told_back, Switched};
 pub use torn::{missing_parts, with_parts_of, Torn};
@@ -25,6 +27,16 @@ pub const DISABLED: &str = "_disabled";
 pub trait Notes {
     /// The backups that may hold the mod under a pack at `pak`.
     fn under(&self, pak: &Path) -> Vec<PathBuf>;
+
+    /// When the file at `pak` is a pack of that program: the backups near it that are not.
+    fn over(&self, _pak: &Path) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    /// Moves a file of a mod to the Recycle Bin.
+    fn to_bin(&self, file: &Path) -> std::io::Result<()> {
+        moves::recycle(file)
+    }
 
     /// Called before each file is moved and after the last one.
     fn step(&self) {}

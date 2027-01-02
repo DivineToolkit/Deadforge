@@ -3,12 +3,12 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use dl_addons::{same_place, told_back, Addons, LibraryPak, Notes};
+use dl_addons::{same_place, told_back, Addons, LibraryPak, Notes, DISABLED};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use super::error::AppError;
-use super::install::{arrived, may_write, not_in_game};
+use super::install::{arrived, left, may_write, not_in_game};
 use super::jobs::{self, run_blocking, Passes, Progress};
 #[cfg(test)]
 use super::seams;
@@ -26,6 +26,15 @@ struct OurNotes;
 impl Notes for OurNotes {
     fn under(&self, pak: &Path) -> Vec<PathBuf> {
         backups::near(&extra::save_dir_for(pak), pak)
+    }
+
+    fn over(&self, pak: &Path) -> Vec<PathBuf> {
+        backups::under_pack(&extra::save_dir_for(pak), pak)
+    }
+
+    #[cfg(test)]
+    fn to_bin(&self, file: &Path) -> std::io::Result<()> {
+        seams::to_bin(file)
     }
 
     #[cfg(test)]
@@ -203,11 +212,36 @@ pub(crate) async fn library_add(dir: String, files: Vec<String>) -> Result<AddRe
     Err(AppError::refused("Adding mods here does not work yet, so nothing was added."))
 }
 
-/// Takes a mod out of addons.
+/// Takes a mod out of addons: its files go to the Recycle Bin. Also fails when it is gone but some of its files stayed.
 #[tauri::command]
-pub(crate) async fn library_remove(dir: String, id: String) -> Result<(), AppError> {
-    let _ = (dir, id);
-    Err(AppError::refused("Removing mods here does not work yet, so nothing was removed."))
+pub(crate) async fn library_remove<R: Runtime>(app: AppHandle<R>, dir: String, id: String) -> Result<(), AppError> {
+    run_blocking(move || take_out(&app.state::<AppState>(), &dir, &id)).await
+}
+
+fn take_out(state: &State<AppState>, dir: &str, id: &str) -> Result<(), AppError> {
+    not_the_games(dir);
+    let addons = addons(dir);
+    let _one = held(&state.files);
+    let pak = addons.mod_at(id)?;
+    let name = pak.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    if open_archive(state).is_ok_and(|l| same_place(&backups::opened_path(state, &l), &pak)) {
+        return Err(AppError::refused(format!("{name} is the mod you have open, so it was not removed. Open another one first.")));
+    }
+    if extra::held_elsewhere(&extra::save_dir_for(&pak)) {
+        return Err(AppError::refused(format!("Another Deadforge that is running has {name} open, so it was not removed. Close that window first.")));
+    }
+    // The game loads no mod that is off.
+    if !id.starts_with(DISABLED) {
+        not_in_game(&pak, "removed", "")?;
+    }
+    let all = addons.removal(id)?;
+    if all.is_torn() && deadlock_running() {
+        return Err(AppError::refused(format!("Deadlock is running and may have files of {name} open, so it was not removed. Close Deadlock first.")));
+    }
+    let stayed = addons.remove(all)?;
+    held(&state.packed).retain(|p, _| !same_place(p, &pak));
+    left(&pak);
+    stayed.map_or(Ok(()), |what| Err(AppError::refused(what)))
 }
 
 /// What a mod in the library is about.
@@ -351,12 +385,11 @@ mod tests {
     }
 
     #[test]
-    fn adding_and_removing_say_that_they_do_nothing_yet() {
+    fn adding_says_that_it_does_nothing_yet() {
         let f = Files::new();
         let on = f.addons();
         s2_vpk::write_vpk(on.join("pak01_dir.vpk"), &[("a.txt".into(), vec![1])]).unwrap();
         let h = Harness::new();
-        assert!(error(h.call("library_remove", json!({ "dir": on, "id": "pak01_dir.vpk" }))).contains("nothing was removed"));
         assert!(error(h.call("library_add", json!({ "dir": on, "files": ["a.vpk"] }))).contains("nothing was added"));
         assert_eq!(h.call("library_looks", json!({ "dir": on, "ids": ["pak01_dir.vpk"], "known": [] })).ok(), &json!([]));
         assert!(on.join("pak01_dir.vpk").is_file());

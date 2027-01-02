@@ -275,7 +275,7 @@ fn lock_of(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
 }
 
 /// Whether another running Deadforge has the saves in `dir`.
-fn held_elsewhere(dir: &Path) -> bool {
+pub fn held_elsewhere(dir: &Path) -> bool {
     let (_, lock, _) = lock_of(dir);
     if held(&HOLDS).get(&lock).is_some_and(|w| w.strong_count() > 0) {
         return false;

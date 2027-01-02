@@ -52,3 +52,12 @@ pub fn not_the_games(dir: &std::path::Path) {
     let game = dir.parent().and_then(std::path::Path::parent).map(|g| g.join("bin").join("win64").join(&dl_data::newest().paths.install.exe));
     assert!(!game.is_some_and(|exe| exe.exists()), "a test would write to the game's own {}", dir.display());
 }
+
+/// Tests put nothing into the creator's Recycle Bin: theirs is the folder `bin` beside the addons folder.
+pub fn to_bin(file: &std::path::Path) -> std::io::Result<()> {
+    let addons = file.ancestors().find(|d| d.ends_with("addons")).ok_or(std::io::ErrorKind::NotFound)?;
+    let bin = addons.with_file_name("bin");
+    std::fs::create_dir_all(&bin)?;
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    dl_addons::moves::move_to_free(file, (0..).map(|n| bin.join(if n == 0 { name.to_string() } else { format!("{n}-{name}") }))).map(drop)
+}

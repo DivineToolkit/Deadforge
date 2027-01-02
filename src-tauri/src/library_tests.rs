@@ -1,0 +1,396 @@
+//! Mods taken out of a made-up addons folder: no file of another mod, of a backup or of the creator goes with them.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+use super::command_golden::harness::{Harness, Reply};
+use super::creator_tests::{edit, effect, error, open, Files};
+use super::install_tests::*;
+use super::{extra, held, seams};
+
+fn ask(h: &Harness, f: &Files, id: &str) -> Reply {
+    h.call("library_remove", json!({ "dir": f.addons(), "id": id }))
+}
+
+fn remove(f: &Files, id: &str) -> Reply {
+    ask(&Harness::new(), f, id)
+}
+
+fn bin(f: &Files) -> PathBuf {
+    f.citadel().join("bin")
+}
+
+/// The mod stays where it is, with every other file, and the creator is told `why`.
+fn stays(f: &Files, h: &Harness, id: &str, why: &str) {
+    let there = || read_all(&[f.addons(), f.addons().join("_disabled"), bin(f)]);
+    let before = there();
+    let e = error(ask(h, f, id));
+    assert!(e.contains(why) && e.contains("was not removed"), "{id}: {e}");
+    assert!(there() == before, "{id}: moved although it was refused");
+}
+
+const PARTS: [(&str, [u8; 90], u16); 2] = [("a", [1; 90], 0), ("b", [2; 90], 1)];
+
+fn split(dir: &Path, name: &str) -> PathBuf {
+    a_mod_of(dir, name, &PARTS.map(|(n, b, at)| (n, b.to_vec(), at)), true)
+}
+
+#[test]
+fn a_removed_mod_goes_to_the_bin_with_its_parts() {
+    let _alone = held(&seams::ALONE);
+    for off in [false, true] {
+        let f = Files::new();
+        let (on, away) = (f.addons(), f.addons().join("_disabled"));
+        let (here, there) = if off { (&away, &on) } else { (&on, &away) };
+        split(here, "pak05_dir.vpk");
+        // The same number in the other folder, and a neighbour.
+        a_mod_of(there, "pak05_dir.vpk", &[("z", vec![9; 50], 0)], true);
+        split(here, "pak06_dir.vpk");
+        let before = read_all(&[on.clone(), away.clone()]);
+        let id = if off { "_disabled/pak05_dir.vpk" } else { "pak05_dir.vpk" };
+        assert_eq!(remove(&f, id).ok(), &Value::Null);
+        let gone = ["pak05_000.vpk", "pak05_001.vpk", "pak05_dir.vpk"];
+        assert_eq!(files_in(&bin(&f)), gone);
+        for (p, bytes) in before {
+            let went = p.parent() == Some(here) && gone.contains(&p.file_name().unwrap().to_str().unwrap());
+            let now = if went { bin(&f).join(p.file_name().unwrap()) } else { p.clone() };
+            assert!(std::fs::read(&now).unwrap() == bytes && p.exists() != went, "{}", p.display());
+        }
+        assert_eq!(error(remove(&f, id)), format!("{id}: not found in the addons folder"));
+    }
+}
+
+#[test]
+fn a_part_that_a_renamed_list_uses_too_is_not_removed() {
+    let _alone = held(&seams::ALONE);
+    let files = [("a", vec![1u8; 500], 0u16), ("b", vec![2; 300], 0)];
+    for (n, sums) in [(1, true), (1, false), (2, true)] {
+        let f = Files::new();
+        let on = f.addons();
+        let theirs = on.join("pak05_dir.vpk.off");
+        std::fs::rename(a_mod_of(&on, "pak05_dir.vpk", &files[..n], sums), &theirs).unwrap();
+        a_mod_of(&on, "pak05_dir.vpk", &files, true);
+        if n == 1 {
+            stays(&f, &Harness::new(), "pak05_dir.vpk", r"addons\pak05_dir.vpk.off may need it too");
+        } else {
+            // A copy of the same list can take its place.
+            let e = error(remove(&f, "pak05_dir.vpk"));
+            assert!(e.contains("is in the Recycle Bin") && e.contains(r"addons\pak05_000.vpk (addons\pak05_dir.vpk.off may need it too)"), "{e}");
+            assert_eq!((files_in(&on), files_in(&bin(&f))), (vec!["pak05_000.vpk".into(), "pak05_dir.vpk.off".into()], vec!["pak05_dir.vpk".into()]));
+        }
+        std::fs::rename(theirs, on.join("pak05_dir.vpk")).unwrap();
+        assert_eq!(read_in(&on.join("pak05_dir.vpk"), "a"), Some(vec![1; 500]));
+    }
+}
+
+/// The backup is of the mod itself, or of one that another mod in one file took the place of.
+#[test]
+fn a_part_that_a_backup_lists_stays() {
+    let _alone = held(&seams::ALONE);
+    for same in [true, false] {
+        let f = Files::new();
+        let on = f.addons();
+        let pak = split(&on, "pak05_dir.vpk");
+        std::fs::copy(&pak, on.join("pak05_dir.vpk.bak")).unwrap();
+        if !same {
+            downloaded(&f, "pak05_dir.vpk");
+        }
+        let r = remove(&f, "pak05_dir.vpk");
+        if same {
+            let e = error(r);
+            assert!(e.contains(r"addons\pak05_001.vpk (addons\pak05_dir.vpk.bak may need it too)"), "{e}");
+        } else {
+            r.ok();
+        }
+        assert_eq!(files_in(&on), ["pak05_000.vpk", "pak05_001.vpk", "pak05_dir.vpk.bak"]);
+        std::fs::rename(on.join("pak05_dir.vpk.bak"), &pak).unwrap();
+        assert!(PARTS.iter().all(|(n, b, _)| read_in(&pak, n) == Some(b.to_vec())));
+    }
+}
+
+/// Another mod lost its part, and this one has the same: under its number in the other folder, or under any.
+#[test]
+fn a_part_that_a_torn_mod_waits_for_stays() {
+    let _alone = held(&seams::ALONE);
+    for (off, name) in [(true, "pak05_dir.vpk"), (false, "pak09_dir.vpk")] {
+        let f = Files::new();
+        let dir = if off { f.addons().join("_disabled") } else { f.addons() };
+        let theirs = split(&dir, name);
+        for n in ["000", "001"] {
+            std::fs::remove_file(dir.join(name.replace("dir", n))).unwrap();
+        }
+        split(&f.addons(), "pak05_dir.vpk");
+        let e = error(remove(&f, "pak05_dir.vpk"));
+        assert!(e.contains("is in the Recycle Bin, but") && e.contains(&format!("{name} may need it too")), "{e}");
+        assert_eq!(files_in(&bin(&f)), ["pak05_dir.vpk"]);
+        assert!(f.addons().join("pak05_000.vpk").is_file() && f.addons().join("pak05_001.vpk").is_file() && theirs.is_file());
+    }
+}
+
+#[test]
+fn a_file_that_only_has_the_name_of_a_part_stays() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let on = f.addons();
+    split(&on, "pak05_dir.vpk");
+    // One that was appended to, one of another mod, and some with a name of their own.
+    std::fs::write(on.join("pak05_000.vpk"), [[1; 90], [3; 90]].concat()).unwrap();
+    for (n, b) in [("pak05_001.vpk", [7; 90].as_slice()), ("pak05_002.vpk", b"mine"), ("pak05_0.vpk", &[1; 90]), ("pak05_notes.vpk", b"mine")] {
+        std::fs::write(on.join(n), b).unwrap();
+    }
+    let e = error(remove(&f, "pak05_dir.vpk"));
+    let told = [
+        r"addons\pak05_000.vpk (there is more in it than the mod lists)",
+        r"addons\pak05_001.vpk (it is damaged, or not what the mod lists)",
+        r"addons\pak05_002.vpk (the mod does not list it)",
+        r"addons\pak05_0.vpk (the",
+    ];
+    assert!(told.iter().all(|t| e.contains(t)), "{e}");
+    assert_eq!(files_in(&bin(&f)), ["pak05_dir.vpk"]);
+    assert_eq!(files_in(&on), ["pak05_0.vpk", "pak05_000.vpk", "pak05_001.vpk", "pak05_002.vpk", "pak05_notes.vpk"]);
+    // Without checksums nothing is certain.
+    a_mod_of(&on, "pak06_dir.vpk", &[("a", vec![1; 90], 0)], false);
+    let e = error(remove(&f, "pak06_dir.vpk"));
+    assert!(e.contains(r"addons\pak06_000.vpk (the mod lists no checksums to prove that it is its own)"), "{e}");
+    assert!(on.join("pak06_000.vpk").is_file());
+}
+
+#[test]
+fn a_pack_over_another_mod_is_not_removed_before_that_mod_is_back() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, theirs) = downloaded(&f, "pak05_dir.vpk");
+    installed(&f, &pak);
+    let bak = f.addons().join("pak05_dir.vpk.bak");
+    assert!(std::fs::read(&bak).unwrap() == theirs);
+    let h = Harness::new();
+    stays(&f, &h, "pak05_dir.vpk", "pak05_dir.vpk.bak. Press \"Put back\" on that file first");
+    // As the creator is told to do.
+    open(&h, &f, &with_effect(&f, "one_dir.vpk"));
+    h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": "pak05_dir.vpk.bak" })).ok();
+    ask(&h, &f, "pak05_dir.vpk").ok();
+    assert!(std::fs::read(bin(&f).join("pak05_dir.vpk")).unwrap() == theirs && std::fs::read(&bak).unwrap() == theirs);
+    assert!(held(&h.state().packed).is_empty(), "it is still noted");
+}
+
+/// Our own earlier packs hold nobody up, and where no mod was, there is nothing to put back.
+#[test]
+fn a_pack_over_nothing_but_our_own_packs_is_removed() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let path = with_effect(&f, "one_dir.vpk");
+    for color in [10, 20] {
+        let h = Harness::new();
+        open(&h, &f, &path);
+        let recolor = json!({ "mode": "pick", "color": [color, 20, 200], "keepBrightness": false });
+        edit(&h, "vfx_apply", json!({ "paths": ["particles/hat.vpcf_c"], "recolor": recolor })).ok();
+        h.call("edits_save", json!({ "replace": true })).ok();
+        h.call("test_in_game", json!({ "name": "pak05_dir.vpk", "launch": false })).ok();
+    }
+    let kept = files_in(&f.addons()).into_iter().filter(|n| n.contains(".bak")).collect::<Vec<_>>();
+    assert!(!kept.is_empty());
+    remove(&f, "pak05_dir.vpk").ok();
+    assert_eq!(files_in(&f.addons()), kept);
+}
+
+#[test]
+fn a_pack_that_is_off_says_where_the_mod_under_it_is() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, theirs) = downloaded(&f, "pak05_dir.vpk");
+    installed(&f, &pak);
+    let h = Harness::new();
+    let id = toggle(&h, &f, "pak05_dir.vpk", false);
+    let e = error(ask(&h, &f, &id));
+    assert!(e.contains("is in the Recycle Bin") && e.contains("pak05_dir.vpk.bak (it may be the mod that was under this pack)"), "{e}");
+    assert!(std::fs::read(f.addons().join("pak05_dir.vpk.bak")).unwrap() == theirs);
+}
+
+#[test]
+fn a_torn_mod_goes_with_what_is_surely_its_own() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (on, off) = (f.addons(), f.addons().join("_disabled"));
+    split(&on, "pak05_dir.vpk");
+    std::fs::create_dir_all(&off).unwrap();
+    std::fs::rename(on.join("pak05_001.vpk"), off.join("pak05_001.vpk")).unwrap();
+    assert!(torn_mods(&f)[0].2);
+    {
+        let _game = Game::started(10);
+        stays(&f, &Harness::new(), "pak05_dir.vpk", "Deadlock is running");
+    }
+    remove(&f, "pak05_dir.vpk").ok();
+    assert_eq!((all_files(&f), files_in(&bin(&f)).len()), ([vec![], vec![]], 3));
+
+    // Another list may need the part that lies elsewhere.
+    split(&on, "pak05_dir.vpk");
+    std::fs::rename(on.join("pak05_001.vpk"), off.join("pak05_001.vpk")).unwrap();
+    std::fs::copy(on.join("pak05_dir.vpk"), off.join("pak05_dir.vpk.off")).unwrap();
+    let e = error(remove(&f, "pak05_dir.vpk"));
+    assert!(e.contains(r"addons\_disabled\pak05_001.vpk") && e.contains("may need it too"), "{e}");
+    assert_eq!(all_files(&f)[1], ["pak05_001.vpk", "pak05_dir.vpk.off"]);
+}
+
+/// Its part is nowhere, or the mod itself does not open any more.
+#[test]
+fn a_mod_that_is_not_whole_can_be_removed() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let on = f.addons();
+    split(&on, "pak05_dir.vpk");
+    std::fs::remove_file(on.join("pak05_001.vpk")).unwrap();
+    remove(&f, "pak05_dir.vpk").ok();
+    assert_eq!(files_in(&on), [""; 0]);
+    split(&on, "pak06_dir.vpk");
+    std::fs::write(on.join("pak06_dir.vpk"), "no mod").unwrap();
+    let e = error(remove(&f, "pak06_dir.vpk"));
+    assert!(e.contains(r"addons\pak06_000.vpk (the mod is damaged, so whose it is can't be told)"), "{e}");
+    assert_eq!(files_in(&on), ["pak06_000.vpk", "pak06_001.vpk"]);
+}
+
+#[test]
+fn an_open_mod_is_not_removed() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    stays(&f, &h, "pak05_dir.vpk", "is the mod you have open");
+    // Another Deadforge has its saves.
+    let dir = extra::save_dir_for(&pak);
+    let locks = dir.parent().unwrap().parent().unwrap().join("locks");
+    std::fs::create_dir_all(&locks).unwrap();
+    let other = std::fs::File::create(locks.join(format!("{}.lock", dir.file_name().unwrap().to_str().unwrap()))).unwrap();
+    other.lock().unwrap();
+    stays(&f, &Harness::new(), "pak05_dir.vpk", "Another Deadforge");
+    drop(other);
+    open(&h, &f, &with_effect(&f, "one_dir.vpk"));
+    ask(&h, &f, "pak05_dir.vpk").ok();
+}
+
+#[test]
+fn a_running_game_keeps_the_mods_it_may_have_open() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    downloaded(&f, "pak05_dir.vpk");
+    split(&f.addons().join("_disabled"), "pak06_dir.vpk");
+    let _game = Game::started(10);
+    stays(&f, &Harness::new(), "pak05_dir.vpk", "Deadlock is running");
+    // It loads none that is off.
+    remove(&f, "_disabled/pak06_dir.vpk").ok();
+    assert_eq!(files_in(&bin(&f)), ["pak06_000.vpk", "pak06_001.vpk", "pak06_dir.vpk"]);
+}
+
+/// Another program has the list or a part open.
+#[test]
+fn a_mod_with_a_file_that_is_open_elsewhere_stays_whole() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let pak = split(&f.addons(), "pak05_dir.vpk");
+    for n in ["pak05_dir.vpk", "pak05_000.vpk", "pak05_001.vpk"] {
+        let _open = hold(&f.addons().join(n));
+        stays(&f, &Harness::new(), "pak05_dir.vpk", &format!(r"addons\{n}"));
+    }
+    // It is opened when the list is gone already: no list is left without its parts.
+    let (part, mut n) = (f.addons().join("pak05_001.vpk"), 0);
+    let mut open = Vec::new();
+    let steps = at_each_step(move || {
+        n += 1;
+        if n == 2 {
+            open.push(hold(&part));
+        }
+    });
+    let e = error(remove(&f, "pak05_dir.vpk"));
+    drop(steps);
+    assert!(e.starts_with("pak05_dir.vpk is in the Recycle Bin, but these files stayed where they are: addons\\pak05_001.vpk ("), "{e}");
+    assert_eq!((files_in(&f.addons()), pak.exists()), (vec!["pak05_001.vpk".to_string()], false));
+}
+
+#[test]
+fn only_a_mod_of_the_library_is_removed() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let on = f.addons();
+    split(&on, "pak05_dir.vpk");
+    let (pak, _) = downloaded(&f, "pak07_dir.vpk");
+    std::fs::rename(&pak, on.join("pak07_dir.vpk.bak")).unwrap();
+    let before = read_all(&[on.clone(), f.citadel()]);
+    let whole = on.join("pak05_dir.vpk").display().to_string();
+    for id in
+        ["../pak01_dir.vpk", "_disabled/../pak05_dir.vpk", "pak05_000.vpk", "pak07_dir.vpk.bak", "./pak05_dir.vpk", "/pak05_dir.vpk", "", "_disabled", &whole]
+    {
+        error(remove(&f, id));
+    }
+    assert!(read_all(&[on, f.citadel()]) == before && !bin(&f).exists());
+}
+
+/// Only files of the mod go, all of them to the bin, and every other list keeps the parts it had.
+#[test]
+fn random_removals_lose_no_byte_and_tear_no_other_mod() {
+    let _alone = held(&seams::ALONE);
+    let mut dice = Dice(0x1d3a_77c4_90be_2f61);
+    let (mut gone, mut partly, mut refused) = (0, 0, 0);
+    let h = Harness::new();
+    for world in 0..150 {
+        let f = Files::new();
+        let dirs = [f.addons(), f.addons().join("_disabled")];
+        std::fs::create_dir_all(&dirs[1]).unwrap();
+        let mods = random_mods(&f, &dirs, &mut dice);
+        for step in 0..3 {
+            let before = read_all(&dirs);
+            let paks: Vec<_> = before.iter().filter(|(p, _)| p.to_str().unwrap().ends_with("_dir.vpk")).collect();
+            if paks.is_empty() {
+                break;
+            }
+            let (pak, list) = paks[dice.roll(paks.len() as u64) as usize];
+            let name = pak.file_name().unwrap().to_str().unwrap();
+            let id = if pak.parent() == Some(&dirs[1]) { format!("_disabled/{name}") } else { name.to_string() };
+            let _ = std::fs::remove_dir_all(bin(&f));
+            let r = ask(&h, &f, &id);
+            let (after, binned) = (read_all(&dirs), read_all(&[bin(&f)]));
+            let at = format!(
+                "world {world}, step {step}, {id}: {:?}, now {:?}",
+                before.iter().map(|b| &b.0).collect::<Vec<_>>(),
+                after.iter().map(|b| &b.0).collect::<Vec<_>>()
+            );
+            *(match (matches!(r, Reply::Err(_)), pak.exists()) {
+                (false, false) => &mut gone,
+                (true, false) => &mut partly,
+                (true, true) => &mut refused,
+                (false, true) => panic!("it is still there: {at}"),
+            }) += 1;
+            assert!(!pak.exists() || before == after, "moved although it was refused: {at}");
+            let bytes = |all: &[&[(PathBuf, Vec<u8>)]]| {
+                let mut b: Vec<_> = all.iter().flat_map(|a| a.iter().map(|x| x.1.clone())).collect();
+                b.sort();
+                b
+            };
+            assert!(after.iter().all(|a| before.contains(a)) && bytes(&[&before]) == bytes(&[&after, &binned]), "bytes were lost: {at}");
+            for (p, data) in before.iter().filter(|b| b.0 != *pak && !after.contains(b)) {
+                assert!(mods.iter().any(|m| m.list == *list && m.parts.iter().any(|(_, d)| data == d)), "{} is not its own: {at}", p.display());
+                assert!(!mods.iter().any(|m| m.list != *list && m.waits_for(&before, p, data)), "{} was taken from another mod: {at}", p.display());
+            }
+            // A list of any name, also a backup, and also another copy of the one that went.
+            for (p, b) in after.iter() {
+                for (n, data) in mods.iter().filter(|m| m.list == *b).flat_map(|m| &m.parts) {
+                    let part = p.with_file_name(format!("{}_{n:03}.vpk", &p.file_name().unwrap().to_str().unwrap()[..5]));
+                    let has = |all: &[(PathBuf, Vec<u8>)]| all.iter().any(|(q, x)| *q == part && x.starts_with(data));
+                    assert!(!has(&before) || has(&after), "{} lost a part: {at}", p.display());
+                }
+            }
+        }
+    }
+    assert!(gone > 100 && partly > 50 && refused > 20, "{gone} {partly} {refused}");
+}
+
+/// The effect of a downloaded mod is read from the bin as it was.
+#[test]
+fn a_mod_in_the_bin_can_be_put_back() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    remove(&f, "pak05_dir.vpk").ok();
+    std::fs::rename(bin(&f).join("pak05_dir.vpk"), &pak).unwrap();
+    assert_eq!(read_in(&pak, "hat"), Some(effect([200, 40, 0])));
+}
