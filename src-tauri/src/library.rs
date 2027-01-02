@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use dl_addons::{same_place, told_back, Addons, LibraryPak, Notes, Put, DISABLED};
+use dl_addons::{same_place, told_back, Addons, LibraryPak, Looks, Notes, Put, DISABLED};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
@@ -323,7 +323,7 @@ pub(crate) struct ModLooks {
     files: usize,
     /// How many files of each kind it has, by their ending.
     kinds: BTreeMap<String, usize>,
-    /// The other mods that are on and have some of its files, but not the same.
+    /// The other mods that are on and have some of its files, but not the same. The one the game takes first is first.
     clashes: Vec<Clash>,
     /// The end of its file is missing.
     cut: bool,
@@ -340,9 +340,20 @@ pub(crate) struct Clash {
 /// Looks into the mods with these library ids. `known`: the code names of the heroes there are.
 #[tauri::command]
 pub(crate) async fn library_looks(dir: String, ids: Vec<String>, known: Vec<String>) -> Result<Vec<ModLooks>, AppError> {
-    // A mod nothing is known of is left out.
-    let _ = (dir, ids, known);
-    Ok(vec![])
+    run_blocking(move || Ok::<_, AppError>(addons(dir).looks(&ids).into_iter().map(|l| shown(l, &known)).collect())).await
+}
+
+fn shown(l: Looks, known: &[String]) -> ModLooks {
+    let paths = l.archive.entries();
+    ModLooks {
+        heroes: dl_voice::detect_heroes(paths.iter().map(|e| e.path()), known),
+        files: paths.len(),
+        kinds: l.kinds,
+        clashes: l.clashes.into_iter().map(|(id, files)| Clash { id, files }).collect(),
+        cut: l.cut,
+        gone: l.gone,
+        id: l.id,
+    }
 }
 
 /// The file at `was` is at `now`: when it is the open mod, the edits go on there. False when it is not.

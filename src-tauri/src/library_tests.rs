@@ -624,3 +624,72 @@ fn a_stopped_job_adds_nothing_and_leaves_nothing() {
         assert!(hat.is_file() && !dropped.exists());
     }
 }
+
+// ---- Looking into mods
+
+fn looks(dir: &Path, ids: &[&str]) -> Value {
+    Harness::new().call("library_looks", json!({ "dir": dir, "ids": ids, "known": ["astro", "haze"] })).ok().clone()
+}
+
+#[test]
+fn a_mod_is_looked_into_for_its_heroes_and_what_others_have_too() {
+    let f = Files::new();
+    let on = f.addons();
+    std::fs::create_dir_all(on.join("_disabled")).unwrap();
+    let put = |name: &str, files: &[(&str, u8)]| vpk(&on.join(name), &files.iter().map(|(p, b)| (*p, vec![*b; 9])).collect::<Vec<_>>());
+    put("pak10_dir.vpk", &[("models/heroes_staging/astro/astro.vmdl_c", 1), ("a/b.vtex_c", 1), ("a/c.vtex_c", 1), ("readme", 1)]);
+    put("pak02_dir.vpk", &[("a/b.vtex_c", 2), ("a/c.vtex_c", 1)]);
+    put("pak11_dir.vpk", &[("a/b.vtex_c", 2), ("a/c.vtex_c", 3), ("readme", 4)]);
+    put("_disabled/pak03_dir.vpk", &[("a/b.vtex_c", 3)]);
+    std::fs::write(on.join("pak08_dir.vpk"), "no mod").unwrap();
+    let got = looks(&on, &["pak10_dir.vpk", "pak11_dir.vpk", "_disabled/pak03_dir.vpk", "pak02_dir.vpk", "pak08_dir.vpk", "pak09_dir.vpk"]);
+    let one = json!({
+        "id": "pak10_dir.vpk", "heroes": ["astro"], "files": 4, "kinds": { "": 1, "vmdl_c": 1, "vtex_c": 2 },
+        "clashes": [{ "id": "pak02_dir.vpk", "files": 1 }, { "id": "pak11_dir.vpk", "files": 3 }], "cut": false, "gone": []
+    });
+    assert_eq!(got[0], one, "the one the game takes first is first, and a file that is the same in both is no clash");
+    assert_eq!(got[3]["clashes"], json!([{ "id": "pak10_dir.vpk", "files": 1 }, { "id": "pak11_dir.vpk", "files": 1 }]));
+    assert_eq!((&got[2]["clashes"], got.as_array().unwrap().len()), (&json!([]), 4), "one that is off clashes with none, one that does not open is left out");
+}
+
+#[test]
+fn files_without_checksums_clash_by_their_bytes() {
+    let f = Files::new();
+    let on = f.addons();
+    // The letters of one name are not as in the other.
+    let put = |name: &str, b: u8| a_mod_of(&on, name, &[(if b == 1 { "a" } else { "A" }, vec![b; 90], 0), ("b", vec![5; 90], 0)], false);
+    put("pak01_dir.vpk", 1);
+    put("pak02_dir.vpk", 2);
+    let clash = |id: &str| looks(&on, &["pak01_dir.vpk", "pak02_dir.vpk"]).as_array().unwrap().iter().find(|l| l["id"] == id).unwrap()["clashes"].clone();
+    assert_eq!(clash("pak01_dir.vpk"), json!([{ "id": "pak02_dir.vpk", "files": 1 }]));
+    // What can't be read is not told as a clash.
+    std::fs::remove_file(on.join("pak02_000.vpk")).unwrap();
+    assert_eq!(clash("pak01_dir.vpk"), json!([]));
+}
+
+#[test]
+fn a_mod_that_is_not_whole_says_so() {
+    let f = Files::new();
+    let on = f.addons();
+    let pak = vpk(&on.join("pak01_dir.vpk"), &[("a", vec![1; 90])]);
+    let whole = std::fs::read(&pak).unwrap();
+    std::fs::write(&pak, &whole[..whole.len() - 1]).unwrap();
+    a_mod_of(&on, "pak02_dir.vpk", &[("a", vec![1; 90], 0), ("b", vec![2; 90], 1), ("c", vec![3; 90], 1)], true);
+    std::fs::remove_file(on.join("pak02_000.vpk")).unwrap();
+    std::fs::write(on.join("pak02_001.vpk"), [2; 100]).unwrap();
+    let got = looks(&on, &["pak01_dir.vpk", "pak02_dir.vpk"]);
+    assert_eq!((&got[0]["cut"], &got[0]["gone"]), (&json!(true), &json!([])));
+    assert_eq!((&got[1]["cut"], &got[1]["gone"]), (&json!(false), &json!(["pak02_000.vpk", "pak02_001.vpk"])));
+}
+
+/// The page asks for a mod by any folder and name, to call it something.
+#[test]
+fn a_mod_outside_addons_is_looked_into_too() {
+    let f = Files::new();
+    let dl = downloads(&f);
+    vpk(&dl.join("Cool hat.vpk"), &[("models/heroes_staging/haze/haze.vmdl_c", vec![1])]);
+    vpk(&dl.join("coat.vpk"), &[("models/heroes_staging/haze/haze.vmdl_c", vec![2])]);
+    let got = looks(&dl, &["Cool hat.vpk", "coat.vpk", "../game/citadel/pak01_dir.vpk", "none.vpk"]);
+    assert_eq!(got.as_array().unwrap().len(), 2);
+    assert_eq!((&got[0]["heroes"], &got[0]["clashes"], &got[0]["cut"]), (&json!(["haze"]), &json!([]), &json!(false)));
+}
