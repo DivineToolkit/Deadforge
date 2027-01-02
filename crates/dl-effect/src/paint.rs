@@ -136,7 +136,9 @@ struct Reads<'a> {
 
 impl Context for Reads<'_> {
     fn attribute(&self, hash: u32) -> Option<Slot> {
-        self.attributes.iter().find(|(h, _)| *h == hash).map(|(_, v)| Slot::Value(*v))
+        let given = self.attributes.iter().find(|(h, _)| *h == hash).map(|(_, v)| *v);
+        // The engine sets the clock for every view.
+        given.or_else(|| (hash == CLOCK).then_some([self.time; 4])).map(Slot::Value)
     }
 
     fn param(&self, hash: u32) -> Option<ParamValue<'_>> {
@@ -147,6 +149,9 @@ impl Context for Reads<'_> {
         self.time
     }
 }
+
+/// The attribute `time`.
+const CLOCK: u32 = 0x9644_85CC;
 
 pub(crate) use s2_material::expr::attribute_hash as named;
 
@@ -420,6 +425,15 @@ mod tests {
         assert_eq!((v[15], v[19], v[28], v[29]), (1.0, 0.0, 1.0, 1.0));
         assert_eq!(v[31..37], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
         assert_eq!(v[55..], [1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn the_clock_is_an_attribute_too() {
+        use s2_material::expr::{Expr, Op};
+        let mut p = paint(false, &[("g_flSelfIllumScale1", [5.0; 4])]);
+        p.params[0].code = Some(Expr::from_ops([Op::Attribute(attribute_hash("time")), Op::End]).encode());
+        assert_eq!([0.0, 3.0].map(|t| p.values(&[], t)[19]), [0.0, 3.0]);
+        assert_eq!(p.values(&[(CLOCK, [7.0; 4])], 3.0)[19], 7.0, "what a renderer sets comes first");
     }
 
     #[test]
