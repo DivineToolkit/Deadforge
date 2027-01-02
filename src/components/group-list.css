@@ -131,7 +131,12 @@ html[data-corners="sharp"] .find { border-radius: 3px; }
 .pane-grip:hover::after, .pane-grip:active::after { opacity: 1; }
 .pane-grip:focus-visible { outline: none; }
 .pane-grip:focus-visible::after { opacity: 1; }
-@media (min-width: 1061px) { .shell .pane.paned { width: min(var(--pane), 45vw); } }
+@media (min-width: 1061px) { .shell .pane.paned { width: min(var(--pane), 45vw, max(240px, 100% - var(--beside, 0px))); } }
+/* What stands beside the list, with the room its preview keeps. */
+.efx-list { --beside: 730px; }
+.phys-list { --beside: 720px; }
+@media (max-width: 1250px) { .phys-list { --beside: 680px; } }
+@media (max-width: 1100px) { .efx-list { --beside: 670px; } }
 /* The physics page has no room to give there. */
 @media (max-width: 1060px) { .pane-grip { display: none; } }
 

@@ -36,7 +36,8 @@ function PaneGrip({ width, range, set }: { width: number | null; range: [number,
     const end = () => {
       grip.removeEventListener("pointermove", move);
       grip.removeEventListener("lostpointercapture", end);
-      if (now !== from) set(now, true);
+      // No wider than it got: the page may have had no more room.
+      if (now !== from) set(Math.min(now, pane.offsetWidth), true);
     };
     grip.setPointerCapture(e.pointerId);
     grip.addEventListener("pointermove", move);
