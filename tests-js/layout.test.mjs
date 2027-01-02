@@ -7,9 +7,9 @@ const px = (css, rule) => Number(css.match(rule)?.[1]);
 
 test("a list dragged wide leaves the preview beside it at least 360 px", () => {
   const [lists, page, effects] = ["components/group-list.css", "styles.css", "effects/effects.css"].map(source);
-  assert.match(lists, /\.pane\.paned \{ width: min\(var\(--pane\), 45vw, max\(240px, 100% - var\(--beside, 0px\)\)\); \}/);
-  const wide = (name) => px(lists, new RegExp(`\\n\\.${name} \\{ --beside: (\\d+)px`));
-  const small = (name) => px(lists, new RegExp(`@media[^\\n]*\\{ \\.${name} \\{ --beside: (\\d+)px`));
+  assert.match(lists, /\.pane\.paned \{ width: min\(var\(--pane\), 45vw, max\(var\(--usual, 240px\), 100% - var\(--beside, 0px\)\)\); \}/);
+  const wide = (name) => px(lists, new RegExp(`\\n\\.${name} \\{[^}]*--beside: (\\d+)px`));
+  const small = (name) => px(lists, new RegExp(`@media[^\\n]*\\{ \\.${name} \\{[^}]*--beside: (\\d+)px`));
   // The stage of Physics has 14 px around it.
   assert.match(page, /\.phys-main \{[^}]*padding: 12px 14px;/);
   const room = [
@@ -23,6 +23,16 @@ test("a list dragged wide leaves the preview beside it at least 360 px", () => {
 
 test("the width kept is the one the list got", () => {
   assert.match(source("components/PaneGrip.tsx"), /set\(Math\.min\(now, pane\.offsetWidth\), true\)/);
+});
+
+test("the limit of a dragged list is never under its usual width", () => {
+  const [lists, page, effects] = ["components/group-list.css", "styles.css", "effects/effects.css"].map(source);
+  for (const [name, css, usual] of [["efx-list", effects, effects], ["phys-list", page, lists]]) {
+    assert.match(css, new RegExp(`\\n\\.${name} \\{[^}]*(?<!-)width: var\\(--usual\\);`));
+    assert.match(usual, new RegExp(`\\n\\.${name} \\{[^}]*--usual: \\d+px;`));
+    // A plain width would part the list from its limit.
+    for (const file of [lists, page, effects]) assert.doesNotMatch(file, new RegExp(`[{}\\n] *\\.${name} \\{[^}]*(?<!-)width: \\d`));
+  }
 });
 
 test("a low panel of Hero select shortens the font list, so the title's controls fit above the button", () => {

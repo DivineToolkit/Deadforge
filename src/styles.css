@@ -1459,7 +1459,7 @@ input.grad-range::-moz-range-track { background: transparent; }
 
 /* Physics page */
 .phys { display: flex; height: 100%; min-height: 0; }
-.phys-list { width: 310px; flex: none; min-height: 0; border-right: 1px solid var(--line); background: var(--panel); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.phys-list { width: var(--usual); flex: none; min-height: 0; border-right: 1px solid var(--line); background: var(--panel); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .phys-groups { display: flex; flex-direction: column; gap: 3px; }
 .phys-dot { width: 9px; height: 9px; border-radius: 50%; background: #66e3a4; flex: none; margin: 0 3px; }
 .phys-dot.add { background: #ff7ad9; }

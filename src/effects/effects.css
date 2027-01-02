@@ -2,7 +2,7 @@
 .efx { flex: 1; min-height: 0; display: flex; }
 /* A message goes above the page, off the controls below the picture. */
 body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-width: min(520px, 45vw); }
-.efx-list { width: 330px; gap: 8px; flex: none; display: flex; flex-direction: column; min-height: 0; padding: 10px 0 0; border-right: 1px solid var(--line); background: var(--panel); }
+.efx-list { --usual: 330px; width: var(--usual); gap: 8px; flex: none; display: flex; flex-direction: column; min-height: 0; padding: 10px 0 0; border-right: 1px solid var(--line); background: var(--panel); }
 .efx-list > :is(.find, .list-tabs, .efx-begin) { margin: 0 10px; }
 .efx-begin { display: flex; gap: 6px; }
 .efx-begin button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; white-space: nowrap; }
@@ -94,7 +94,7 @@ body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-w
 .efx-facts dd { margin: 0; text-align: right; max-width: 150px; }
 
 @media (max-width: 1100px) {
-  .efx-list { width: 260px; }
+  .efx-list { --usual: 260px; }
   .efx-filters .efx-wide { padding: 3px 0; font-size: 11px; }
   .efx-report { width: 290px; }
 }
