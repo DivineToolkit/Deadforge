@@ -838,7 +838,7 @@ mod shape_tests {
         let card = |w: u16, h: u16| crate::tests::vtex(28, 0, (w, h), 1, &[], &vec![255; usize::from(w) * usize::from(h) * 4]);
         let disc = |x: u32, y: u32| if x.abs_diff(150).pow(2) + y.abs_diff(150).pow(2) < 120 * 120 { [(x / 2) as u8, 90, (y / 2) as u8, 255] } else { [0; 4] };
         let stripes = |x: u32, y: u32| [200, (y * 2) as u8, 40, (x * 5) as u8];
-        let mark = |x: u32, y: u32| if (x / 3 + y / 5) % 2 == 0 { [240, 240, 20, 255] } else { [255, 255, 255, 0] };
+        let mark = |x: u32, y: u32| if (x / 3 + y / 5).is_multiple_of(2) { [240, 240, 20, 255] } else { [255, 255, 255, 0] };
         let pictures = [(300, 300, &disc as &dyn Fn(u32, u32) -> [u8; 4]), (96, 20, &stripes), (18, 40, &mark)];
         let mut sums = Vec::new();
         for (w, h) in [(28, 38), (256, 128), (100, 300)] {
