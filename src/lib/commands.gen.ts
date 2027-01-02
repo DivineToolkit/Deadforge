@@ -25,6 +25,7 @@ export type AddChain = {
   radius: number;
   radius_tip: number | null;
   bend: number;
+  torsion?: number;
   friction: number;
   spring: number;
   damping: number;
@@ -45,6 +46,7 @@ export type AddChainArg = {
   radius?: number;
   radius_tip?: number | null;
   bend?: number;
+  torsion?: number;
   friction?: number;
   spring?: number;
   damping?: number;

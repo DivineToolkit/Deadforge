@@ -37,6 +37,9 @@ pub struct AddChain {
     /// How much the chain resists folding (0 to 1).
     #[serde(default = "d_bend")]
     pub bend: f64,
+    /// How much it resists twisting: a rod to the third bone above (0 = none).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub torsion: f64,
     #[serde(default)]
     pub friction: f64,
     /// Jiggle only: springiness, how fast it settles, and how far it may turn (degrees).
@@ -61,6 +64,9 @@ pub struct AddChain {
     pub bounce_damping: f64,
     #[serde(default = "d_one")]
     pub bounce_max: f64,
+}
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
 }
 fn d_bounce_damp() -> f64 {
     5.0
@@ -814,6 +820,9 @@ fn merge(fe: &mut Value, phys: &Value, sk: &Skel, chains: &[AddChain], body: &[S
             rod(i - 1, i, 1.0)?;
             if i > 1 && c.bend > 0.0 {
                 rod(i - 2, i, c.bend.min(1.0))?;
+            }
+            if i > 2 && c.torsion > 0.0 {
+                rod(i - 3, i, c.torsion.min(1.0))?;
             }
         }
     }

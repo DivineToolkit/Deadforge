@@ -967,6 +967,28 @@ fn new_physics_goes_just_before_the_block_map() {
     assert!(flags.iter().all(|f| f & 8 != 0), "{flags:?}");
 }
 
+/// Every rod is counted in the mass: 1 / (8 * the lengths on the bone).
+#[test]
+fn torsion_links_a_bone_to_the_third_above() {
+    let bones = [("hair_0", [0.0, 0.0, 9.0], 1.0), ("hair_1", [1.0, 0.0, 0.0], 1.0), ("hair_2", [2.0, 0.0, 0.0], 1.0), ("hair_3", [4.0, 0.0, 0.0], 1.0)];
+    let m = skeleton_model_of(&bones, &[-1, 0, 1, 2], "");
+    let rods = |c: &AddChain| {
+        let fe = fe_typed(&add(&m, std::slice::from_ref(c), &[], &[small_model(1)], Output::Kept).unwrap()).unwrap();
+        let name = |n: u16| fe.ctrl_name[usize::from(n)].clone();
+        let tip = fe.ctrl_name.iter().position(|n| n == "hair_3").unwrap();
+        (fe.rods.iter().map(|r| (name(r.node[0]), name(r.node[1]), r.max_dist, r.relaxation_factor)).collect::<Vec<_>>(), fe.node_inv_masses[tip])
+    };
+    let mut c = chain(&["hair_0", "hair_1", "hair_2", "hair_3"]);
+    c.bend = 0.0;
+    let (plain, mass) = rods(&c);
+    assert_eq!((plain.len(), mass), (3, 1.0 / (8.0 * 4.0)));
+    c.torsion = 0.25;
+    let (with, mass) = rods(&c);
+    assert_eq!((with.len(), mass), (4, 1.0 / (8.0 * (4.0 + 7.0))));
+    assert!(with.contains(&("hair_0".into(), "hair_3".into(), 7.0, 0.25)), "{with:?}");
+    assert!(!serde_json::to_string(&chain(&["root", "a"])).unwrap().contains("torsion"), "older saves stay as they are");
+}
+
 #[test]
 fn hidden_bones_say_why() {
     let sk = |names: &[&str]| -> Vec<String> { names.iter().map(|n| n.to_string()).collect() };
@@ -996,10 +1018,15 @@ fn hidden_bones_say_why() {
 
 /// A model of bones only, each under the first: name, place and scale.
 fn skeleton_model(bones: &[(&str, [f64; 3], f64)], keyvalues: &str) -> Vec<u8> {
+    let parents: Vec<i64> = (0..bones.len()).map(|i| if i == 0 { -1 } else { 0 }).collect();
+    skeleton_model_of(bones, &parents, keyvalues)
+}
+
+fn skeleton_model_of(bones: &[(&str, [f64; 3], f64)], parents: &[i64], keyvalues: &str) -> Vec<u8> {
     let text = |s: &str| Value::String(s.into());
     let skeleton = obj(vec![
         ("m_boneName", Value::Array(bones.iter().map(|b| text(b.0)).collect())),
-        ("m_nParent", Value::Array((0..bones.len()).map(|i| Value::Int(if i == 0 { -1 } else { 0 })).collect())),
+        ("m_nParent", Value::Array(parents.iter().map(|&p| Value::Int(p)).collect())),
         ("m_nFlag", Value::Array(bones.iter().map(|_| u(0)).collect())),
         ("m_bonePosParent", Value::Array(bones.iter().map(|b| fs(&b.1)).collect())),
         ("m_boneRotParent", Value::Array(bones.iter().map(|_| fs(&[0.0, 0.0, 0.0, 1.0])).collect())),
