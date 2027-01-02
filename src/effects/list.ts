@@ -113,6 +113,17 @@ export function filterEffects(files: EffectFile[], search: string, onlyMod = fal
   });
 }
 
+export const [MY_MOD, SHARED, OUTSIDE] = ["My mod", " (shared)", "Outside the effects folder"];
+/** The group of the list an effect is in: the mod's own, else `within` when that is given, its hero, or its folder. */
+export function effectGroup(f: EffectFile, within?: string): string {
+  if (f.mod) return MY_MOD;
+  if (within) return within;
+  if (f.hero) return f.hero;
+  if (!f.path.startsWith("particles/")) return OUTSIDE;
+  const top = effectFolder(f.path).split("/")[0].replace(/_/g, " ");
+  return `${top[0].toUpperCase()}${top.slice(1)}${SHARED}`;
+}
+
 /** How many of `paths` nothing in the game's files names. Each has its grade all the same. Null while one of
  *  them is not in the index: what is `known` may be from before the game was read. */
 export const countUnnamed = (paths: string[], known: Map<string, Pick<Known, "unnamed">> | null) => (known && paths.every((p) => known.has(p)) ? paths.filter((p) => known.get(p)!.unnamed).length : null);

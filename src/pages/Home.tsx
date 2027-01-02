@@ -11,7 +11,7 @@ import { isGamePak, shortFolder } from "../lib/recent";
 
 type Go = "browser" | "voicelines" | "vfx" | "mods";
 
-const mods = (n: number) => `${n} mod${n === 1 ? "" : "s"} in addons`;
+export const mods = (n: number) => `${n} mod${n === 1 ? "" : "s"} in addons`;
 const gameVpk = () => {
   try {
     return localStorage.getItem("dl.gameVpk");
@@ -19,8 +19,8 @@ const gameVpk = () => {
     return null;
   }
 };
-const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
-function ago(t: number) {
+export const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+export function ago(t: number) {
   const m = Math.round((Date.now() - t) / 60000);
   if (m < 1) return "just now";
   if (m < 60) return `${m} min ago`;
@@ -61,22 +61,8 @@ const TOOLS: { id: Go; title: string; text: string; art: LucideIcon; needsVpk: b
   },
 ];
 
-export default function Home({
-  active,
-  opened,
-  epoch,
-  go,
-  openVpk,
-  startTour,
-}: {
-  active: boolean;
-  epoch: number;
-  opened: Opened | null;
-  go: (id: Go) => void;
-  openVpk: (path?: string) => void;
-  startTour?: () => void;
-}) {
-  const { theme } = useSettings();
+/** What Home shows of the recent mods, the edits and the game. */
+export function useHomeInfo(active: boolean, opened: Opened | null, epoch: number) {
   const [recent, setRecent] = useState<Recent[]>([]);
   const [game, setGame] = useState<AddonsInfo | null>(null);
   // Reading the addons takes seconds: an old answer is not shown as the present one.
@@ -102,6 +88,26 @@ export default function Home({
 
   const answer = useEditAnswer(epoch);
   const card = editsCard(opened != null, answer.state, answer.failed);
+  return { recent, game, found, asking, card };
+}
+
+export default function Home({
+  active,
+  opened,
+  epoch,
+  go,
+  openVpk,
+  startTour,
+}: {
+  active: boolean;
+  epoch: number;
+  opened: Opened | null;
+  go: (id: Go) => void;
+  openVpk: (path?: string) => void;
+  startTour?: () => void;
+}) {
+  const { theme } = useSettings();
+  const { recent, game, found, asking, card } = useHomeInfo(active, opened, epoch);
 
   return (
     <div className="home">

@@ -4,7 +4,7 @@ import { Heart } from "lucide-react";
 import { CacheSettings } from "../components/GameCache";
 import logoUrl from "../assets/logo.png";
 import { Check } from "lucide-react";
-import { forget, LAYOUTS, resetSettings, setSettings, THEMES, useSettings, type Settings as S } from "../lib/settings";
+import { forget, GMOD, LAYOUTS, resetSettings, setSettings, THEMES, useSettings, type Settings as S } from "../lib/settings";
 
 function Toggle({ k, title, text }: { k: keyof S; title: string; text: string }) {
   const s = useSettings();
@@ -56,6 +56,7 @@ export default function Settings({ startTour }: { startTour: () => void }) {
 
       <section className="set-card">
         <h2>Layout</h2>
+        {s.theme === GMOD && <p className="muted">The GMod theme has its own menu, bottom bar and square corners. These choices come back with any other theme.</p>}
         <div className="layout-grid">
           {LAYOUTS.map((l) => (
             <button key={l.id} className={"layout-card" + (s.layout === l.id ? " on" : "")} onClick={() => setSettings({ layout: l.id })}>

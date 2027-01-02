@@ -38,7 +38,8 @@ test("two files of one hero are told apart, and the physics list takes the colum
   const paths = ["models/heroes_staging/inferno_v4/inferno.vmdl_c", "models/heroes_wip/inferno/inferno.vmdl_c", "models/heroes_wip/geist/geist.vmdl_c"];
   const labels = tellApart(paths, (p) => (p.includes("geist") ? "Geist (geist)" : "Infernus (inferno)"));
   assert.deepEqual([...labels.values()], ["Infernus (inferno) · heroes_staging/inferno_v4", "Infernus (inferno) · heroes_wip/inferno", "Geist (geist)"]);
-  assert.match(source("styles.css"), /\.phys-models:last-child \{ flex: 1; min-height: 0; max-height: none; \}/);
+  assert.match(source("components/group-list.css"), /\.phys-choose \{ flex: 1; min-height: 0; display: flex; flex-direction: column;/);
+  assert.match(source("components/group-list.css"), /\.gl \{ flex: 1; /);
 });
 
 test("a cancel a page notes is not said again by the strip", () => {

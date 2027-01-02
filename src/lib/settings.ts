@@ -3,6 +3,8 @@ import { useSyncExternalStore } from "react";
 /** App themes: id, name, a few words, and the swatch colors shown in Settings. */
 export const THEMES: { id: string; name: string; blurb: string; swatch: [string, string, string] }[] = [
   { id: "celestial", name: "Celestial", blurb: "The divine skin theme", swatch: ["#0b0a0f", "#783cb5", "#c084fc"] },
+  { id: "gmod", name: "GMod", blurb: "Full-screen menu like Garry's Mod, with Deadlock art behind it", swatch: ["#08060c", "#6a2bc2", "#ffffff"] },
+  { id: "purple", name: "Dark purple", blurb: "Purple on black", swatch: ["#08060c", "#6a2bc2", "#b98cff"] },
   { id: "deadlock", name: "Deadlock", blurb: "Brass, copper and old paper", swatch: ["#100d09", "#b8692e", "#e8c27a"] },
   { id: "christmas", name: "Christmas", blurb: "Red, pine green, gold and snow", swatch: ["#08110d", "#c8303c", "#f3c969"] },
   { id: "league", name: "League", blurb: "Navy, gold and a touch of teal", swatch: ["#010a13", "#c8aa6e", "#0ac8b9"] },
@@ -17,6 +19,9 @@ export const THEMES: { id: string; name: string; blurb: string; swatch: [string,
   { id: "arctic", name: "Arctic", blurb: "Ice blue and frost", swatch: ["#0a0f14", "#4f8fb8", "#cfe8f7"] },
   { id: "mono", name: "Mono", blurb: "Plain grey, no color", swatch: ["#0b0b0c", "#52525b", "#e4e4e7"] },
 ];
+
+/** The theme that brings a layout of its own: a main menu and a bottom bar in place of the sidebar. */
+export const GMOD = "gmod";
 
 /** Ways to lay out the app around the pages. */
 export const LAYOUTS: { id: string; name: string; blurb: string }[] = [
@@ -89,9 +94,11 @@ const listeners = new Set<() => void>();
 export function applySettings(s: Settings = current) {
   const el = document.documentElement;
   el.dataset.theme = THEMES.some((t) => t.id === s.theme) ? s.theme : "celestial";
-  el.dataset.layout = LAYOUTS.some((l) => l.id === s.layout) ? s.layout : "classic";
+  // Its menu takes the place of every layout, and its panels are square.
+  const gmod = el.dataset.theme === GMOD;
+  el.dataset.layout = gmod ? "menu" : LAYOUTS.some((l) => l.id === s.layout) ? s.layout : "classic";
   el.dataset.density = s.density === "compact" ? "compact" : "comfortable";
-  el.dataset.corners = s.corners === "sharp" ? "sharp" : "round";
+  el.dataset.corners = gmod || s.corners === "sharp" ? "sharp" : "round";
   el.style.setProperty("zoom", String(Math.min(1.25, Math.max(0.85, s.scale))));
   el.classList.toggle("reduce-motion", s.reduceMotion);
 }
@@ -143,6 +150,13 @@ export type Memory = {
   hero?: string;
   /** The effect opened last on the Effects page. */
   effect?: string;
+  /** Effects with a star, and those opened last, the newest first. */
+  effectStars?: string[];
+  effectRecent?: string[];
+  /** The list of effects shows pictures, unless this is false. */
+  effectPictures?: boolean;
+  /** The widths of the lists that were dragged wider, by page. */
+  panes?: Record<string, number>;
   /** The effect that one played inside. */
   within?: string;
   /** The abilities or items it was picked at. */

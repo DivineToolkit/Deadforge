@@ -1,16 +1,26 @@
-// The list of effects. Only the rows on screen exist: the game has some eighteen thousand.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { LayoutGrid, Loader2, Plus } from "lucide-react";
+// The list of effects, in groups: the game has some eighteen thousand.
+import { useMemo, useState, useSyncExternalStore } from "react";
+import { LayoutGrid, Loader2, Plus, SlidersHorizontal } from "lucide-react";
+import FindBox from "../components/FindBox";
+import { usePane } from "../components/PaneGrip";
+import GroupList, { type ListItem } from "../components/GroupList";
+import { toggleStar, useMarks } from "../lib/marks";
 import { rangeLeft } from "../lib/cacheText";
-import { abilityLabels, countUnnamed, effectName, filterEffects, folderParts, isTest, joinNamed, visibleRows, withoutTests, type EffectFile } from "./list";
+import { memory, remember } from "../lib/settings";
+import { abilityLabels, countUnnamed, effectGroup, effectName, filterEffects, folderParts, isTest, joinNamed, MY_MOD, OUTSIDE, SHARED, shownFolder, withoutTests, type EffectFile } from "./list";
+import Still from "./Still";
 import { countGrades, GRADES, type Grade, type Grades } from "./grades";
 import { UNNAMED_WHY } from "./remarks";
 import { KINDS, readText, type Ability, type Kind, type Known, type Plays } from "./tree";
 import { grouped } from "../lib/numbers";
 
-const ROW = 42;
-/** Milliseconds the arrow keys rest on a row before it opens. */
-const SETTLE = 180;
+type Tab = "all" | "stars" | "recent" | "mod";
+const NOTHING: Record<Tab, string> = {
+  all: "",
+  stars: "Nothing starred yet. Press the star beside an effect to keep it here.",
+  recent: "The effects you open show up here.",
+  mod: "",
+};
 
 type Props = {
   files: EffectFile[];
@@ -41,25 +51,27 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
   const [ability, setAbility] = useState("");
   const [kind, setKind] = useState<Kind | "">("");
   const [plays, setPlays] = useState<Plays | "">("");
+  const [tab, setTab] = useState<Tab>("all");
+  const [more, setMore] = useState(false);
+  const { stars, recent: opened } = useMarks();
+  // As it was when the tab was picked: an effect opened from it must not jump to the top.
+  const [recent, setRecent] = useState(opened);
+  const [pictures, setPictures] = useState(() => memory().effectPictures !== false);
   const [graded, setGraded] = useState<Grade | "">("");
   const [onlyUnnamed, setOnlyUnnamed] = useState(false);
   useSyncExternalStore(grades.subscribe, () => grades.step);
   const gradeOf = grades.of;
-  const [onlyMod, setOnlyMod] = useState(false);
   /** The developers' tries and what the game gives no name are listed too. */
   const [internal, setInternal] = useState(false);
-  const [top, setTop] = useState(0);
-  const [height, setHeight] = useState(0);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const box = useRef<HTMLDivElement>(null);
-  const timer = useRef(0);
+  const { pane, grip } = usePane("effects");
   const hasMod = files.some((f) => f.mod);
-  const mine = onlyMod && hasMod;
+  const shown = tab === "mod" && !hasMod ? "all" : tab;
+  const mine = shown === "mod";
   const heroNames = useMemo(() => [...new Set(files.flatMap((f) => f.hero ?? []))].sort((a, b) => a.localeCompare(b)), [files]);
   // Without a hero: what belongs to none, such as items.
   const offered = useMemo(() => joinNamed(abilities.filter((a) => (hero ? a.heroes.some((h) => heroes[h] === hero) : !a.heroes.length) && (internal || (a.name && !isTest(a.code))))), [abilities, heroes, hero, internal]);
   // A search finds them all the same.
-  const listed = useMemo(() => (internal || search.trim() ? files : withoutTests(files, new Set(abilities.flatMap((a) => a.effects)))), [files, abilities, internal, search]);
+  const listed = useMemo(() => (internal || search.trim() || shown !== "all" ? files : withoutTests(files, new Set(abilities.flatMap((a) => a.effects)))), [files, abilities, internal, search, shown]);
   const tries = useMemo(() => files.length - withoutTests(files, new Set(abilities.flatMap((a) => a.effects))).length, [files, abilities]);
   const { named, unnamed } = useMemo(() => abilityLabels(offered), [offered]);
   const many = useMemo(() => new Map(offered.map((a) => [a.code, a.effects.length])), [offered]);
@@ -69,7 +81,13 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
         {label} ({many.get(code)})
       </option>
     ));
-  const matches = useMemo(() => filterEffects(listed, search, mine, {}, known), [listed, search, mine, known]);
+  const matches = useMemo(() => {
+    const all = filterEffects(listed, search, mine, {}, known);
+    if (shown !== "stars" && shown !== "recent") return all;
+    // In the order they were starred or opened.
+    const at = new Map((shown === "stars" ? stars : recent).map((p, i) => [p, i]));
+    return all.filter((f) => at.has(f.path)).sort((a, b) => at.get(a.path)! - at.get(b.path)!);
+  }, [listed, search, mine, known, shown, stars, recent]);
   const found = useMemo(() => {
     const one = offered.find((a) => a.code === ability);
     // An ability may start effects of another hero's folder.
@@ -90,60 +108,70 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
     return one && abilities.filter((a) => a.code === one.code || (!!a.name && a.name === one.name)).map((a) => a.code);
   }, [offered, abilities, ability]);
   const isNarrow = !!(hero || ability || kind || plays || graded || onlyUnnamed);
-  const at = cursor ?? picked;
+  // Below one hero: by ability.
+  const abilityOf = useMemo(() => new Map(hero ? offered.filter((a) => a.name).flatMap((a) => a.effects.map((p) => [p, a.name!] as const)) : []), [offered, hero]);
+  const items = useMemo(
+    () =>
+      found.map(
+        (f): ListItem => ({
+          id: f.path,
+          name: effectName(f.path),
+          title: f.path,
+          group: shown === "recent" || shown === "stars" ? "" : effectGroup(f, hero ? (abilityOf.get(f.path) ?? `Other ${hero} effects`) : undefined),
+          sub: (
+            <span className="efx-where">
+              {f.hero && <b>{f.hero}</b>}
+              <span className="efx-folder">
+                {folderParts(f.path).map((part, i) => (
+                  <span key={i}>
+                    <bdi>{part}</bdi>
+                  </span>
+                ))}
+              </span>
+            </span>
+          ),
+          tags: (
+            <>
+              {f.mod && <span className="tag warn">mod</span>}
+              {known?.get(f.path)?.unnamed && !onlyUnnamed && (
+                <span className="tag" title={UNNAMED_WHY}>
+                  not named
+                </span>
+              )}
+            </>
+          ),
+        }),
+      ),
+    [found, shown, hero, abilityOf, known, onlyUnnamed],
+  );
+  // Heroes first, then what no hero owns.
+  const shared = useMemo(() => [...[...new Set(items.map((i) => i.group))].filter((g) => g.endsWith(SHARED)).sort((a, b) => a.localeCompare(b)), OUTSIDE], [items]);
+  const hidden = [kind, plays, graded, onlyUnnamed, internal].filter(Boolean).length;
+  const tabs: [Tab, string, string][] = [
+    ["all", "All", "Every effect"],
+    ["stars", `Starred${stars.length ? ` ${stars.length}` : ""}`, "The effects you gave a star"],
+    ["recent", "Recent", "The effects you opened last"],
+    ["mod", "My mod", hasMod ? "The effects in the opened mod" : "The opened mod has no effects"],
+  ];
 
-  useLayoutEffect(() => {
-    const el = box.current!;
-    const watch = new ResizeObserver(() => setHeight(el.clientHeight));
-    watch.observe(el);
-    return () => watch.disconnect();
-  }, []);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  // Another search starts at its first result.
-  useEffect(() => void box.current?.scrollTo({ top: 0 }), [search, mine, hero, ability, kind, plays, graded, onlyUnnamed]);
-
-  // An effect opened from elsewhere, such as the one of the last time, is brought into view.
-  const mineNow = useRef<string | null>(null);
-  useEffect(() => {
-    const i = picked && picked !== mineNow.current ? found.findIndex((f) => f.path === picked) : -1;
-    if (i < 0 || !height) return;
-    mineNow.current = picked;
-    const el = box.current!;
-    if (i * ROW < el.scrollTop || (i + 1) * ROW > el.scrollTop + height) el.scrollTo({ top: Math.max(0, i * ROW - height / 2) });
-  }, [picked, found, height]);
-
-  const move = (e: React.KeyboardEvent) => {
-    const page = Math.max(1, Math.floor(height / ROW) - 1);
-    const by = ({ ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page } as Record<string, number>)[e.key];
-    if (e.key === "Enter" && at) {
-      clearTimeout(timer.current);
-      onPick(at, from);
-    }
-    if (!by || !found.length) return;
-    e.preventDefault();
-    const was = found.findIndex((f) => f.path === at);
-    const to = was < 0 ? 0 : Math.max(0, Math.min(found.length - 1, was + by));
-    const el = box.current!;
-    if (to * ROW < el.scrollTop) el.scrollTop = to * ROW;
-    if ((to + 1) * ROW > el.scrollTop + height) el.scrollTop = (to + 1) * ROW - height;
-    setCursor(found[to].path);
-    clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => {
-      setCursor(null);
-      onPick(found[to].path, from);
-    }, SETTLE);
-  };
-
-  const { from: first, to } = visibleRows(found.length, ROW, top, height);
   return (
-    <div className="efx-list" onKeyDown={move}>
-      <button className="small-btn efx-lib-open" title="See every emitter of the game, and copy one into the open effect" onKeyDown={(e) => e.stopPropagation()} onClick={library}>
-        <LayoutGrid size={13} /> Emitter library
-      </button>
-      <button className="small-btn ghost efx-lib-open" title="Begin an empty effect in your mod and fill it from the library" onKeyDown={(e) => e.stopPropagation()} onClick={make}>
-        <Plus size={13} /> New effect
-      </button>
-      <input className="search" type="search" placeholder="Hero, name or C_OP_ class…" title="Every word must match: a hero, a part of the name, or a class such as C_OP_PositionLock" aria-label="Search effects" value={search} onChange={(e) => setSearch(e.target.value)} />
+    <div className={"efx-list " + pane.className} style={pane.style}>
+      <div className="efx-begin">
+        <button className="small-btn" title="Begin an empty effect in your mod and fill it from the library" onClick={make}>
+          <Plus size={14} /> New effect
+        </button>
+        <button className="small-btn" title="See every emitter of the game, and copy one into the open effect" onClick={library}>
+          <LayoutGrid size={14} /> Emitter library
+        </button>
+      </div>
+      <FindBox shortcut value={search} onChange={setSearch} label="Search effects" placeholder="Search effects" title="A hero, a part of the name, or a class such as C_OP_PositionLock. Every word must match." />
+      <div className="list-tabs" role="group" aria-label="Which effects">
+        {tabs.map(([t, label, title]) => (
+          <button key={t} className={shown === t ? "on" : ""} aria-pressed={shown === t} disabled={t === "mod" && !hasMod} title={title} onClick={() => (setRecent(opened), setTab(t))}>
+            {label}
+          </button>
+        ))}
+      </div>
       <div className="efx-filters">
         <select
           aria-label="Hero"
@@ -163,6 +191,25 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
           {options(named)}
           {unnamed.length > 0 && <optgroup label="Without a name in the game">{options(unnamed)}</optgroup>}
         </select>
+        <button className={"small-btn efx-more-filters" + (more || hidden ? " on" : "")} aria-expanded={more} onClick={() => setMore(!more)}>
+          <SlidersHorizontal size={13} /> More filters{hidden ? ` (${hidden})` : ""}
+        </button>
+        {isNarrow && (
+          <button
+            className="small-btn"
+            onClick={() => {
+              setHero("");
+              setAbility("");
+              setKind("");
+              setPlays("");
+              setGraded("");
+              setOnlyUnnamed(false);
+            }}
+          >
+            Clear filters
+          </button>
+        )}
+        {more && (<>
         <select aria-label="How it draws" value={kind} disabled={!known} title={known ? undefined : "Reading what the effects are made of…"} onChange={(e) => setKind(e.target.value as Kind | "")}>
           <option value="">Any kind</option>
           {(Object.keys(KINDS) as Kind[]).map((k) => (
@@ -194,8 +241,31 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
             ))}
           </select>
         )}
+          <label className="vfx-check small efx-internal" title={`Also lists ${grouped(tries)} tests of the developers, and abilities and items the game gives no name${internal ? "" : ". The counts of the grades leave those tests out"}`}>
+            <input
+              type="checkbox"
+              checked={internal}
+              onChange={() => {
+                setInternal(!internal);
+                if (!offered.find((a) => a.code === ability)?.name) setAbility("");
+              }}
+            />
+            Show the developers' tests too{tries > 0 && ` (${grouped(tries)})`}
+          </label>
+          <label className="vfx-check small efx-internal" title="Each is made once, when it is scrolled to. Turn them off if the list is slow on your computer.">
+            <input
+              type="checkbox"
+              checked={pictures}
+              onChange={() => {
+                setPictures(!pictures);
+                remember({ effectPictures: !pictures });
+              }}
+            />
+            Show pictures in the list
+          </label>
+        </>)}
       </div>
-      {done < files.length && (
+      {done < files.length && (more || done > 0 || grades.isRunning) && (
         <div className="efx-count muted small">
           {done > 0 && <span>{`${grouped(done)} of ${grouped(files.length)} graded${left && `, ${left}`}`}</span>}
           <button className="chip" disabled={!grade} title="Plays the first seconds of every effect once, those that may be exact first. It can take half an hour or more; once it runs, it says how much is left. You can go on working. The grades last until the app closes." onClick={() => (grades.isRunning ? grades.stop() : grade!())}>
@@ -213,76 +283,31 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
           </span>
         )}
         {!!shownLeftOver && !onlyUnnamed && <span title={UNNAMED_WHY}>{grouped(shownLeftOver)} of them not named</span>}
-        {isNarrow && (
-          <button
-            className="chip"
-            onClick={() => {
-              setHero("");
-              setAbility("");
-              setKind("");
-              setPlays("");
-              setGraded("");
-              setOnlyUnnamed(false);
-            }}
-          >
-            Clear filters
-          </button>
-        )}
-        <button
-          className={"chip" + (internal ? " on" : "")}
-          aria-pressed={internal}
-          title={`Also lists ${grouped(tries)} tests of the developers, and abilities and items the game gives no name${internal ? "" : ". The counts of the grades leave those tests out"}`}
-          onClick={() => {
-            setInternal(!internal);
-            if (!offered.find((a) => a.code === ability)?.name) setAbility("");
-          }}
-        >
-          Show internal{tries > 0 && ` (${grouped(tries)})`}
-        </button>
-        {hasMod && (
-          <button className={"chip" + (mine ? " on" : "")} aria-pressed={mine} onClick={() => setOnlyMod(!mine)}>
-            Only my mod
-          </button>
-        )}
       </div>
-      <div className="efx-rows" ref={box} tabIndex={0} role="listbox" aria-label="Effects" onScroll={(e) => setTop(e.currentTarget.scrollTop)}>
-        <div style={{ height: found.length * ROW, position: "relative" }}>
-          {found.slice(first, to).map((f, i) => (
-            <div
-              key={f.path}
-              role="option"
-              aria-selected={f.path === at}
-              className={"efx-row" + (f.path === at ? " on" : "")}
-              style={{ top: (first + i) * ROW, height: ROW }}
-              title={f.path}
-              onClick={() => {
-                clearTimeout(timer.current);
-                setCursor(null);
-                onPick(f.path, from);
-              }}
-            >
-              <span className="efx-name">{effectName(f.path)}</span>
-              <span className="efx-where">
-                {f.mod && <span className="tag warn">mod</span>}
-                {known?.get(f.path)?.unnamed && !onlyUnnamed && (
-                  <span className="tag" title={UNNAMED_WHY}>
-                    not named
-                  </span>
-                )}
-                {f.hero && <b>{f.hero}</b>}
-                <span className="efx-folder">
-                  {folderParts(f.path).map((part, i) => (
-                    <span key={i}>
-                      <bdi>{part}</bdi>
-                    </span>
-                  ))}
-                </span>
-              </span>
-            </div>
-          ))}
-        </div>
-        {!found.length && <p className="muted small efx-none">No effect matches. Try fewer words{isNarrow ? " or clear the filters" : ", such as a hero's name"}.</p>}
-      </div>
+      <GroupList
+        label="Effects"
+        items={items}
+        picked={picked}
+        onPick={(path) => onPick(path, from)}
+        openAll={!!search.trim() || isNarrow}
+        first={[MY_MOD]}
+        last={shared}
+        stars={{ on: stars, toggle: toggleStar }}
+        picture={pictures ? (path) => <Still path={path} /> : undefined}
+        peek={
+          pictures
+            ? (path) => (
+                <>
+                  <Still path={path} moving="always" className="big" />
+                  <b>{effectName(path)}</b>
+                  <span className="muted small">{shownFolder(path)}</span>
+                </>
+              )
+            : undefined
+        }
+        empty={<p className="muted small efx-none">{(!search.trim() && !isNarrow && NOTHING[shown]) || `No effect matches. Try fewer words${isNarrow ? " or clear the filters" : ", such as a hero's name"}.`}</p>}
+      />
+      {grip}
     </div>
   );
 }

@@ -31,6 +31,7 @@ import { leftOut, readIndex, rowsOf, wayTo, type Ability, type Known, type Node 
 import { Grades, moved, touched } from "../effects/grades";
 import { useFrom, useOf, type Use } from "../effects/uses";
 import { heroCode, useHeroNames } from "../lib/heroes";
+import { openedEffect } from "../lib/marks";
 import { hasPending, onPending } from "../lib/pending";
 import { memory, remember, type Memory } from "../lib/settings";
 import { toast } from "../lib/toast";
@@ -150,6 +151,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       pick({ ...at, place, inside });
       setOpen({ at: { ...at, place, inside }, tree: root, info, joint, again });
       remember({ effect: at.picked ?? at.path, within: at.picked && inside ? at.path : undefined, from: came.current, system: !at.picked && place.length ? { place, path, together: at.together, inside: !!inside } : undefined });
+      openedEffect(at.picked ?? at.path);
     } catch (e) {
       if (!isNewest()) return;
       const gone = isGone(e, at.path);

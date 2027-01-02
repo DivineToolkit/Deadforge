@@ -2,6 +2,29 @@
    values in step with THEMES in src/lib/settings.ts. */
 :root { --on-accent: #fff; }
 html[data-theme] { --sel: rgba(var(--accent-rgb), .22); --accent-soft: rgba(var(--accent-rgb), .18); }
+html:is([data-theme="purple"], [data-theme="gmod"]) {
+  --bg: #08060c;
+  --panel: #0c0912;
+  --panel-2: #110c1a;
+  --surface: #150f20;
+  --field: #181124;
+  --raised: #1b1429;
+  --line: #21182f;
+  --line-2: #2a1f3c;
+  --line-strong: #4b3a66;
+  --row-line: #130e1c;
+  --text: #ece7f4;
+  --text-2: #cbc2da;
+  --text-3: #83779a;
+  --muted: #a094b5;
+  --accent: #6a2bc2;
+  --accent-2: #7e3bdc;
+  --lilac: #b98cff;
+  --icon: #a273f0;
+  --on-accent: #fff;
+  --accent-rgb: 106,43,194; --accent2-rgb: 126,59,220; --lilac-rgb: 185,140,255; --icon-rgb: 162,115,240;
+  --bg-rgb: 8,6,12; --deep-rgb: 27,18,42;
+}
 html[data-theme="deadlock"] {
   --bg: #100d09;
   --panel: #18130d;

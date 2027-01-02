@@ -84,6 +84,10 @@ type Props = {
   showColliders: boolean;
   /** Group or collider id to highlight. */
   focus: string | null;
+  /** Groups to highlight beside it. */
+  also?: ReadonlySet<string>;
+  /** A part of the model was clicked; `more`: with Ctrl, to add it to the picked ones. */
+  onPick?: (group: string, more: boolean) => void;
   onTime?: (t: number, duration: number) => void;
 };
 
@@ -117,7 +121,7 @@ const PhysicsViewer = forwardRef<PhysicsViewerHandle, Props>(function PhysicsVie
   }, [props.constraints]);
   useEffect(() => {
     api.current?.refresh();
-  }, [props.settings, props.focus, props.showPoints, props.showColliders]);
+  }, [props.settings, props.focus, props.also, props.showPoints, props.showColliders]);
   useImperativeHandle(ref, () => ({ reset: () => api.current?.resetSim(), resetView: () => api.current?.resetView() }), []);
   return <div className="pv-canvas" ref={host} />;
 });
@@ -159,6 +163,28 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.screenSpacePanning = true;
   const home = { pos: new THREE.Vector3(1.6, 1.6, 3.2), target: new THREE.Vector3(0, 1, 0) };
+
+  // A click, not a drag, picks the part whose point is nearest to it.
+  const canvas = renderer.domElement;
+  let down: [number, number] | null = null;
+  const NEAR = 32;
+  canvas.addEventListener("pointerdown", (e) => (down = e.button === 0 ? [e.clientX, e.clientY] : null));
+  canvas.addEventListener("pointerup", (e) => {
+    const from = down;
+    down = null;
+    if (!from || Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 4) return;
+    const r = canvas.getBoundingClientRect();
+    const at = new THREE.Vector3();
+    let best: { group: string; far: number } | null = null;
+    for (const n of nodes) {
+      if (!n.group) continue;
+      at.copy(n.x).project(camera);
+      if (at.z > 1) continue;
+      const far = Math.hypot(((at.x + 1) / 2) * r.width + r.left - e.clientX, ((1 - at.y) / 2) * r.height + r.top - e.clientY);
+      if (far <= NEAR && (!best || far < best.far)) best = { group: n.group, far };
+    }
+    if (best) props().onPick?.(best.group, e.ctrlKey || e.metaKey);
+  });
 
   // The model and the overlay share one space: the scene's (the model sits at the origin).
   const overlay = new THREE.Group();
@@ -667,7 +693,7 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
     for (const n of nodes) {
       const gs = n.group ? s.groups[n.group] : undefined;
       if (n.pinned) c.set(0x5a5470);
-      else if (st.focus && n.group === st.focus) c.set(0xffd166);
+      else if (n.group && (n.group === st.focus || st.also?.has(n.group))) c.set(0xffd166);
       else if (gs && !gs.on) c.set(0x777777);
       else c.set(info.nodes[n.i].name.startsWith("$") ? 0x7ad7ff : 0xff7ad9);
       col.setXYZ(n.i, c.r, c.g, c.b);

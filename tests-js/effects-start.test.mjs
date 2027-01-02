@@ -19,6 +19,7 @@ const FAKES = {
   "react/jsx-runtime": `const { note } = globalThis.page; export { note as jsx, note as jsxs }; export const Fragment = "all";`,
   "../lib/toast": `export const { toast } = globalThis.page;`,
   "../lib/settings": `export const { memory, remember } = globalThis.page;`,
+  "../lib/marks": `export const openedEffect = () => {};`,
   "../lib/heroes": `const names = { game: {}, shown: { hat: "Fire" } }; export const useHeroNames = () => names; export const heroCode = (x) => x;`,
 };
 /** Empty stand-ins for what `source` takes from a module. */
@@ -40,7 +41,7 @@ const hooks = registerHooks({
   },
   load: (url, context, next) => {
     if (!/\/src\/.*\.tsx?$/.test(url)) return next(url, context);
-    const { outputText } = ts.transpileModule(readFileSync(new URL(url), "utf8"), { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } });
+    const { outputText } = ts.transpileModule(readFileSync(new URL(url), "utf8"), { fileName: url, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } });
     return { format: "module", source: outputText, shortCircuit: true };
   },
 });

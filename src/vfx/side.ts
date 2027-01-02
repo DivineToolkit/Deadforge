@@ -32,13 +32,13 @@ export class Side {
   }
 
   /** Shows the effect in these colours: from its start, or for the same plan at the moment `lead` shows. Null when
-   *  something else was asked for meanwhile. */
-  async open(plan: Plan, colors: Colors, lead: () => Player | null): Promise<JointInfo | null> {
+   *  something else was asked for meanwhile. The files in `keep` stay as they were. */
+  async open(plan: Plan, colors: Colors, lead: () => Player | null, keep: ReadonlySet<string> = new Set()): Promise<JointInfo | null> {
     const old = this.shown?.plan === plan ? this.shown : null;
     if (!old) this.empty();
     const mine = ++this.turn;
     const live = () => mine === this.turn;
-    const info = await openColored(plan, colors);
+    const info = await openColored(keep.size ? { ...plan, files: plan.files.filter((f) => !keep.has(f)) } : plan, colors);
     const { session } = info;
     if (session == null) return live() ? info : null;
     try {

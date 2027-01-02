@@ -26,6 +26,7 @@ const note = (type, props, key) => {
 globalThis.page = { note };
 const JSX = `const { note } = globalThis.page; export { note as jsx, note as jsxs }; export const Fragment = "all";`;
 const standIn = (text, name) => {
+  if (name.endsWith("/PaneGrip")) return "export const usePane = () => ({ pane: { className: '', style: {} }, grip: null });";
   if (name.endsWith("/Safe")) return "export default function Safe(props) { return props.children; }";
   const taken = text.split("\n").find((l) => l.startsWith("import ") && l.includes(`"${name}"`)) ?? "";
   const names = (taken.match(/\{(.*)\}/)?.[1] ?? "").split(",").map((n) => n.trim()).filter((n) => n && !n.startsWith("type ")).map((n) => n.split(" as ")[0]);
@@ -259,9 +260,10 @@ test("the list says how many tests of the developers it leaves out", async () =>
   const at = root();
   drawn = [];
   await act(() => at.render(React.createElement(EffectList, { files, picked: null, onPick() {}, search: "", setSearch() {}, known: new Map(), indexFault: null, read: null, abilities: [], heroes: {}, grades, grade: null, library() {}, make() {} })));
-  const button = drawn.findLast((d) => d.type === "button" && /tests of the developers/.test(d.props.title ?? "")).props;
-  assert.match(button.title, /^Also lists 2 tests/);
-  assert.equal([button.children].flat(2).join(""), "Show internal (2)");
+  await act(() => drawn.findLast((d) => d.type === "button" && "aria-expanded" in d.props).props.onClick());
+  const box = drawn.findLast((d) => d.type === "label" && /tests of the developers/.test(d.props.title ?? "")).props;
+  assert.match(box.title, /^Also lists 2 tests/);
+  assert.match([box.children].flat(2).join(""), /Show the developers' tests too \(2\)$/);
   await act(() => at.unmount());
 });
 
@@ -273,6 +275,7 @@ test("the list marks what nothing in the game's files names, beside its grade", 
   const at = root();
   drawn = [];
   await act(() => at.render(React.createElement(EffectList, { files, picked: null, onPick() {}, search: "", setSearch() {}, known, indexFault: null, read: null, abilities: [], heroes: {}, grades, grade: null, library() {}, make() {} })));
+  await act(() => drawn.findLast((d) => d.type === "button" && "aria-expanded" in d.props).props.onClick());
   const text = (d) => [d.props.children].flat(9).join("");
   const tags = drawn.filter((d) => d.type === "span" && d.props.className === "tag");
   assert.deepEqual([...new Set(tags.map(text))], ["not named"]);
@@ -294,6 +297,7 @@ test("how many are not named is not said before the index knows them all", async
     const at = root();
     drawn = [];
     await act(() => at.render(React.createElement(EffectList, { files, picked: null, onPick() {}, search: "", setSearch() {}, known, indexFault: null, read: null, abilities: [], heroes: {}, grades, grade: null, library() {}, make() {} })));
+    await act(() => drawn.findLast((d) => d.type === "button" && "aria-expanded" in d.props).props.onClick());
     const option = drawn.findLast((d) => d.type === "option" && d.props.value === "unnamed");
     const select = drawn.findLast((d) => d.type === "select" && d.props["aria-label"] === "Whether the game names it");
     await act(() => at.unmount());
@@ -314,6 +318,9 @@ test("every count of the list is of what it shows, with a search too", async () 
     const at = root();
     drawn = [];
     await act(() => at.render(React.createElement(EffectList, { files, picked: null, onPick() {}, search, setSearch() {}, known, indexFault: null, read: null, abilities: [], heroes: {}, grades, grade: null, library() {}, make() {} })));
+    const { onClick } = drawn.findLast((d) => d.type === "button" && "aria-expanded" in d.props).props;
+    drawn = [];
+    await act(() => onClick());
     const all = drawn.filter((d) => ["span", "option"].includes(d.type)).map(text).filter((s) => /effects?( found)?$|of them|^Exact|^Not named by/.test(s));
     await act(() => at.unmount());
     return [...new Set(all)];

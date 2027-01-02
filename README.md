@@ -54,6 +54,8 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
 - Pick a hero and an ability effect, and see it play live with a before and after preview.
 - Change its colors with a color wheel, hex codes or presets, including its child effects.
 - **Palette:** pick several colors, and each color of the effect takes one by how hot or cold it is, so multi-color recolors stay clean.
+- **Several at once:** tick effects in the list (Shift+click for a run of them) and recolor or hide all of them. Their main colors show in the list.
+- **Only some parts:** tick which parts of an effect change, such as the sparks and not the smoke.
 - **Hide in game:** make an effect invisible without deleting the file.
 
 ### Effects
@@ -104,8 +106,10 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
 - In **Settings** you can pause it, turn it off and keep what is made, or delete it. You can also choose another folder for it: what is made is deleted, not moved, and made again there.
 
 ### Look and feel
+- A **GMod** theme (Settings) with a full-screen main menu like Garry's Mod, over Deadlock's own hero backgrounds, which are read from your installed game.
 - Several themes, compact or comfortable spacing, and smooth animations.
 - A **Reduce motion** setting turns off animations and moving effects. Windows' own motion setting stills most animations too.
+- Effects, recolor and physics lists are in groups, with search (**Ctrl+F**), arrow keys and stars for the effects you use a lot. Rest the pointer on an effect for a bigger picture, and drag the edge of a list to make it wider. In Physics you can click a part right on the model, and tick several to tune them together.
 - Adapts to small windows: the sidebar folds to icons.
 
 ## Safety

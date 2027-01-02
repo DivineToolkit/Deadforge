@@ -17,7 +17,7 @@ test("a hero's folders go by one name", () => {
 test("heroes come before their other files, and those before props", () => {
   const at = (p) => heroRank(`models/${p}.vmdl_c`, names, codeOf);
   assert.deepEqual([at("heroes_staging/archer/archer"), at("heroes_staging/archer/archer_arrow"), at("props/butterfly"), at("heroes_wip/butcher/butcher")], [0, 1, 2, 2]);
-  assert.match(source("pages/Physics.tsx"), /listed\?\.map/);
+  assert.match(source("pages/Physics.tsx"), /\(listed \?\? \[\]\)\s*\.map/);
 });
 
 test("the neck button reads as an action, and what it does is said above the list", () => {

@@ -18,8 +18,8 @@ export const MOD_SITES = [
 ];
 export const openSite = (id: string) => call("open_link", { which: id }).catch((e) => showError(e));
 
-/** At the bottom of the sidebar, so on every page: open a VPK, undo, extract, find mods, support the author. */
-export default function SideTools({ opened, epoch, openVpk }: { opened: Opened | null; epoch: number; openVpk: (path?: string) => void }) {
+/** What the sidebar and the bottom bar can do with the opened mod: the menus, and undo and redo. */
+export function useSideTools(opened: Opened | null, epoch: number, openVpk: (path?: string) => void) {
   const st = useEditState(epoch);
   const next = useUndoPeek();
   const [packing, setPacking] = useState(false);
@@ -60,6 +60,12 @@ export default function SideTools({ opened, epoch, openVpk }: { opened: Opened |
     ] as MenuItem[]) : []),
   ];
   const sites: MenuItem[] = [{ title: "Looking for mods?" }, ...MOD_SITES.map((s) => ({ label: `${s.name} (${s.url})`, icon: ExternalLink, run: () => void openSite(s.id) }))];
+  return { opens, outs, sites, packing, canUndo: !!next.undo || !!st?.undo, canRedo: !!next.redo, ask };
+}
+
+/** At the bottom of the sidebar, so on every page: open a VPK, undo, extract, find mods, support the author. */
+export default function SideTools({ opened, epoch, openVpk }: { opened: Opened | null; epoch: number; openVpk: (path?: string) => void }) {
+  const { opens, outs, sites, packing, canUndo, canRedo, ask } = useSideTools(opened, epoch, openVpk);
   return (
     <div className="side-tools">
       <div className="side-open">
@@ -74,10 +80,10 @@ export default function SideTools({ opened, epoch, openVpk }: { opened: Opened |
         <PackagePlus size={14} /> <span>Extract to VPK…</span>
       </button>
       <div className="side-undo">
-        <button disabled={!next.undo && !st?.undo} onClick={() => ask("undo")} title="Undo (Ctrl+Z)">
+        <button disabled={!canUndo} onClick={() => ask("undo")} title="Undo (Ctrl+Z)">
           <Undo2 size={14} /> <span>Undo</span>
         </button>
-        <button disabled={!next.redo} onClick={() => ask("redo")} title="Redo (Ctrl+Y)">
+        <button disabled={!canRedo} onClick={() => ask("redo")} title="Redo (Ctrl+Y)">
           <Redo2 size={14} /> <span>Redo</span>
         </button>
       </div>
