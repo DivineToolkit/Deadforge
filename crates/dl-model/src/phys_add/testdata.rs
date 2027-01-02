@@ -41,7 +41,7 @@ pub(super) fn small_model_with(items: usize, with_ctrl: bool) -> Vec<u8> {
         ("m_AnimStrayRadii", Value::Array(vec![obj(vec![("nNode", us(&[1, 1])), ("flMaxDist", f(5.0)), ("flRelaxationFactor", f(1.0))])])),
         // The settings and the one-leaf collision tree every game file has.
         ("m_nStaticNodeFlags", u(0)),
-        ("m_nDynamicNodeFlags", u(0)),
+        ("m_nDynamicNodeFlags", u(0x2080)),
         ("m_nExtraIterations", u(0)),
         ("m_nExtraGoalIterations", u(0)),
         ("m_flDefaultGravityScale", f(1.0)),

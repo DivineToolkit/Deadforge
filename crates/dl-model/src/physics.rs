@@ -1,18 +1,18 @@
 //! Physics (cloth, hair and jiggle) of a compiled model: read the `FeModel` the game simulates,
 //! group its nodes into chains the user can tune, and write the tuned numbers back in place.
 //!
-//! Tuning only changes numbers that already exist (stiffness, gravity, collision size, weight,
-//! friction, collider size). New chains are built by `phys_add`, and tuned on top like the rest.
+//! Tuning only changes numbers (stiffness, gravity, collision size, weight, friction, collider
+//! size), and adds a list of them only where the model has none because all were 0. New chains are built by `phys_add`, and tuned on top like the rest.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use s2_kv3::{Number, Path};
+use s2_kv3::{Node, Number, Path, Typed, Val, WireType};
 use s2_model::{FeModel, Limits};
 use s2_vpk::Layers;
 use serde::{Deserialize, Serialize};
 
 use crate::phys_add::{self, AddChain, Output};
-use crate::phys_joints::JointSetting;
+use crate::phys_joints::{self, JointSetting};
 use crate::Error;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -32,6 +32,8 @@ pub struct GroupSetting {
     #[serde(default = "one")]
     pub friction: f64,
 }
+/// The model's own physics.
+const AS_MADE: GroupSetting = GroupSetting { on: true, stiffness: 1.0, gravity: 1.0, radius: 1.0, weight: 1.0, friction: 1.0 };
 fn yes() -> bool {
     true
 }
@@ -441,27 +443,62 @@ fn fe_list(list: &str) -> Path {
     Path::root().key("m_pFeModel").key(list)
 }
 
+/// In `m_nDynamicNodeFlags`: a node is pulled to its animation, and one falls unlike the others usually do. The compiler sets
+/// them from the nodes, and without the first the solver pulls in another way.
+const PULLED: u32 = 0x80;
+const OWN_GRAVITY: u32 = 0x800;
+
+/// What tuning writes, and why some of what was asked for cannot be written.
+#[derive(Default)]
+struct Plan {
+    edits: Vec<(Path, f64)>,
+    left: Vec<&'static str>,
+}
+
+const NO_LEASH: &str = "this joint has no limit on how far it strays";
+const FULL_PULL: &str = "this joint was made to follow its animation exactly: give it a goal strength below 1 to let it move";
+const NOT_YET: &str = "links, mass and the settings of the whole model cannot be used yet";
+
 /// Every number to write for `settings` (only those that change).
-fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings) -> Vec<(Path, f64)> {
-    let mut edits = Vec::new();
+fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings) -> Plan {
+    let Plan { mut edits, mut left } = Plan::default();
     let changed = |a: f64, b: f64| (a - b).abs() > 1e-7 * (1.0 + a.abs());
+    let joints = phys_joints::by_node(fe, &s.joints);
+    let followers = usize::from(fe.first_position_driven_node);
+    let mut flags = fe.dynamic_node_flags;
     for g in groups {
-        let Some(gs) = s.groups.get(&g.id) else { continue };
+        let of_group = s.groups.get(&g.id);
         for &i in &g.nodes {
+            let own = joints.get(&i);
+            if of_group.is_none() && own.is_none() {
+                continue;
+            }
+            let (gs, own) = (of_group.unwrap_or(&AS_MADE), own.cloned().unwrap_or_default());
             let n = &fe.node_integrator[i];
             let (anim_vertex, anim_force, gravity) = (n.animation_vertex_attraction as f64, n.animation_force_attraction as f64, n.gravity as f64);
             let integ = |f: &str| fe_list("m_NodeIntegrator").index(i).key(f);
-            let vtx = if gs.on { (anim_vertex * gs.stiffness).clamp(0.0, 1.0) } else { 1.0 };
+            let times = |v: f64| (v * gs.stiffness).clamp(0.0, 1.0);
+            let moves = own.simulate.unwrap_or(gs.on);
+            let (force, vtx) = if moves { own.pull(times(anim_force), times(anim_vertex)) } else { (1.0, 1.0) };
+            if own.simulate == Some(true) && force >= 1.0 && vtx >= 1.0 {
+                left.push(FULL_PULL);
+            }
             if changed(vtx, anim_vertex) {
                 edits.push((integ("flAnimationVertexAttraction"), vtx));
             }
-            let force = if gs.on { (anim_force * gs.stiffness).clamp(0.0, 1.0) } else { 1.0 };
             if changed(force, anim_force) {
                 edits.push((integ("flAnimationForceAttraction"), force));
+                if force > 0.0 {
+                    flags |= PULLED;
+                }
             }
-            let grav = gravity * gs.gravity;
+            // A bone that only follows its side nodes does not fall.
+            let grav = own.gravity.filter(|_| i < followers).map_or(gravity * gs.gravity, |g| g * phys_joints::GRAVITY);
             if changed(grav, gravity) {
                 edits.push((integ("flGravity"), grav));
+                if changed(grav, phys_joints::GRAVITY) {
+                    flags |= OWN_GRAVITY;
+                }
             }
             let inv_mass = fe.node_inv_masses[i] as f64;
             if inv_mass > 0.0 && gs.weight > 0.0 {
@@ -472,17 +509,20 @@ fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings) -> Vec<(Path, f64)
             }
             if let Some(slot) = fe.dynamic_slot(i) {
                 let radius = fe.collision_radius(i).unwrap_or(0.0) as f64;
-                let r = radius * gs.radius;
+                let r = own.radius.map_or(radius * gs.radius, |r| r.max(0.0));
                 if changed(r, radius) {
                     edits.push((fe_list("m_NodeCollisionRadii").index(slot), r));
                 }
                 let friction = fe.friction(i).unwrap_or(0.0) as f64;
-                let f = (friction * gs.friction).clamp(0.0, 1.0);
+                let f = own.friction.unwrap_or(friction * gs.friction).clamp(0.0, 1.0);
                 if changed(f, friction) {
                     edits.push((fe_list("m_DynNodeFriction").index(slot), f));
                 }
             }
         }
+    }
+    if flags != fe.dynamic_node_flags {
+        edits.push((fe_list("m_nDynamicNodeFlags"), f64::from(flags)));
     }
     for (id, &m) in &s.colliders {
         if (m - 1.0).abs() < 1e-6 {
@@ -506,19 +546,60 @@ fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings) -> Vec<(Path, f64)
             _ => {}
         }
     }
-    edits
+    let waits = |j: &JointSetting| j.mass.is_some() || j.stretch.is_some() || j.bend.is_some() || j.torsion.is_some();
+    left.extend(joints.values().filter(|j| waits(j)).map(|_| NOT_YET));
+    left.extend(s.model.keys().map(|_| NOT_YET));
+    Plan { edits, left }
 }
 
 /// Less stiffness also lets a part stray further from its animation.
-fn leash_plan(leashes: &[(Path, usize, f64)], groups: &[PhysGroup], s: &PhysSettings) -> Vec<(Path, f64)> {
-    let mut out = Vec::new();
+fn leash_plan(fe: &FeModel, leashes: &[(Path, usize, f64)], groups: &[PhysGroup], s: &PhysSettings) -> Plan {
+    let joints = phys_joints::by_node(fe, &s.joints);
+    let Plan { edits: mut out, mut left } = Plan::default();
+    let held: BTreeSet<usize> = leashes.iter().map(|(_, node, _)| *node).collect();
+    left.extend(joints.iter().filter(|(i, j)| j.stray.is_some() && !held.contains(i)).map(|_| NO_LEASH));
     for (path, node, dist) in leashes {
+        if let Some(far) = joints.get(node).and_then(|j| j.stray) {
+            if (far - dist).abs() > 1e-7 * (1.0 + far.abs()) {
+                out.push((path.clone(), far.max(0.0)));
+            }
+            continue;
+        }
         let gs = groups.iter().find(|g| g.nodes.contains(node)).and_then(|g| s.groups.get(&g.id));
         if let Some(gs) = gs.filter(|g| g.on && g.stiffness < 0.999) {
             out.push((path.clone(), dist / gs.stiffness.max(0.1)));
         }
     }
-    out
+    Plan { edits: out, left }
+}
+
+/// The lists that the compiler leaves out when every number in them is 0.
+const LEFT_OUT: [&str; 2] = ["m_NodeCollisionRadii", "m_DynNodeFriction"];
+
+/// `block` with each of those lists that `edits` write to and the model lacks: one 0 per simulated node, stored as the masses are.
+fn with_lists(block: &[u8], fe: &FeModel, edits: &[(Path, f64)]) -> Result<Option<Vec<u8>>, String> {
+    let empty = [fe.node_collision_radii.is_empty(), fe.dyn_node_friction.is_empty()];
+    let wanted = |list: &str| edits.iter().any(|(p, _)| p.segs().starts_with(fe_list(list).segs()));
+    let add: Vec<&str> = LEFT_OUT.into_iter().zip(empty).filter(|(list, empty)| *empty && wanted(list)).map(|(list, _)| list).collect();
+    if add.is_empty() {
+        return Ok(None);
+    }
+    let mut doc = phys_add::repaired(block)?;
+    let like = doc.get(&fe_list("m_NodeInvMasses")).ok_or("this model's physics has no masses")?.ty;
+    let len = fe.len() - usize::from(fe.static_nodes);
+    for list in add {
+        let zeros = Typed { elem: WireType::Double, flag: None, items: vec![Val::Double(0.0); len] };
+        let node = Node::new(if like.is_typed_array() { like } else { WireType::ArrayTyped }, Val::Typed(zeros));
+        let Some(fe) = phys_add::node_mut(&mut doc.root, "m_pFeModel") else { return Err("this model has no physics".into()) };
+        match phys_add::node_mut(fe, list) {
+            Some(old) => *old = node,
+            None => match &mut fe.value {
+                Val::Object(m) => m.push((list.into(), node)),
+                _ => return Err("this model has no physics".into()),
+            },
+        }
+    }
+    doc.encode().map(Some).map_err(|e| e.to_string())
 }
 
 /// Patch every edit that can be patched; returns the block and how many had to be left out
@@ -539,11 +620,17 @@ pub struct PhysApplied {
 
 const UNNAMED: &str = "this model's block map names no physics, so the game simulates none";
 
+fn nothing_changes(left: &[&'static str]) -> String {
+    let why: BTreeSet<&str> = left.iter().copied().collect();
+    let why: Vec<&str> = why.into_iter().collect();
+    if why.is_empty() {
+        return "None of these values can change in this model.".into();
+    }
+    format!("None of these values can change in this model: {}.", why.join("; "))
+}
+
 /// The model `phys_apply` keeps for `bytes` and `settings`; `None` drops the edit.
 pub fn tune(bytes: Vec<u8>, settings: &PhysSettings, donors: &[Vec<u8>]) -> Result<Option<(Vec<u8>, PhysApplied)>, Error> {
-    if !(settings.joints.is_empty() && settings.model.is_empty()) {
-        return Err("Settings of single joints and of the whole model cannot be used yet.".into());
-    }
     phys_add::one_physics(&bytes)?;
     let added = settings.builds();
     if !added && fe_read(&bytes)?.is_none() {
@@ -557,22 +644,29 @@ pub fn tune(bytes: Vec<u8>, settings: &PhysSettings, donors: &[Vec<u8>]) -> Resu
     let bytes = if added { build(bytes, settings, donors, Output::Kept)? } else { bytes };
     let fe = fe_of(&bytes)?;
     let groups = groups_of(&fe);
-    let mut edits = plan(&fe, &groups, settings);
-    edits.extend(leash_plan(&phys_add::leashes(&bytes), &groups, settings));
+    let Plan { mut edits, mut left } = plan(&fe, &groups, settings);
+    let leashes = leash_plan(&fe, &phys_add::leashes(&bytes), &groups, settings);
+    edits.extend(leashes.edits);
+    left.extend(leashes.left);
     if edits.is_empty() {
+        if !added && !left.is_empty() {
+            return Err(nothing_changes(&left).into());
+        }
         if added {
             let n = settings.added.iter().map(|c| c.bones.len()).sum::<usize>().max(1);
-            return Ok(Some((bytes, PhysApplied { changed: n, skipped: 0 })));
+            return Ok(Some((bytes, PhysApplied { changed: n, skipped: left.len() })));
         }
         return Ok(None);
     }
     let mut model = s2_model::Model::parse_with(&bytes, Limits::default().with_lenient(true)).map_err(|e| e.to_string())?;
     let block = model.physics().ok_or(UNNAMED)?;
-    let (new_block, skipped) = patch(block, &edits)?;
+    let grown = with_lists(block, &fe, &edits)?;
+    let (new_block, skipped) = patch(grown.as_deref().unwrap_or(block), &edits)?;
     let changed = edits.len() - skipped;
     if changed == 0 && !added {
-        return Err("None of these values can change in this model.".into());
+        return Err(nothing_changes(&left).into());
     }
+    let skipped = skipped + left.len();
     model.set_physics(new_block).map_err(|e| e.to_string())?;
     let out = model.to_bytes().map_err(|e| e.to_string())?;
     // Must read back with the same layout.
@@ -685,12 +779,114 @@ mod tests {
         assert_eq!(build(small.clone(), &PhysSettings::default(), &[], Output::Preview).unwrap(), small);
     }
     #[test]
-    fn joint_and_model_settings_are_kept_in_a_save_and_refused_for_now() {
+    fn joint_and_model_settings_are_kept_in_a_save() {
         let text = r#"{"groups":{},"colliders":{},"added":[],"added_body":[],"loose":0.0,"joints":{"a":{"bend":0.5}},"model":{"gravity":2.0}}"#;
         let s: PhysSettings = serde_json::from_str(text).unwrap();
         assert_eq!(serde_json::to_string(&s).unwrap(), text);
-        let e = tune(crate::phys_add::testdata::small_model(1), &s, &[]).map(|_| ()).unwrap_err();
-        assert!(e.to_string().contains("cannot be used yet"), "{e}");
+    }
+
+    fn joints(j: serde_json::Value) -> PhysSettings {
+        serde_json::from_value(serde_json::json!({ "joints": j })).unwrap()
+    }
+    fn tuned(bytes: &[u8], s: &PhysSettings) -> (FeModel, PhysApplied) {
+        let (out, a) = tune(bytes.to_vec(), s, &[]).unwrap().unwrap();
+        (fe_of(&out).unwrap(), a)
+    }
+    fn refusal(bytes: &[u8], s: &PhysSettings) -> String {
+        tune(bytes.to_vec(), s, &[]).map(|_| ()).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn a_joint_is_set_on_its_own_and_over_its_group() {
+        use serde_json::json;
+        let bytes = crate::phys_add::testdata::small_model(1);
+        let mut s =
+            joints(json!({ "skirt_1": { "goal_strength": 0.3, "goal_damping": 0.05, "gravity": -0.5, "radius": 2.5, "friction": 0.25, "stray": 9.0 } }));
+        s.groups.insert("b:skirt".into(), GroupSetting { gravity: 3.0, radius: 7.0, on: false, ..AS_MADE });
+        let off = tuned(&bytes, &s).0.node_integrator[1];
+        assert_eq!((off.animation_force_attraction, off.gravity), (1.0, -180.0), "the part is off, the joint says nothing of that");
+        s.joints.get_mut("skirt_1").unwrap().simulate = Some(true);
+        let (fe, applied) = tuned(&bytes, &s);
+        let n = &fe.node_integrator[1];
+        assert!((n.animation_force_attraction - 0.027).abs() < 1e-6 && (n.animation_vertex_attraction - 0.470038).abs() < 2e-6, "{n:?}");
+        assert_eq!((n.gravity, fe.collision_radius(1), fe.friction(1), fe.anim_stray_radii[0].max_dist), (-180.0, Some(2.5), Some(0.25), 9.0));
+        assert_eq!((fe.dynamic_node_flags, applied.skipped), (0x2000 | PULLED | OWN_GRAVITY, 0));
+        let fe = tuned(&bytes, &joints(json!({ "skirt_1": { "simulate": false, "goal_strength": 0.1 } }))).0;
+        assert_eq!((fe.node_integrator[1].animation_force_attraction, fe.node_integrator[1].animation_vertex_attraction), (1.0, 1.0));
+        assert!(tune(bytes.clone(), &joints(json!({ "tail_1": { "gravity": 0.0 } })), &[]).unwrap().is_none(), "a bone the model does not have");
+        let e = refusal(&bytes, &joints(json!({ "skirt_1": { "mass": 2.0 } })));
+        assert!(e.contains("cannot be used yet"), "{e}");
+    }
+
+    /// Every cloth model of the installed game.
+    fn game_cloth(mut each: impl FnMut(&str, &[u8], &FeModel)) {
+        let v = s2_vpk::VpkArchive::open(GAME).unwrap();
+        for e in v.entries().iter().filter(|e| e.path().ends_with(".vmdl_c")) {
+            let b = v.read(e).unwrap();
+            if let Some(fe) = fe_read(&b).unwrap_or_default().filter(|f| !f.is_empty()) {
+                each(e.path(), &b, &fe);
+            }
+        }
+    }
+    fn simulated(fe: &FeModel) -> std::ops::Range<usize> {
+        usize::from(fe.static_nodes)..usize::from(fe.first_position_driven_node)
+    }
+
+    /// The same change to every joint of every cloth model of the game, read back; what was not asked for stays.
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn every_game_model_takes_pull_gravity_size_friction_and_leash() {
+        let (mut models, mut no_radii, mut no_friction, mut no_pull, mut leashed, mut nodes) = (0, 0, 0, 0, 0, 0);
+        game_cloth(|path, b, fe| {
+            models += 1;
+            let any = |fe: &FeModel, f: fn(&s2_model::FeNodeIntegrator) -> bool| fe.node_integrator[usize::from(fe.static_nodes)..].iter().any(f);
+            let as_compiled = |fe: &FeModel| {
+                let flag = |bit| fe.dynamic_node_flags & bit != 0;
+                assert_eq!(flag(PULLED), any(fe, |n| n.animation_force_attraction > 0.0), "{path}: pull");
+                assert_eq!(flag(OWN_GRAVITY), any(fe, |n| n.gravity != 360.0), "{path}: gravity");
+            };
+            as_compiled(fe);
+            no_radii += usize::from(fe.node_collision_radii.is_empty());
+            no_friction += usize::from(fe.dyn_node_friction.is_empty());
+            no_pull += usize::from(fe.dynamic_node_flags & PULLED == 0);
+            leashed += usize::from(!fe.anim_stray_radii.is_empty());
+            let first = simulated(fe).next().unwrap();
+            let set = JointSetting {
+                goal_strength: Some(0.3),
+                goal_damping: Some(0.05),
+                gravity: Some(0.5),
+                radius: Some(2.25),
+                friction: Some(0.125),
+                stray: Some(7.5),
+                ..Default::default()
+            };
+            let one = PhysSettings { joints: [(fe.ctrl_name[first].clone(), set.clone())].into(), ..Default::default() };
+            let all = PhysSettings { joints: fe.ctrl_name.iter().map(|n| (n.clone(), set.clone())).collect(), ..Default::default() };
+            for s in [&one, &all] {
+                let back = tuned(b, s).0;
+                as_compiled(&back);
+                let set = phys_joints::by_node(fe, &s.joints);
+                for i in usize::from(fe.static_nodes)..fe.len() {
+                    let (was, n) = (fe.node_integrator[i], back.node_integrator[i]);
+                    let (r, f) = (back.collision_radius(i), back.friction(i));
+                    if !set.contains_key(&i) {
+                        assert_eq!((was, fe.collision_radius(i).or(r.map(|_| 0.0)), fe.friction(i).or(f.map(|_| 0.0))), (n, r, f), "{path} {i}");
+                        continue;
+                    }
+                    nodes += 1;
+                    assert!((n.animation_force_attraction - 0.027).abs() < 1e-6 && (n.animation_vertex_attraction - 0.470038).abs() < 2e-6, "{path} {i}");
+                    assert_eq!((r, f), (Some(2.25), Some(0.125)), "{path} {i}");
+                    assert_eq!(n.gravity, if simulated(fe).contains(&i) { 180.0 } else { was.gravity }, "{path} {i}");
+                }
+                for (r, was) in back.anim_stray_radii.iter().zip(&fe.anim_stray_radii) {
+                    let wanted = if set.contains_key(&usize::from(r.node[0])) { 7.5 } else { was.max_dist };
+                    assert!((r.max_dist - wanted).abs() < 1e-5, "{path}");
+                }
+                assert_eq!((&back.rods, &back.node_inv_masses, &back.init_pose), (&fe.rods, &fe.node_inv_masses, &fe.init_pose), "{path}");
+            }
+        });
+        eprintln!("{models} models; without sizes {no_radii}, friction {no_friction}, pull {no_pull}; with a leash {leashed}; {nodes} nodes set");
+        assert_eq!((models, no_radii, no_friction, no_pull, leashed), (89, 33, 48, 3, 40));
     }
     #[test]
     fn a_file_that_is_no_model_is_refused_with_why() {
@@ -714,7 +910,7 @@ mod tests {
         }
         s.groups.get_mut(&groups[0].id).unwrap().on = false;
         s.colliders.insert("cap:0".into(), 1.3);
-        let edits = plan(&fe, &groups, &s);
+        let edits = plan(&fe, &groups, &s).edits;
         let res = Resource::parse(&bytes).unwrap();
         let (idx, block) = res.find(FourCC::PHYS).unwrap();
         let t = std::time::Instant::now();
@@ -750,7 +946,7 @@ mod tests {
 
     fn new_plan(bytes: &[u8], s: &PhysSettings) -> Result<Vec<(String, f64)>, String> {
         let fe = fe_of(bytes)?;
-        Ok(plan(&fe, &groups_of(&fe), s).into_iter().map(|(p, v)| (p.to_string(), v)).collect())
+        Ok(plan(&fe, &groups_of(&fe), s).edits.into_iter().map(|(p, v)| (p.to_string(), v)).collect())
     }
 
     /// The physics settings of the first free bone pair, as the recorder picks it.
@@ -820,6 +1016,8 @@ mod tests {
                 nodes += read.nodes.len();
                 groups += read.groups.len();
                 let mut plan = new_plan(&b, &every_group(&read)).unwrap();
+                // Newer than the recording.
+                plan.retain(|(p, _)| !p.ends_with("m_nDynamicNodeFlags"));
                 edits += plan.len();
                 plan.sort_by(|a, b| a.0.cmp(&b.0));
                 sum(1, p, &serde_json::json!(plan));

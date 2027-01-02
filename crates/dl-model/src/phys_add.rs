@@ -449,18 +449,9 @@ fn grow_tree(fe: &mut Value, old: usize, masks: &[usize]) -> R<()> {
     Ok(())
 }
 
-/// ModelDoc goal attraction at the chain default damping.
+/// Goal attraction at the chain default damping.
 fn goal(strength: f64) -> (f64, f64) {
-    let force = strength.clamp(0.0, 1.0).powi(3);
-    let damping = 0.001;
-    if force < 1e-4 {
-        return (force, 0.0);
-    }
-    if force >= 1.0 {
-        return (force, damping);
-    }
-    let z = damping / (force * (1.0 - force)).sqrt();
-    (force, 1.0 - (1.0 - force) * ((1.0 + z * z).sqrt() - z).powi(2))
+    crate::phys_joints::goal(strength, 0.001)
 }
 
 struct NewNode {
@@ -1071,7 +1062,7 @@ fn member<'a>(n: &'a Node, k: &str) -> Option<&'a Node> {
         _ => None,
     }
 }
-fn node_mut<'a>(n: &'a mut Node, k: &str) -> Option<&'a mut Node> {
+pub(crate) fn node_mut<'a>(n: &'a mut Node, k: &str) -> Option<&'a mut Node> {
     match &mut n.value {
         Val::Object(m) => m.iter_mut().find(|(q, _)| q == k).map(|(_, n)| n),
         _ => None,
