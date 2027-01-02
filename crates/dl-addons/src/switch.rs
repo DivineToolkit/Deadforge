@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::files::{listing, name_of, pak_files};
+use crate::slots::free_number;
 use crate::{is_pak_name, moves, torn, Addons, AddonsError, Notes, DISABLED};
 
 /// Moves all `files`, each from its first path to its second, or none of them. `what` was to be done, for the error.
@@ -77,11 +78,8 @@ impl Addons<'_> {
             return Err(refused(t.with_way_out()));
         }
         let theirs = self.parts_of_others(&was, true).map_err(|e| refused(format!("{e}.")))?;
-        // Also by a part alone: it may belong to a backup.
-        let is_free = |n: &String| pak_files(&to, n).is_empty();
         let num = name[3..5].to_string();
-        let every = (1..=99).map(|n| format!("{n:02}"));
-        let new = std::iter::once(num.clone()).chain(every).find(is_free).ok_or(AddonsError::Full)?;
+        let new = free_number(&[&to], Some(&num), |_| false).ok_or(AddonsError::Full)?;
         let own = pak_files(&from, &num).into_iter().filter(|f| !theirs.contains(f));
         let files: Vec<_> = own.map(|f| (f.clone(), to.join(format!("pak{new}{}", &name_of(&f)[5..])))).collect();
         move_all(&files, self.notes, || format!("{name} was not turned {what}"))?;

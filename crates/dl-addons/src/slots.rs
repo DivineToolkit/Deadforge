@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use crate::files::is_pak_name;
+use crate::files::{is_pak_name, pak_files};
 use crate::AddonsError;
 
 /// Whether the install around `dir` (its `game/citadel/addons`) mounts it as a `GAME` search path.
@@ -22,6 +22,13 @@ pub fn every_pak_name() -> impl Iterator<Item = String> {
 pub fn first_free<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<String> {
     let taken: HashSet<String> = names.into_iter().map(str::to_ascii_lowercase).collect();
     every_pak_name().find(|n| !taken.contains(n))
+}
+
+/// The first number, `first` or else 01 to 99, of which none of `dirs` has a file, and that `skip` does not hold back.
+pub(crate) fn free_number(dirs: &[&Path], first: Option<&str>, skip: impl Fn(&str) -> bool) -> Option<String> {
+    let mut every = first.map(str::to_string).into_iter().chain((1..=99).map(|n| format!("{n:02}")));
+    // A part alone takes it too: it may belong to a backup.
+    every.find(|n| dirs.iter().all(|d| pak_files(d, n).is_empty()) && !skip(n))
 }
 
 /// The paks in `dir` with their sizes, in the order the game searches them: on NTFS the lower number first.
@@ -110,5 +117,26 @@ mod tests {
         assert_eq!(super::first_free(["PAK01_dir.vpk", "pak02_DIR.vpk", "pak04_dir.vpk"]).as_deref(), Some("pak03_dir.vpk"));
         let all: Vec<String> = super::every_pak_name().collect();
         assert_eq!((all.len(), super::first_free(all.iter().map(String::as_str))), (99, None));
+    }
+
+    #[test]
+    fn a_free_number_has_no_file_in_any_of_the_folders() {
+        let dir = std::env::temp_dir().join(format!("df-numbers-{}", std::process::id()));
+        let (on, off) = (dir.join("on"), dir.join("off"));
+        for (d, n) in [(&on, "pak01_dir.vpk"), (&on, "PAK02_003.vpk"), (&off, "pak03_dir.vpk"), (&on, "pak05_dir.vpk.bak")] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join(n), n).unwrap();
+        }
+        let both = [on.as_path(), off.as_path()];
+        let free = |dirs: &[&std::path::Path], first, skip: &[&str]| super::free_number(dirs, first, |n| skip.contains(&n));
+        assert_eq!(free(&both, None, &[]).as_deref(), Some("04"));
+        assert_eq!(free(&both, None, &["04"]).as_deref(), Some("05"));
+        assert_eq!(free(&both[..1], Some("03"), &[]).as_deref(), Some("03"));
+        assert_eq!(free(&both, Some("03"), &[]).as_deref(), Some("04"));
+        for n in 1..=99 {
+            std::fs::write(off.join(format!("pak{n:02}_000.vpk")), "part").unwrap();
+        }
+        assert_eq!(free(&both, None, &[]), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
