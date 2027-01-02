@@ -3,16 +3,16 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use dl_addons::{same_place, told_back, Addons, LibraryPak, Notes, DISABLED};
+use dl_addons::{same_place, told_back, Addons, LibraryPak, Notes, Put, DISABLED};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
-use super::error::AppError;
+use super::error::{AppError, ErrorKind};
 use super::install::{arrived, left, may_write, not_in_game};
 use super::jobs::{self, run_blocking, Passes, Progress};
 #[cfg(test)]
 use super::seams;
-use super::{addons_dir, backups, deadlock_running, extra, held, is_same_file, modzip, open_archive, read_opened_again, saves, AppState};
+use super::{addons_dir, backups, deadlock_running, drops, extra, held, is_same_file, modzip, open_archive, read_opened_again, saves, AppState};
 
 #[derive(Serialize)]
 pub(crate) struct LibraryInfo {
@@ -30,6 +30,10 @@ impl Notes for OurNotes {
 
     fn over(&self, pak: &Path) -> Vec<PathBuf> {
         backups::under_pack(&extra::save_dir_for(pak), pak)
+    }
+
+    fn keeps(&self, pak: &Path) -> bool {
+        extra::save_dir_for(pak).exists()
     }
 
     #[cfg(test)]
@@ -205,11 +209,77 @@ pub(crate) struct AddReport {
     refused: Vec<String>,
 }
 
-/// Puts mods into addons: each a `.vpk` of any name, or a `.zip` with one in it.
+/// Puts mods into addons: each a `.vpk` of any name, or a `.zip` with one in it. The picked files stay where they are.
 #[tauri::command]
-pub(crate) async fn library_add(dir: String, files: Vec<String>) -> Result<AddReport, AppError> {
-    let _ = (dir, files);
-    Err(AppError::refused("Adding mods here does not work yet, so nothing was added."))
+pub(crate) async fn library_add<R: Runtime>(app: AppHandle<R>, dir: String, files: Vec<String>) -> Result<AddReport, AppError> {
+    jobs::run(app, "library", move |state, job| add_all(state, job, &dir, &files)).await
+}
+
+fn add_all(state: &State<AppState>, job: &dyn Progress, dir: &str, files: &[String]) -> Result<AddReport, AppError> {
+    not_the_games(dir);
+    let mut out = AddReport { added: vec![], refused: vec![] };
+    let mut stopped = None;
+    for (i, file) in files.iter().enumerate() {
+        let from = Path::new(file).file_name().unwrap_or_default().to_string_lossy().into_owned();
+        match job.go_on(i, files.len(), &from).and_then(|()| add_one(state, job, dir, file, &from)) {
+            Ok(added) => out.added.push(added),
+            Err(e) if e.kind() == ErrorKind::Cancelled => {
+                stopped = Some(e);
+                break;
+            }
+            Err(e) => out.refused.push(e.to_string()),
+        }
+    }
+    // The copies of dropped files; no other file is deleted.
+    files.iter().for_each(|f| drops::unstage(Path::new(f)));
+    match stopped {
+        // What is in already stays in, and is told.
+        Some(e) if out.added.is_empty() && out.refused.is_empty() => Err(e),
+        Some(_) => Ok(out),
+        None => {
+            let _ = job.step(files.len(), files.len(), "");
+            Ok(out)
+        }
+    }
+}
+
+fn add_one(state: &State<AppState>, job: &dyn Progress, dir: &str, file: &str, from: &str) -> Result<Added, AppError> {
+    let addons = addons(dir);
+    let vpk = modzip::vpk_of(file).map_err(|why| not_added(from, &why))?;
+    let new = addons.bring(Path::new(&vpk), from, &|| job.still().is_ok())?;
+    let put = {
+        let _one = held(&state.files);
+        addons.put(new)?
+    };
+    let pak = Path::new(dir).join(&put.id);
+    arrived(&pak);
+    Ok(Added { note: note_of(&put, Path::new(dir)), id: put.id, from: from.into() })
+}
+
+/// What is wrong with a zip, said as of any mod.
+fn not_added(name: &str, why: &str) -> AppError {
+    let mut rest = why.chars();
+    let first: String = rest.next().into_iter().flat_map(char::to_uppercase).collect();
+    AppError::refused(format!("{name} was not added. {first}{}.", rest.as_str().trim_end_matches('.')))
+}
+
+/// What the creator should know of a mod that was added to the folder `dir`.
+fn note_of(put: &Put, dir: &Path) -> Option<String> {
+    let mut all = Vec::new();
+    if put.changed > 0 {
+        let files = if put.changed == 1 { "One file in it is".to_string() } else { format!("{} files in it are", put.changed) };
+        all.push(format!("{files} not as its maker packed it. If it looks wrong in the game, download it again."));
+    }
+    for id in &put.broken {
+        let (name, off) = id.strip_prefix(DISABLED).map_or((id.as_str(), ""), |n| (&n[1..], ", turned off"));
+        all.push(format!("The copy you had, {name}{off}, is not whole. Remove it."));
+    }
+    if dir.with_file_name("gameinfo.gi").is_file() && !dl_addons::reads_addons(dir) {
+        all.push("The game's gameinfo.gi does not load citadel/addons, so the game will not see it.".into());
+    } else if deadlock_running() {
+        all.push("Deadlock is running: it will see this after you restart it.".into());
+    }
+    (!all.is_empty()).then(|| all.join(" "))
 }
 
 /// Takes a mod out of addons: its files go to the Recycle Bin. Also fails when it is gone but some of its files stayed.
@@ -382,17 +452,6 @@ mod tests {
         // Once it is there, a stop comes too late.
         assert!(zip_mod(&StopAt(2), on.to_str().unwrap(), "pak07_dir.vpk", &zip).is_ok());
         assert_eq!(names(&out), ["mod.zip"]);
-    }
-
-    #[test]
-    fn adding_says_that_it_does_nothing_yet() {
-        let f = Files::new();
-        let on = f.addons();
-        s2_vpk::write_vpk(on.join("pak01_dir.vpk"), &[("a.txt".into(), vec![1])]).unwrap();
-        let h = Harness::new();
-        assert!(error(h.call("library_add", json!({ "dir": on, "files": ["a.vpk"] }))).contains("nothing was added"));
-        assert_eq!(h.call("library_looks", json!({ "dir": on, "ids": ["pak01_dir.vpk"], "known": [] })).ok(), &json!([]));
-        assert!(on.join("pak01_dir.vpk").is_file());
     }
 
     #[test]

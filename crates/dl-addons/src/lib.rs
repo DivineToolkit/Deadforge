@@ -1,6 +1,7 @@
 //! The mods in the game's addons folder: which there are, which files each is made of, and moving them so that
 //! none is torn and no file is written over.
 
+mod add;
 mod error;
 mod files;
 pub mod moves;
@@ -13,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
+pub use add::{Incoming, Put};
 pub use error::AddonsError;
 pub use files::{backups_of, content_of, in_one_file, is_pak_name, list_backups, listing, place, same_place};
 pub use remove::Removal;
@@ -31,6 +33,11 @@ pub trait Notes {
     /// When the file at `pak` is a pack of that program: the backups near it that are not.
     fn over(&self, _pak: &Path) -> Vec<PathBuf> {
         Vec::new()
+    }
+
+    /// Whether something is kept for a mod at `pak`, where there need be none now.
+    fn keeps(&self, _pak: &Path) -> bool {
+        false
     }
 
     /// Moves a file of a mod to the Recycle Bin.

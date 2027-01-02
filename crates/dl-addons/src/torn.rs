@@ -68,6 +68,21 @@ pub fn missing_parts(v: &VpkArchive, pak: &Path, every: bool) -> Vec<String> {
     named.filter(|(part, files)| bad(part, files)).map(|(part, _)| part).collect()
 }
 
+/// The numbered parts of the mod `v` that are not beside `pak`, end too early or are not its own.
+pub(crate) fn lacking(v: &VpkArchive, pak: &Path) -> Vec<String> {
+    let mut all = missing_parts(v, pak, false);
+    let short = v.data_missing().unwrap_or_default().into_iter().filter(|n| *n != s2_vpk::EMBEDDED_ARCHIVE);
+    all.extend(short.map(|n| part_name(pak, n)));
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// The numbered parts of the mod `v` by number, and where they lie beside `pak`.
+pub(crate) fn parts_beside(v: &VpkArchive, pak: &Path) -> Vec<(u16, PathBuf)> {
+    parts_of(v).into_keys().map(|n| (n, pak.with_file_name(part_name(pak, n)))).collect()
+}
+
 /// Whether `beside` is not the part of the mod at `pak` that its name says, but `away`, of the same name, is.
 pub(crate) fn only_away_fits(pak: &Path, beside: &Path, away: &Path) -> bool {
     let name = name_of(beside).to_ascii_lowercase();

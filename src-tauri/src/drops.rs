@@ -76,7 +76,6 @@ fn staged(name: &str) -> Option<PathBuf> {
 }
 
 /// Deletes the file at `path` when it is the copy of a dropped one.
-#[cfg_attr(not(test), expect(dead_code, reason = "adding mods will call it"))]
 pub(crate) fn unstage(path: &Path) {
     let ours = path.file_name().and_then(|n| staged(&n.to_string_lossy()));
     if let Some(p) = ours.filter(|p| p == path) {

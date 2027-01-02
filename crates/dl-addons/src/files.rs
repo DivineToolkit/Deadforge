@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use s2_vpk::VpkArchive;
+use s2_vpk::{VpkArchive, VpkEntry, EMBEDDED_ARCHIVE};
 
 /// Whether the game loads a file of this name from addons.
 pub fn is_pak_name(n: &str) -> bool {
@@ -80,7 +80,35 @@ pub fn content_of(v: &VpkArchive) -> String {
     format!("{}-{sum:016x}", v.entries().len())
 }
 
+/// Whether two files of archives hold the same. None when that can't be read.
+pub(crate) fn same_file((v, a): (&VpkArchive, VpkEntry), (w, b): (&VpkArchive, VpkEntry)) -> Option<bool> {
+    if a.size() != b.size() {
+        return Some(false);
+    }
+    // Some programs write no checksums.
+    if a.crc() != 0 && b.crc() != 0 {
+        return Some(a.crc() == b.crc());
+    }
+    Some(v.read(a).ok()? == w.read(b).ok()?)
+}
+
+/// Whether both are the same mod.
+pub(crate) fn same_mod(v: &VpkArchive, w: &VpkArchive) -> bool {
+    let mut unsure = v.entries().iter().filter(|e| e.crc() == 0);
+    content_of(v) == content_of(w) && unsure.all(|a| w.get(a.path()).and_then(|b| same_file((v, a), (w, b))) == Some(true))
+}
+
+/// Whether the end of the file is missing, as of a download that broke off.
+pub(crate) fn is_cut(v: &VpkArchive) -> bool {
+    v.data_missing().is_ok_and(|all| all.contains(&EMBEDDED_ARCHIVE))
+}
+
+/// How many files are not what their checksum says. All of them are read.
+pub(crate) fn changed(v: &VpkArchive) -> usize {
+    v.entries().iter().filter(|e| e.crc() != 0 && v.read_verified(*e).is_err()).count()
+}
+
 /// The numbered parts of an archive go by its name, which a backup has not.
 pub fn in_one_file(v: &VpkArchive) -> bool {
-    v.entries().iter().all(|e| e.archive_index() == s2_vpk::EMBEDDED_ARCHIVE)
+    v.entries().iter().all(|e| e.archive_index() == EMBEDDED_ARCHIVE)
 }

@@ -10,6 +10,8 @@ pub enum AddonsError {
     NotMounted(String),
     /// Every pak number is taken.
     Full,
+    /// The creator stopped it.
+    Stopped,
     Folder(PathBuf, std::io::Error),
     /// The files of the mod do not lie together, or whose they are can't be told.
     Refused(String),
@@ -29,6 +31,7 @@ impl std::fmt::Display for AddonsError {
             AddonsError::NotAPak(name) => write!(f, "{name} is not a pak file"),
             AddonsError::NotMounted(name) => write!(f, "{name}: not a pakNN_dir.vpk the game mounts"),
             AddonsError::Full => f.write_str("no free pak number left"),
+            AddonsError::Stopped => f.write_str("stopped"),
             AddonsError::Folder(dir, e) => write!(f, "{}: {e}", dir.display()),
             AddonsError::Refused(why) => f.write_str(why),
             AddonsError::Move { what, file, why, stay } => {

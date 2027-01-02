@@ -149,6 +149,7 @@ impl From<dl_addons::AddonsError> for AppError {
             E::NotFound(_) | E::NotAPak(_) | E::NotMounted(_) => ErrorKind::UserMistake,
             E::Full | E::Refused(_) => ErrorKind::Refused,
             E::Folder(..) | E::Move { .. } => ErrorKind::Internal,
+            E::Stopped => return AppError::cancelled(),
         };
         AppError::new(kind, e.to_string()).because(format_args!("{e:?}"))
     }

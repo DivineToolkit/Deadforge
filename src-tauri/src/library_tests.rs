@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use super::command_golden::harness::{Harness, Reply};
 use super::creator_tests::{edit, effect, error, open, Files};
 use super::install_tests::*;
+use super::packing::tests::{ended, job_of};
 use super::{extra, held, seams};
 
 fn ask(h: &Harness, f: &Files, id: &str) -> Reply {
@@ -393,4 +394,233 @@ fn a_mod_in_the_bin_can_be_put_back() {
     remove(&f, "pak05_dir.vpk").ok();
     std::fs::rename(bin(&f).join("pak05_dir.vpk"), &pak).unwrap();
     assert_eq!(read_in(&pak, "hat"), Some(effect([200, 40, 0])));
+}
+
+// ---- Adding
+
+fn add(h: &Harness, f: &Files, files: &[&Path]) -> Value {
+    h.call("library_add", json!({ "dir": f.addons(), "files": files })).ok().clone()
+}
+
+/// A folder for what was downloaded.
+fn downloads(f: &Files) -> PathBuf {
+    let d = f.0.join("downloads");
+    std::fs::create_dir_all(d.join("test-saves")).unwrap();
+    d
+}
+
+fn vpk(p: &Path, files: &[(&str, Vec<u8>)]) -> PathBuf {
+    s2_vpk::write_vpk(p, &files.iter().map(|(n, b)| (n.to_string(), b.clone())).collect::<Vec<_>>()).unwrap();
+    p.to_path_buf()
+}
+
+/// Adds them, and sees that every file there was is there as it was, and that no copy is left.
+fn add_only(f: &Files, files: &[&Path]) -> Value {
+    let there = || read_all(&[f.addons(), f.addons().join("_disabled"), downloads(f), bin(f)]);
+    let before = there();
+    let said = add(&Harness::new(), f, files);
+    let after = there();
+    assert!(before.iter().all(|b| after.contains(b)), "a file changed or went");
+    assert!(!after.iter().any(|(p, _)| p.to_str().unwrap().contains(".adding")));
+    let new = said["added"].as_array().unwrap().len();
+    assert!(new > 0 || after.len() == before.len(), "refused, but something was added: {said}");
+    said
+}
+
+fn why_not(f: &Files, file: &Path) -> String {
+    let said = add_only(f, &[file]);
+    assert_eq!((said["added"].as_array().unwrap().len(), said["refused"].as_array().unwrap().len()), (0, 1), "{said}");
+    said["refused"][0].as_str().unwrap().to_string()
+}
+
+#[test]
+fn mods_of_any_name_are_added_under_free_numbers() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (on, dl) = (f.addons(), downloads(&f));
+    downloaded(&f, "pak01_dir.vpk");
+    let hat = vpk(&dl.join("Cool hat.vpk"), &[("a.txt", vec![1; 3000])]);
+    let inside = a_mod_of(&f.0.join("zipped").join("addons"), "pak07_dir.vpk", &[("z", vec![7; 70], 0)], true);
+    let zip = dl.join("Coat.zip");
+    Harness::new().call("library_export", json!({ "dir": inside.parent(), "id": "pak07_dir.vpk", "output": zip })).ok();
+    std::fs::write(dl.join("notes.vpk"), "no mod").unwrap();
+    std::fs::write(dl.join("old.zip"), "no zip").unwrap();
+    let said = add_only(&f, &[&hat, &dl.join("notes.vpk"), &zip, &dl.join("old.zip")]);
+    let added = json!([{ "id": "pak02_dir.vpk", "from": "Cool hat.vpk", "note": null }, { "id": "pak03_dir.vpk", "from": "Coat.zip", "note": null }]);
+    assert_eq!(said["added"], added);
+    assert_eq!(said["refused"][0], "notes.vpk was not added. It is no VPK file, it only has the name of one.");
+    assert_eq!(said["refused"][1], "old.zip was not added. This is not a zip file, or it is cut off.");
+    assert!(std::fs::read(on.join("pak02_dir.vpk")).unwrap() == std::fs::read(&hat).unwrap());
+    assert_eq!(read_in(&on.join("pak03_dir.vpk"), "z"), Some(vec![7; 70]));
+    assert_eq!(why_not(&f, &hat), "Cool hat.vpk was not added. It is in your library already, as pak02_dir.vpk.");
+    toggle(&Harness::new(), &f, "pak03_dir.vpk", false);
+    assert_eq!(why_not(&f, &zip), "Coat.zip was not added. It is in your library already, as pak03_dir.vpk, turned off.");
+}
+
+#[test]
+fn a_mod_in_several_files_is_added_whole_or_not_at_all() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let dl = downloads(&f);
+    let hat = a_mod_of(&dl, "hat_dir.vpk", &[("a", vec![1; 90], 0), ("b", vec![2; 90], 3), ("c", vec![3; 90], 3)], true);
+    let part = dl.join("hat_003.vpk");
+    // Gone, cut off after its first file, and another mod's.
+    let whole = std::fs::read(&part).unwrap();
+    for bad in [None, Some(&whole[..100]), Some([9; 180].as_slice())] {
+        std::fs::remove_file(&part).unwrap();
+        bad.into_iter().for_each(|b| std::fs::write(&part, b).unwrap());
+        assert_eq!(why_not(&f, &hat), "hat_dir.vpk was not added. It comes in several files, and these are not beside it or damaged: hat_003.vpk.");
+        std::fs::write(&part, &whole).unwrap();
+    }
+    std::fs::copy(&hat, dl.join("Hat.vpk")).unwrap();
+    assert!(why_not(&f, &dl.join("Hat.vpk")).contains("only found when its name ends in _dir.vpk"));
+    let said = add_only(&f, &[&hat]);
+    assert_eq!((&said["added"][0]["id"], &said["added"][0]["note"]), (&json!("pak01_dir.vpk"), &Value::Null));
+    assert_eq!(files_in(&f.addons()), ["pak01_000.vpk", "pak01_003.vpk", "pak01_dir.vpk"]);
+    assert!(["a", "b", "c"].iter().zip(1..).all(|(n, b)| read_in(&f.addons().join("pak01_dir.vpk"), n) == Some(vec![b; 90])));
+}
+
+/// A number is not free while anything goes by it: a mod that is off or renamed, a part, a backup or saved changes.
+#[test]
+fn a_new_mod_gets_no_number_that_something_is_kept_for() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (on, off, dl) = (f.addons(), f.addons().join("_disabled"), downloads(&f));
+    std::fs::create_dir_all(&off).unwrap();
+    for (d, n) in [(&on, "PAK01_dir.vpk"), (&off, "pak02_dir.vpk"), (&on, "pak03_004.vpk"), (&on, "pak04_dir.vpk.bak"), (&off, "local-1_pak05_dir.vpk.off")] {
+        std::fs::write(d.join(n), n).unwrap();
+    }
+    for p in [on.join("pak06_dir.vpk"), off.join("pak07_dir.vpk")] {
+        std::fs::create_dir_all(extra::save_dir_for(&p)).unwrap();
+    }
+    let said = add_only(&f, &[&vpk(&dl.join("a.vpk"), &[("a", vec![1])])]);
+    assert_eq!(said["added"][0]["id"], "pak08_dir.vpk");
+    // When nothing else is left, one without a pak will do.
+    for n in 9..=99 {
+        std::fs::write(on.join(format!("pak{n:02}_dir.vpk")), "x").unwrap();
+    }
+    let said = add_only(&f, &[&vpk(&dl.join("b.vpk"), &[("b", vec![1])])]);
+    assert_eq!(said["added"][0]["id"], "pak04_dir.vpk");
+    for n in 5..=7 {
+        std::fs::write(off.join(format!("pak{n:02}_000.vpk")), "x").unwrap();
+    }
+    assert_eq!(why_not(&f, &vpk(&dl.join("c.vpk"), &[("c", vec![1])])), "c.vpk was not added. Every number from 01 to 99 is taken. Remove a mod first.");
+}
+
+/// Somebody's file gets the name before the part or the list of the new mod is moved there.
+#[test]
+fn a_new_mod_writes_over_no_file_that_lands_in_between() {
+    let _alone = held(&seams::ALONE);
+    for (at, name) in [(0, "pak01_000.vpk"), (1, "pak01_dir.vpk")] {
+        let f = Files::new();
+        let hat = split(&downloads(&f), "hat_dir.vpk");
+        let steps = lands_at(at, &f.addons().join(name), b"somebody's file");
+        let said = add(&Harness::new(), &f, &[&hat]);
+        drop(steps);
+        assert_eq!(said["added"][0]["id"], "pak02_dir.vpk", "{said}");
+        assert!(std::fs::read(f.addons().join(name)).unwrap() == b"somebody's file");
+        assert_eq!(files_in(&f.addons()), [name, "pak02_000.vpk", "pak02_001.vpk", "pak02_dir.vpk"]);
+    }
+}
+
+#[test]
+fn mods_without_checksums_are_told_apart_by_their_bytes() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (one, two) = (downloads(&f).join("one"), downloads(&f).join("two"));
+    for (d, b) in [(&one, 1), (&two, 2)] {
+        a_mod_of(d, "hat_dir.vpk", &[("a", vec![b; 90], 0)], false);
+    }
+    let said = add(&Harness::new(), &f, &[&one.join("hat_dir.vpk"), &two.join("hat_dir.vpk"), &two.join("hat_dir.vpk")]);
+    assert_eq!((said["added"].as_array().unwrap().len(), said["refused"].as_array().unwrap().len()), (2, 1), "{said}");
+    assert!(said["refused"][0].as_str().unwrap().contains("as pak02_dir.vpk"), "{said}");
+    assert_eq!(read_in(&f.addons().join("pak02_dir.vpk"), "a"), Some(vec![2; 90]));
+}
+
+/// A download that broke off stays out. Copies of it that came in before are told, and stay.
+#[test]
+fn a_mod_that_is_cut_off_is_told_and_never_deleted() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (on, dl) = (f.addons(), downloads(&f));
+    let hat = vpk(&dl.join("Hat.vpk"), &[("a.txt", vec![1; 5000]), ("b.txt", vec![2; 5000])]);
+    let bytes = std::fs::read(&hat).unwrap();
+    for (n, b, why) in [
+        ("cut.vpk", &bytes[..bytes.len() - 1], "cut.vpk was not added. The end of the file is missing. Download it again."),
+        ("empty.vpk", &[], "empty.vpk was not added. The file is empty."),
+        ("start.vpk", &bytes[..20], "start.vpk was not added. It is cut off or damaged, so it does not open"),
+    ] {
+        std::fs::write(dl.join(n), b).unwrap();
+        let said = why_not(&f, &dl.join(n));
+        assert!(said.starts_with(why), "{said}");
+    }
+    std::fs::create_dir_all(on.join("_disabled")).unwrap();
+    for n in ["pak01_dir.vpk", "_disabled/pak02_dir.vpk"] {
+        std::fs::write(on.join(n), &bytes[..bytes.len() - 4000]).unwrap();
+    }
+    let said = add_only(&f, &[&hat]);
+    let note = "The copy you had, pak01_dir.vpk, is not whole. Remove it. The copy you had, pak02_dir.vpk, turned off, is not whole. Remove it.";
+    assert_eq!(said["added"], json!([{ "id": "pak03_dir.vpk", "from": "Hat.vpk", "note": note }]));
+    // As long as it should be, but not what it was.
+    let mut odd = std::fs::read(vpk(&dl.join("Odd.vpk"), &[("o.txt", vec![1; 5000])])).unwrap();
+    let at = odd.len() - 3000;
+    odd[at] ^= 0xff;
+    std::fs::write(dl.join("Odd.vpk"), odd).unwrap();
+    let said = add_only(&f, &[&dl.join("Odd.vpk")]);
+    assert_eq!(said["added"][0]["note"], "One file in it is not as its maker packed it. If it looks wrong in the game, download it again.");
+}
+
+#[test]
+fn copies_that_a_crash_left_are_cleaned_up() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let on = f.addons();
+    let ours = [".adding-12-0_dir.vpk", ".adding-12-0_003.vpk"];
+    let others = [".adding-12-1_dir.vpk", ".adding-x-0_dir.vpk", ".adding-12-0_dir.vpk.bak", ".adding-notes.txt", ".adding-1-2_list.vpk"];
+    for n in ours.iter().chain(&others) {
+        std::fs::write(on.join(n), n).unwrap();
+        if *n != others[0] {
+            let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+            std::fs::File::options().write(true).open(on.join(n)).unwrap().set_modified(old).unwrap();
+        }
+    }
+    add(&Harness::new(), &f, &[&vpk(&downloads(&f).join("a.vpk"), &[("a", vec![1])])]);
+    let mut left: Vec<_> = others.iter().map(|n| n.to_string()).chain(["pak01_dir.vpk".into()]).collect();
+    left.sort();
+    assert_eq!(files_in(&on), left, "only old copies of ours go");
+}
+
+#[test]
+fn a_mod_added_while_the_game_runs_is_not_in_it() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let game = Game::started(10);
+    let said = add_only(&f, &[&split(&downloads(&f), "hat_dir.vpk")]);
+    assert_eq!(said["added"][0]["note"], "Deadlock is running: it will see this after you restart it.");
+    remove(&f, "pak01_dir.vpk").ok();
+    drop(game);
+    std::fs::write(f.citadel().join("gameinfo.gi"), "\"GameInfo\" { FileSystem { SearchPaths { Game citadel } } }").unwrap();
+    let said = add_only(&f, &[&downloads(&f).join("hat_dir.vpk")]);
+    assert_eq!(said["added"][0]["note"], "The game's gameinfo.gi does not load citadel/addons, so the game will not see it.");
+}
+
+/// Only the copy the app made of a dropped file is deleted, also when adding is stopped.
+#[test]
+fn a_stopped_job_adds_nothing_and_leaves_nothing() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let hat = vpk(&downloads(&f).join("Hat.vpk"), &[("a.txt", vec![1; 3 << 20])]);
+    for stop in [true, false] {
+        let h = Harness::new();
+        let dropped = PathBuf::from(h.call_bytes("voice_stage_file", std::fs::read(&hat).unwrap(), &[("x-ext", "vpk")]).ok().as_str().unwrap());
+        assert!(dropped.is_file());
+        let (r, events) = job_of(&h, "library_add", json!({ "dir": f.addons(), "files": [dropped, hat] }), stop);
+        if stop {
+            assert_eq!((error(r).as_str(), ended(&events).2), ("Cancelled.", "cancelled"));
+            assert_eq!(files_in(&f.addons()), [""; 0]);
+        } else {
+            assert_eq!((r.ok()["added"].as_array().unwrap().len(), ended(&events)), (1, (2, 2, "done")));
+        }
+        assert!(hat.is_file() && !dropped.exists());
+    }
 }
