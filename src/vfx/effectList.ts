@@ -43,6 +43,9 @@ export function noColors(mine: Pick<Row, "colors" | "error">[]): { bad: boolean;
   return { bad: false, text: `${mine.length === 1 ? "The effect of your mod stores no color of its own, so there is nothing in it" : "The effects of your mod store no colors of their own, so there is nothing in them"} to recolor. The Effects page can give a part a color: open the effect there and press "Edit this effect".` };
 }
 
+/** How many effects are the mod's, and how many of them the list leaves out for having no colors. */
+export const fromMod = (mine: number, left: number): string => (mine ? ` · ${mine} from your mod${left ? ` (${left} without colors not shown)` : ""}` : "");
+
 /** What to do next while no effect is open. */
 export function nextStep(s: { files: number; heroes: number; withGame: boolean }): string {
   if (s.files) return "Pick an effect on the left.";
