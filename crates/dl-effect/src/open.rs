@@ -29,7 +29,6 @@ use crate::{compiled, figure, motion, points, scene, settings, texture, Files};
 const PLAIN_SPRITE: &str = "materials/particle/base_sprite.vtex";
 const OUTLINE: &str = "its outline is read from the game's code and was not compared with the game";
 const FIRST_SKIN: &str = "it always wears its first skin";
-const KEPT_SKIN: &str = "what keeps its own material always wears its first skin; that the game changes that is likely, not proven";
 const SOLID_OUTLINE: &str = "its solid outline is read from the game's code and was not compared with the game, where it can be darker";
 const OUTLINE_IN_TURN: &str = "its outline is left out while it is put in order with sprites, and whether the game keeps it is not proven";
 const DETAILS: &str = "its texture of details is read from the game's shader and was not compared with the game";
@@ -117,9 +116,22 @@ fn snapshot(path: &str, files: &dyn Files) -> Option<Snapshot> {
     Snapshot::read(&files.read(path).ok()?).ok()
 }
 
-/// What a skin that changes leaves out for a piece: when its renderer names a material, and when that one replaces the piece's own.
-fn skin_left(changes: bool, named: bool, replaced: bool) -> Option<&'static str> {
-    (changes && !replaced).then_some(if named { KEPT_SKIN } else { FIRST_SKIN })
+/// The skin of a model, and whether it changes. A renderer that may keep pieces puts the first one back.
+fn skin_of(stored: &Option<Value>, replaces_all: bool) -> (usize, bool) {
+    let (skin, changes) = match stored {
+        Some(Value::Int(v)) => (usize::try_from(*v).unwrap_or(0), false),
+        Some(Value::FloatInput(i)) => match i.source {
+            FloatSource::Literal(v) => (v as usize, false),
+            _ => (0, true),
+        },
+        _ => (0, false),
+    };
+    (if replaces_all { skin } else { 0 }, changes)
+}
+
+/// What a skin that changes leaves out for a piece, unless its renderer's material replaces the piece's own.
+fn skin_left(changes: bool, replaced: bool) -> Option<&'static str> {
+    (changes && !replaced).then_some(FIRST_SKIN)
 }
 
 /// What of these surfaces was never seen beside the game.
@@ -1053,7 +1065,7 @@ impl<'a> Stock<'a> {
                     figure::replaces(surface.and_then(|i| self.surfaces.get(i)), self.refuses(own))
                 }
             });
-            faults.extend(skin_left(changes, s.material.is_some(), other.is_some()).map(|why| (PartState::About, why.into())));
+            faults.extend(skin_left(changes, other.is_some()).map(|why| (PartState::About, why.into())));
             let surface = self.surface(other.unwrap_or(own));
             paints.push(surface.map_err(|e| faults.push((PartState::About, e))).ok());
         }
@@ -1068,14 +1080,7 @@ impl<'a> Stock<'a> {
 
     /// What a model renderer draws with; `skin` is what its file has for that.
     fn troupe(&mut self, s: &ModelSettings, skin: &Option<Value>, faults: &mut Vec<(PartState, String)>) -> Troupe {
-        let skin = match skin {
-            Some(Value::Int(v)) => (usize::try_from(*v).unwrap_or(0), false),
-            Some(Value::FloatInput(i)) => match i.source {
-                FloatSource::Literal(v) => (v as usize, false),
-                _ => (0, true),
-            },
-            _ => (0, false),
-        };
+        let skin = skin_of(skin, s.replaces_all);
         let mut models: Vec<Option<Dressed>> = s.models.iter().map(|m| self.dressed(&compiled(m.as_deref()?), s, skin, faults)).collect();
         for (name, d) in s.models.iter().zip(&models).filter_map(|(name, d)| Some((name.as_ref()?, d.as_ref()?))) {
             if !self.sizes.contains_key(name) {
@@ -1275,8 +1280,14 @@ mod tests {
 
     #[test]
     fn a_skin_counts_only_for_what_keeps_its_own_material() {
-        assert_eq!([skin_left(true, false, false), skin_left(true, true, false)], [Some(FIRST_SKIN), Some(KEPT_SKIN)]);
-        assert_eq!([skin_left(true, true, true), skin_left(false, false, false)], [None; 2]);
+        assert_eq!([skin_left(true, false), skin_left(true, true), skin_left(false, false)], [Some(FIRST_SKIN), None, None]);
+    }
+
+    #[test]
+    fn a_model_that_may_keep_its_materials_wears_the_first_skin() {
+        let (number, literal) = (Some(Value::Int(2)), Some(Value::FloatInput(s2_particle::typed::FloatInput::literal(2.0))));
+        assert_eq!([&number, &literal, &None].map(|s| skin_of(s, true)), [(2, false), (2, false), (0, false)]);
+        assert_eq!([&number, &literal, &None].map(|s| skin_of(s, false)), [(0, false); 3]);
     }
 
     #[test]
