@@ -1809,6 +1809,8 @@ div.hs-bg { display: grid; place-items: center; }
 .hs-others > div { width: 96px; display: flex; flex-direction: column; gap: 5px; text-align: center; }
 .hs-others .hs-part { width: 96px; height: 96px; overflow: hidden; background: var(--panel-2); }
 .hs-others .hs-part img { width: 96px; height: 96px; }
+/* Stays in view while the panel scrolls. */
+.hs-use { position: sticky; bottom: -14px; z-index: 1; margin: 0 -14px; padding: 8px 14px 12px; background: var(--panel); }
 .hs-draw { height: 84px; padding: 8px; border-radius: 10px; background: #17141d; display: grid; place-items: center; overflow: hidden; }
 .hs-draw img { max-width: 100%; max-height: 68px; }
 .hs-form { display: flex; flex-direction: column; gap: 10px; }

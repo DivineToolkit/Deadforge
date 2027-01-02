@@ -19,3 +19,8 @@ test("the count of the mod's effects says how many the list leaves out", () => {
   assert.equal(fromMod(0, 0), "");
   assert.match(source("pages/VfxRecolor.tsx"), /fromMod\(mine, hideEmpty \? mine - withColors : 0\)/);
 });
+
+test("the button that uses a written title stays in view in a low window", () => {
+  assert.match(source("pages/HeroSelect.tsx"), /className="ui-acts hs-use">\s*<button className="primary"[^]*?"Use this title"/);
+  assert.match(source("styles.css"), /\.hs-use \{ position: sticky; bottom: -14px;[^}]*background: var\(--panel\)/);
+});

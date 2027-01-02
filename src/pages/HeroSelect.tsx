@@ -345,7 +345,7 @@ function TitleTool({ name, busy, edited, onUse, onReset }: { name: string; busy:
           <input type="color" value={color} onChange={(e) => setColor(e.target.value)} />
           <em />
         </label>
-        <div className="ui-acts">
+        <div className="ui-acts hs-use">
           <button className="primary" disabled={!svg || !!busy} onClick={() => void onUse(svg)}>
             {busy || "Use this title"}
           </button>
