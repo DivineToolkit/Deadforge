@@ -24,3 +24,14 @@ test("a list dragged wide leaves the preview beside it at least 360 px", () => {
 test("the width kept is the one the list got", () => {
   assert.match(source("components/PaneGrip.tsx"), /set\(Math\.min\(now, pane\.offsetWidth\), true\)/);
 });
+
+test("a low panel of Hero select shortens the font list, so the title's controls fit above the button", () => {
+  const css = source("styles.css");
+  const page = source("pages/HeroSelect.tsx");
+  assert.match(css, /\.hs-side \{ container-type: size; \}/);
+  assert.match(css, /@container \(max-height: 570px\) \{\s*\.hs-fonts \{ height: 66px; \}/);
+  assert.match(page, /className="img-side hs-side"/);
+  assert.match(page, /<select className="hs-fonts"/);
+  // The way back stands beside the button that stays in view.
+  assert.match(page, /"Use this title"\}\s*<\/button>\s*\{edited && \(\s*<button [^>]*onClick=\{onReset\}/);
+});

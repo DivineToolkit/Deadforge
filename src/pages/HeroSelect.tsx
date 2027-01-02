@@ -215,7 +215,7 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
             ))}
           </div>
         </div>
-        <aside className="img-side">
+        <aside className="img-side hs-side">
           {part === "title" ? (
             <TitleTool key={code} name={text?.name ?? ""} busy={busy} edited={!!text?.title_edited} onUse={setTitle} onReset={() => void run("", () => editCall("texture_revert", { paths: hero.titles }))} />
           ) : part === "name" ? (
@@ -297,16 +297,11 @@ function TitleTool({ name, busy, edited, onUse, onReset }: { name: string; busy:
   }
   return (
     <>
-      <div className="fd-name">Title</div>
-      <div className="ui-acts">
+      <div className="ui-acts hs-top">
+        <div className="fd-name">Title</div>
         <button disabled={!!busy} onClick={() => void pickSvg()} title="Shapes only: turn text into outlines first">
           <FileUp size={14} /> Use an SVG…
         </button>
-        {edited && (
-          <button disabled={!!busy} onClick={onReset}>
-            <Undo2 size={14} /> Original
-          </button>
-        )}
       </div>
       <div className="ui-color">
         <div className="sec-title">
@@ -314,8 +309,11 @@ function TitleTool({ name, busy, edited, onUse, onReset }: { name: string; busy:
         </div>
         <div className="hs-draw">{svg ? <img src={svgUrl(svg)} alt={words} /> : <span className={"small " + (bad ? "vfx-err" : "muted")}>{bad || (fonts.length ? "Drawing your title…" : "Reading the fonts on this computer. This can take a while…")}</span>}</div>
         <input aria-label="Title text" value={words} maxLength={40} onChange={(e) => setTyped(e.target.value)} />
-        <input aria-label="Find a font" placeholder="Find a font" value={find} onChange={(e) => setFind(e.target.value)} />
-        <select aria-label="Font" size={6} value={font ? `${font.path}|${font.index}` : ""} onChange={(e) => setFont(fonts.find((f) => `${f.path}|${f.index}` === e.target.value) ?? null)}>
+        <div className="hs-find">
+          <input aria-label="Find a font" placeholder="Find a font" value={find} onChange={(e) => setFind(e.target.value)} />
+          <button className="ghost" onClick={() => void pickFont()}>Font file…</button>
+        </div>
+        <select className="hs-fonts" aria-label="Font" size={6} value={font ? `${font.path}|${font.index}` : ""} onChange={(e) => setFont(fonts.find((f) => `${f.path}|${f.index}` === e.target.value) ?? null)}>
           {!fonts.length && <option disabled>Reading the fonts…</option>}
           {font && !fonts.includes(font) && <option value={`${font.path}|${font.index}`}>{font.name}</option>}
           {list.map((f) => (
@@ -324,7 +322,6 @@ function TitleTool({ name, busy, edited, onUse, onReset }: { name: string; busy:
             </option>
           ))}
         </select>
-        <button className="ghost" onClick={() => void pickFont()}>Font file…</button>
         <label className="ui-slide" title="100% fills the space the game has for the title. Double-click for 100%.">
           <span>Size</span>
           <input type="range" min={25} max={100} value={size} onChange={(e) => setSize(+e.target.value)} onDoubleClick={() => setSize(100)} />
@@ -349,6 +346,11 @@ function TitleTool({ name, busy, edited, onUse, onReset }: { name: string; busy:
           <button className="primary" disabled={!svg || !!busy} onClick={() => void onUse(svg)}>
             {busy || "Use this title"}
           </button>
+          {edited && (
+            <button disabled={!!busy} onClick={onReset}>
+              <Undo2 size={14} /> Original
+            </button>
+          )}
         </div>
         <p className="muted small">Players see this in English, German, Czech, Indonesian, Thai and Japanese. In other languages the game writes the hero's name, so change that too.</p>
         <p className="muted small">The game's own titles are white. Check that a font's license lets you share it in a mod.</p>

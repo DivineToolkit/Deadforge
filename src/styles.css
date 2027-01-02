@@ -1813,6 +1813,19 @@ div.hs-bg { display: grid; place-items: center; }
 .hs-use { position: sticky; bottom: -14px; z-index: 1; margin: 0 -14px; padding: 8px 14px 12px; background: var(--panel); }
 .hs-draw { height: 84px; padding: 8px; border-radius: 10px; background: #17141d; display: grid; place-items: center; overflow: hidden; }
 .hs-draw img { max-width: 100%; max-height: 68px; }
+.hs-side { container-type: size; }
+.hs-top .fd-name { flex: 1; align-self: center; }
+.hs-find { display: flex; gap: 6px; }
+.hs-find input { flex: 1; min-width: 0; }
+.hs-find button { flex: none; padding-left: 8px; padding-right: 8px; white-space: nowrap; }
+.hs-fonts { flex: none; }
+/* A low panel: a shorter font list, so every control and the button fit without scrolling. */
+@container (max-height: 570px) {
+  .hs-fonts { height: 66px; }
+  .hs-draw { height: 60px; padding: 6px; }
+  .hs-draw img { max-height: 48px; }
+  .hs-side .ui-color { gap: 7px; padding-top: 9px; }
+}
 .hs-form { display: flex; flex-direction: column; gap: 10px; }
 
 /* Running jobs, below the page: it takes room of its own and covers nothing. */
