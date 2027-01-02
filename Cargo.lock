@@ -629,7 +629,7 @@ dependencies = [
 
 [[package]]
 name = "deadlock-tool"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "crc32fast",
@@ -702,7 +702,7 @@ dependencies = [
 
 [[package]]
 name = "df-golden"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "s2-kv3",
@@ -778,7 +778,7 @@ dependencies = [
 
 [[package]]
 name = "dl-addons"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "dl-game",
@@ -788,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "dl-audio"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "mp3lame-encoder",
  "s2-sound",
@@ -807,7 +807,7 @@ dependencies = [
 
 [[package]]
 name = "dl-effect"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "dl-material",
@@ -826,7 +826,7 @@ dependencies = [
 
 [[package]]
 name = "dl-effect-edit"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -852,7 +852,7 @@ dependencies = [
 
 [[package]]
 name = "dl-heroes"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "dl-data",
@@ -870,7 +870,7 @@ dependencies = [
 
 [[package]]
 name = "dl-images"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "dl-data",
@@ -887,7 +887,7 @@ dependencies = [
 
 [[package]]
 name = "dl-material"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "s2-kv3",
  "s2-material",
@@ -898,7 +898,7 @@ dependencies = [
 
 [[package]]
 name = "dl-model"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "dl-data",
  "dl-vfx",
@@ -915,7 +915,7 @@ dependencies = [
 
 [[package]]
 name = "dl-preview"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "dl-material",
@@ -940,7 +940,7 @@ dependencies = [
 
 [[package]]
 name = "dl-vfx"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "s2-kv3",
  "s2-particle",
@@ -953,7 +953,7 @@ dependencies = [
 
 [[package]]
 name = "dl-voice"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "dl-audio",
  "dl-data",
@@ -968,7 +968,7 @@ dependencies = [
 
 [[package]]
 name = "dl-workspace"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "blake3",
  "bytes",
