@@ -22,7 +22,7 @@ import PhysSlider from "../components/PhysSlider";
 import { withTicks } from "../lib/grouped";
 import { namesMatch, PART_GROUPS, partGroup, partName } from "../lib/physParts";
 import KindPicker from "../components/KindPicker";
-import { asKind, FEELS, KINDS, kindGuess } from "../components/physPresets";
+import { asKind, FEELS, feelSet, KINDS, kindGuess, withChange } from "../components/physPresets";
 import { DEFAULT_GROUP, type PhysicsClip, type AddChain, type GroupSetting, type PhysInfo, type PhysicsViewerHandle, type PhysSettings } from "../components/PhysicsViewer";
 
 // three.js is big: only load it when this page shows a model.
@@ -367,7 +367,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   const alike = selGroup ? groups.filter((g) => groupOf(g) === groupOf(selGroup)) : [];
   /** What the sliders change: every ticked part, or the picked one. */
   const editing = selGroup ? (together.size ? groups.filter((g) => together.has(g.id)) : [selGroup]) : [];
-  const change = (to: Partial<GroupSetting>) => setSettings((s) => ({ ...s, groups: { ...s.groups, ...Object.fromEntries(editing.map((g) => [g.id, { ...(s.groups[g.id] ?? DEFAULT_GROUP), ...to }])) } }));
+  const change = (to: Partial<GroupSetting>) => setSettings((s) => ({ ...s, groups: withChange(s.groups, editing.map((g) => g.id), to, DEFAULT_GROUP) }));
   const differ = (key: keyof GroupSetting) => editing.some((g) => group(g.id)[key] !== group(editing[0].id)[key]);
   /** Ticks parts or takes the ticks off. The first tick keeps the part that was picked. */
   const tick = (ids: string[], on: boolean) => {
@@ -694,6 +694,8 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
                     return <KindPicker key={selGroup.id} scope="group" disabled={!on} current={current}
                       options={[...feels, ...kinds]} suggested={kindGuess([selGroup.label, ...nodes.map(n => n.name)])?.id}
                       onPick={set => {
+                        const feel = feels.findIndex(f => f.set === set);
+                        if (feel >= 0) return change(feelSet(FEELS[feel]));
                         // A kind means other multipliers on every part: they count from the part's own physics.
                         const i = kinds.findIndex(k => k.set === set);
                         if (i < 0) return change(set);

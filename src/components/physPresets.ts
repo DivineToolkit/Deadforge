@@ -123,3 +123,12 @@ export const FEELS: { id: string; name: string; hint: string; set: Omit<GroupSet
   { id: "heavy", name: "Heavy", hint: "Hangs down and swings slowly", set: { stiffness: 0.6, gravity: 1.8, weight: 2, friction: 1 } },
   { id: "floaty", name: "Floaty", hint: "Like under water", set: { stiffness: 0.4, gravity: 0.25, weight: 1.5, friction: 0.5 } },
 ];
+
+/** What a feel changes: only "As made" sets the collision size, any other leaves each part its own. */
+export const feelSet = (f: (typeof FEELS)[number]): Partial<GroupSetting> => (f.id === "own" ? { ...f.set, radius: 1 } : f.set);
+
+/** `groups` with `to` written to these parts; one not in it starts from `plain`. */
+export const withChange = (groups: Record<string, GroupSetting>, ids: string[], to: Partial<GroupSetting>, plain: GroupSetting): Record<string, GroupSetting> => ({
+  ...groups,
+  ...Object.fromEntries(ids.map((id) => [id, { ...(groups[id] ?? plain), ...to }])),
+});
