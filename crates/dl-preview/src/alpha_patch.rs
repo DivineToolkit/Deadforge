@@ -835,6 +835,38 @@ mod shape_tests {
         assert!(fit_picture(&card, &holed(32)).unwrap().is_some());
     }
 
+    /// Checksums of the transparency and of the colors of what can be seen: a disc, soft stripes and a small mark.
+    #[test]
+    fn a_fitted_picture_keeps_its_pixels() {
+        let card = |w: u16, h: u16| crate::tests::vtex(28, 0, (w, h), 1, &[], &vec![255; usize::from(w) * usize::from(h) * 4]);
+        let disc = |x: u32, y: u32| if x.abs_diff(150).pow(2) + y.abs_diff(150).pow(2) < 120 * 120 { [(x / 2) as u8, 90, (y / 2) as u8, 255] } else { [0; 4] };
+        let stripes = |x: u32, y: u32| [200, (y * 2) as u8, 40, (x * 5) as u8];
+        let mark = |x: u32, y: u32| if (x / 3 + y / 5) % 2 == 0 { [240, 240, 20, 255] } else { [255, 255, 255, 0] };
+        let pictures = [(300, 300, &disc as &dyn Fn(u32, u32) -> [u8; 4]), (96, 20, &stripes), (18, 40, &mark)];
+        let mut sums = Vec::new();
+        for (w, h) in [(28, 38), (256, 128), (100, 300)] {
+            for (pw, ph, of) in &pictures {
+                let png = encoded(&image::RgbaImage::from_fn(*pw, *ph, |x, y| image::Rgba(of(x, y))));
+                let out = image::load_from_memory(&fit_picture(&card(w, h), &png).unwrap().unwrap().0).unwrap().into_rgba8();
+                let alpha: Vec<u8> = out.pixels().map(|p| p.0[3]).collect();
+                let seen: Vec<u8> = out.pixels().filter(|p| p.0[3] > 0).flat_map(|p| p.0).collect();
+                sums.push((crc32fast::hash(&alpha), crc32fast::hash(&seen)));
+            }
+        }
+        let was = [
+            (0xc1d8_8902, 0xdefa_ebc7),
+            (0xc8cf_d320, 0x9788_6c94),
+            (0xdac6_c408, 0x98b3_d2d0),
+            (0xb7ad_9584, 0xfc47_2e04),
+            (0xda22_c5c9, 0x85b3_c2fe),
+            (0xff22_c3bc, 0x0aea_2ca8),
+            (0xf07e_233e, 0xadc8_a3ca),
+            (0x4b66_007f, 0x4b4a_f168),
+            (0x4715_57fd, 0x45e6_ebaf),
+        ];
+        assert_eq!(sums, was);
+    }
+
     #[test]
     fn a_large_picture_into_a_long_thin_texture_is_made_small_before_it_is_padded() {
         let line = crate::tests::vtex(28, 0, (1024, 64), 1, &[], &vec![255; 1024 * 64 * 4]);
